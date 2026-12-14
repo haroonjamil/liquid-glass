@@ -121,6 +121,13 @@ are custom properties:
 Give glass elements a transparent background: the glass is drawn behind the element's content,
 above its own background.
 
+### Text and icons
+
+`GlassTabBar`, `GlassSegmented` and `GlassGroup` leave text and icons in the DOM by default.
+This keeps small labels sharp at fractional zoom. The glass, selection pill and moving lens
+still render on the canvas. To include labels in the lens effect, set `labelsInGlass` on
+the control or, for grouped controls, on the enclosing `GlassGroup`.
+
 ### Search, compose and show feedback
 
 Import `GlassSearchField`, `GlassComposer` and `GlassNotice` from

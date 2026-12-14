@@ -58,7 +58,7 @@ export interface GlassSegmentedProps extends Omit<
   radius?: RadiusSpec;
   /** The pill's corners. Default: the bar's less the pill's inset, concentric with the bar. */
   segmentRadius?: RadiusSpec;
-  /** Draw the labels in the glass so the lens magnifies them. Default: true. */
+  /** Draw labels in the glass instead of using native text and icons. Default: false. */
   labelsInGlass?: boolean;
   bleed?: number;
   /**
@@ -93,7 +93,7 @@ export function GlassSegmented({
   tint,
   radius = "capsule",
   segmentRadius,
-  labelsInGlass = true,
+  labelsInGlass = false,
   bleed,
   floating = false,
   appearance,

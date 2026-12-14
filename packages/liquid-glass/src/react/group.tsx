@@ -24,7 +24,7 @@ export interface GlassGroupProps extends ComponentPropsWithRef<"div"> {
    * are fully joined by the time they touch. Default: 7.33.
    */
   spacing?: number;
-  /** Draw the members' labels in the glass, so lenses magnify them. Default: true. */
+  /** Draw all members' labels in the glass instead of using native text and icons. Default: false. */
   labelsInGlass?: boolean;
   /** The group's shadow will lift to a floating one (a menu): keep room for it from the start. */
   liftable?: boolean;
@@ -54,7 +54,7 @@ export function GlassGroup({
   appearance,
   floating,
   spacing = 7.33,
-  labelsInGlass = true,
+  labelsInGlass = false,
   liftable,
   ref,
   children,
