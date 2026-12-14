@@ -367,14 +367,12 @@ export function createCapture(
   for (const type of ["load", "error", "input", "change", "toggle", "focusin", "focusout"])
     listen(root, type, deepen);
 
-  const start = (event: Event) => {
-    const target = targetOf(event);
+  const began = (target: Element | null) => {
     if (!target || ignored(target)) return;
     animating.add(target);
     host.requestFrame();
   };
-  const finish = (event: Event) => {
-    const target = targetOf(event);
+  const ended = (target: Element | null) => {
     if (!target || !animating.delete(target)) return;
     const marked = mark(target, "deep");
     if (marked) {
@@ -384,10 +382,31 @@ export function createCapture(
       host.requestFrame();
     }
   };
-  listen(root, "transitionrun", start);
-  listen(root, "animationstart", start);
+  listen(root, "transitionrun", (event) => began(targetOf(event)));
+  listen(root, "animationstart", (event) => began(targetOf(event)));
   for (const type of ["transitionend", "transitioncancel", "animationend", "animationcancel"])
-    listen(root, type, finish);
+    listen(root, type, (event) => ended(targetOf(event)));
+
+  // Animations started from script (`element.animate()`, a page fading in over the one it
+  // replaces) send no events: they are looked up at each flush, which every frame runs, and the
+  // flush they need keeps the frames coming until they end.
+  const scripted = new WeakSet<Animation>();
+  function findScripted(): void {
+    if (typeof root.getAnimations !== "function") return;
+    for (const animation of root.getAnimations({ subtree: true })) {
+      // CSS animations and transitions are tracked by their events.
+      if ("animationName" in animation || "transitionProperty" in animation) continue;
+      if (scripted.has(animation) || animation.playState !== "running") continue;
+      scripted.add(animation);
+      const target = animation.effect instanceof KeyframeEffect ? animation.effect.target : null;
+      if (!target || ignored(target)) continue;
+      began(target);
+      const done = () => ended(target);
+      animation.addEventListener("finish", done, { once: true, signal });
+      animation.addEventListener("cancel", done, { once: true, signal });
+      animation.addEventListener("remove", done, { once: true, signal });
+    }
+  }
 
   // :hover changes on the elements the pointer entered or left.
   const hover = (event: Event) => {
@@ -700,6 +719,7 @@ export function createCapture(
       }
     }
     // Animations under glass are captured every frame they run.
+    findScripted();
     let animated = false;
     for (const element of animating) {
       if (!element.isConnected) {

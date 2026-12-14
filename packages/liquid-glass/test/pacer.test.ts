@@ -14,7 +14,8 @@ afterEach(() => Object.assign(globalThis, saved));
 /** A display that runs at 60 Hz when told to. */
 function display() {
   let queued: FrameRequestCallback[] = [];
-  let now = 0;
+  // The pacer keeps time from performance.now() until a frame tells it otherwise.
+  let now = performance.now();
   Object.assign(globalThis, {
     window: globalThis,
     document: {
