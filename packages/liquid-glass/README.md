@@ -167,6 +167,8 @@ Omit `battery` for devices without a reported charge. Use `accessory` for a cust
 indicator and `render={<button type="button" />}` for an interactive banner.
 For a portal, set `captureRoot={document.body}` on its `GlassScene` to include the
 page behind the overlay. Mount that scene only while the overlay is present.
+A scene inside the content it refracts can name it with `captureClosest=".scroller"`
+instead: the scene captures its closest ancestor matching the selector.
 
 ## Corners
 

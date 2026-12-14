@@ -10,6 +10,12 @@ import type { Engine, SceneContextValue } from "./hooks";
 export interface GlassSceneProps extends ComponentPropsWithRef<"div"> {
   /** Capture a wider ancestor for overlays that render in a portal, such as document.body. */
   captureRoot?: HTMLElement;
+  /**
+   * Capture the scene's closest ancestor matching this selector (its scroller, say), found when
+   * the scene mounts: unlike `captureRoot` it needs no render that has already found the element.
+   * `captureRoot` wins when both are given.
+   */
+  captureClosest?: string;
   /** Default material for surfaces. Default: "regular". */
   material?: MaterialKind;
   /** Default: follows `prefers-color-scheme`. */
@@ -70,6 +76,7 @@ export const preloadGlassEngine = (): void => {
  */
 export function GlassScene({
   captureRoot,
+  captureClosest,
   material = "regular",
   appearance = "auto",
   tintAmount = "default",
@@ -101,7 +108,11 @@ export function GlassScene({
     let live = true;
     // Created with the options of the latest render; later changes go through `configure`.
     const create = (engine: Engine) => {
-      created = engine.createGlassScene({ root: captureRoot ?? root, ...latest.current });
+      const closest = captureClosest ? root.closest<HTMLElement>(captureClosest) : null;
+      created = engine.createGlassScene({
+        root: captureRoot ?? closest ?? root,
+        ...latest.current,
+      });
       setLoaded({ scene: created, engine });
     };
     // Loaded already: the scene and its surfaces come in this commit, before the first paint.
@@ -123,7 +134,7 @@ export function GlassScene({
       setLoaded(null);
       setFailed(false);
     };
-  }, [root, captureRoot]);
+  }, [root, captureRoot, captureClosest]);
 
   const scene = loaded?.scene ?? null;
   useLayoutEffect(() => {
