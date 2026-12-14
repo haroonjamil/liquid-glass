@@ -486,6 +486,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       const record = element instanceof HTMLElement ? surfaces.get(element) : undefined;
       return record ? { id: record.id, labelsInGlass: record.options.labelsInGlass } : null;
     },
+    surfaces: () => surfaces.keys(),
     send(patch, transfer) {
       if (client) client.display(patch, transfer);
       // Nobody will draw them: free the bitmaps now.

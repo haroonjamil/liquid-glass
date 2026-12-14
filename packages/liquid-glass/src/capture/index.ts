@@ -69,6 +69,11 @@ import { rootWalk, Walker } from "./walk";
 export interface CaptureHost {
   /** The glass surface an element is, or null. */
   surfaceOf(element: Element): { id: number; labelsInGlass: boolean } | null;
+  /**
+   * Every glass surface's element, walked or not: one inside a subtree that was hidden when it
+   * was captured (a header fading in from opacity 0) still has content moving under it.
+   */
+  surfaces(): Iterable<Element>;
   /** A patch to post to the worker, with its ImageBitmaps in `transfer`. */
   send(patch: DisplayListPatch, transfer: Transferable[]): void;
   /** Something changed under glass: the scene should draw a frame. */
@@ -508,11 +513,8 @@ export function createCapture(
   function glassRects(): Rect[] {
     if (glass) return glass;
     glass = [];
-    for (const surface of walker.surfaces) {
-      if (!surface.isConnected) {
-        walker.surfaces.delete(surface);
-        continue;
-      }
+    for (const surface of host.surfaces()) {
+      if (!surface.isConnected) continue;
       const r = surface.getBoundingClientRect();
       if (r.width > 0 && r.height > 0)
         glass.push(

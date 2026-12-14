@@ -188,8 +188,6 @@ function childNodesOf(element: Element): ArrayLike<Node> {
 
 export class Walker {
   readonly records = new Map<Element, ElementRecord>();
-  /** Glass surfaces met while walking, for "is this under glass" checks. */
-  readonly surfaces = new Set<Element>();
   /** Surfaces whose labels the worker draws (their DOM text is transparent). */
   readonly labelHosts = new Set<Element>();
   /** Form fields, to notice values set from script. */
@@ -404,7 +402,6 @@ export class Walker {
       this.drop(child);
     }
     node.children = [];
-    this.surfaces.delete(node.el);
   }
 
   private adopt(draft: Draft, record: { drafts: Draft[] }): void {
@@ -458,7 +455,6 @@ export class Walker {
       return;
     }
     record.state = "drawn";
-    if (surface) this.surfaces.add(el);
 
     const transform = style.transform;
     const scale = style.scale;
