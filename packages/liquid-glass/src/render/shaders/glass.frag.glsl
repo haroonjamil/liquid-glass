@@ -247,7 +247,19 @@ float gaussianEdge(float x) {
 }
 
 float coverage(float d) {
-  return clamp(0.5 - d / uPixel, 0.0, 1.0);
+  // A soft pixel footprint in local units, including at fractional display scales.
+  return 1.0 - smoothstep(-0.8 * uPixel, 0.8 * uPixel, d);
+}
+
+// Coverage of a thin stroke that fades from the boundary toward positive d. Average
+// three nested strokes to approximate a smoothstep falloff across its width. Subtract
+// the same silhouette each time so the stroke never overlaps the opposite side.
+float rimCoverage(float d, float width) {
+  if (d <= -0.8 * uPixel || d >= width + 0.8 * uPixel) return 0.0;
+  float inner = coverage(d - width * 0.173);
+  float middle = coverage(d - width * 0.5);
+  float outer = coverage(d - width * 0.827);
+  return max((7.0 * (inner + outer) + 16.0 * middle) / 30.0 - coverage(d), 0.0);
 }
 
 vec2 toScreen(vec2 local) {
@@ -290,14 +302,10 @@ const float SHEEN_DEPTH = 6.0;
 const float SHADE = 0.019;
 const float HAIRLINE_WIDTH = 0.85;
 
-float bevelGleam(vec2 n, float tilt, vec3 light) {
-  vec3 surface = vec3(n * sin(tilt), cos(tilt));
-  return pow(max(dot(surface, light), 0.0), SHINE_POWER);
-}
-
 // The lighting on the face: a faint shade inside the lit edge and along the flanks, a sheen
 // screen-blended just inside the top and bottom, and two thin specular rims on the bevel.
-vec3 finish(vec3 seen, vec2 n, float within, float amount) {
+vec3 finish(vec3 seen, vec2 n, float d) {
+  float within = max(-d, 0.0);
   vec2 axis = uLight.xy;
   float facing = dot(n, axis);
   float entry = pow(max(facing, 0.0), SHINE_POWER);
@@ -305,21 +313,26 @@ vec3 finish(vec3 seen, vec2 n, float within, float amount) {
   float flank = 1.0 - abs(facing);
   float bump = smoothstep(0.0, 7.0, within) * (1.0 - smoothstep(7.0, 18.0, within));
   float flankBand = 1.0 - smoothstep(5.0, 17.0, within);
-  seen *= 1.0 - clamp(amount * (SHADE * max(facing, 0.0) * bump + SHADE * flank * flankBand), 0.0, 1.0);
-  float tilt = (1.0 - clamp(within / BEVEL, 0.0, 1.0)) * 1.5707963;
-  vec3 light = vec3(axis, 0.0);
-  float gleam = uLighting.x * (bevelGleam(n, tilt, light) + bevelGleam(n, tilt, vec3(-light.xy, light.z)));
+  seen *= 1.0 - (SHADE * max(facing, 0.0) * bump + SHADE * flank * flankBand);
+  // The caller multiplies by face coverage. Keep the highlight's weight relative to
+  // the covered part of the pixel. 0.85 gives the same area as the old cos^3 bevel.
+  float bevel = rimCoverage(-d, 0.85 * BEVEL) / max(coverage(d), 1e-4);
+  float gleam = uLighting.x * (entry + exit) * bevel;
   float carried = 1.0 - clamp(within / SHEEN_DEPTH, 0.0, 1.0);
   float sheen = uLighting.y * (entry + exit) * carried;
-  seen += (1.0 - seen) * clamp(sheen * amount, 0.0, 1.0);
-  return min(seen + gleam * amount, vec3(1.0));
+  seen += (1.0 - seen) * sheen;
+  return min(seen + gleam, vec3(1.0));
 }
 
-// The hairline just outside the edge, subtracted from what is behind: strongest on the flanks.
-float hairline(vec2 n, float d) {
+// Darken only the part of the pixel occupied by the outer hairline. Bound the opacity
+// before weighting it, so shades near black cannot turn a sliver into a solid dot.
+float hairline(vec2 p, vec2 n, float d) {
+  float band = rimCoverage(d, HAIRLINE_WIDTH);
+  if (band <= 0.0) return 0.0;
   float flank = 1.0 - abs(dot(n, LIGHT_AXIS));
-  float band = clamp(d / uPixel + 0.5, 0.0, 1.0) * (1.0 - smoothstep(0.0, HAIRLINE_WIDTH, d));
-  return clamp(uLighting.z * mix(uLighting.w, 1.0, flank) * band, 0.0, 1.0);
+  float strength = uLighting.z * mix(uLighting.w, 1.0, flank);
+  float luma = dot(sharpAt(p), LUMA);
+  return band * min(strength / max(luma, 0.35), 0.9);
 }
 
 // How far the rim pulls a point inward, at `within` px inside an edge of corner radius `radius`.
@@ -360,7 +373,7 @@ vec3 bodyColor(vec2 p, Field f) {
   if (uTint.a > 0.0) seen = tinted(seen, uTint);
   if (f.tint.a > 0.0) seen = tinted(seen, f.tint);
   seen += (1.0 - seen) * f.light * (uDark > 0.5 ? 0.18 : 0.3);
-  return finish(seen, f.n, within, 1.0);
+  return finish(seen, f.n, f.d);
 }
 
 vec4 pillsAt(vec2 p) {
@@ -381,19 +394,12 @@ vec4 groundAt(vec2 p) {
   if (uBodyEnd <= 0) return vec4(0.0);
   Field f = groupField(0, uBodyEnd, p);
   float cover = coverage(f.d) * f.alpha;
-  float dark = 0.0;
-  if (f.d > -uPixel) {
-    // Subtracting the hairline from what is behind is darkening it by hairline / channel.
-    vec3 under = sharpAt(p);
-    float h = hairline(f.n, f.d);
-    dark = clamp(h / max(min(under.r, min(under.g, under.b)), 0.004), 0.0, 1.0) * f.alpha;
-    // A single nearly black channel should not ink the whole edge of a colorful backdrop.
-    if (uFace.x > 0.0) dark = min(dark, 0.55 * f.alpha);
-  }
+  float dark = hairline(p, f.n, f.d) * f.alpha;
   if (uShadowAlpha > 0.0 && cover < 1.0) {
     float castDistance = groupDistance(0, uBodyEnd, p - uShadow.xy) - uShadow.w;
     float shade = uShadow.z > 0.0 ? 1.0 - gaussianEdge(castDistance / uShadow.z) : coverage(castDistance);
-    dark = 1.0 - (1.0 - dark) * (1.0 - uShadowAlpha * shade * f.alpha);
+    // The shadow fills the remaining area outside both the face and the hairline.
+    dark += (1.0 - cover - dark) * uShadowAlpha * shade * f.alpha;
   }
   vec4 outside = vec4(0.0, 0.0, 0.0, dark);
   if (cover <= 0.0) return outside;
@@ -404,7 +410,7 @@ vec4 groundAt(vec2 p) {
     vec4 label = texture(uLabels, p * uLabelMap.xy + uLabelMap.zw);
     body = label.rgb + body * (1.0 - label.a);
   }
-  return vec4(body * cover, cover) + outside * (1.0 - cover);
+  return vec4(body * cover, cover) + outside;
 }
 
 // What a lens sees at a point: the bodies composited over the sharp backdrop.
@@ -455,8 +461,9 @@ vec4 lensAt(vec2 p, vec4 under) {
   // A thumb's tint is its paint (a white knob at rest), so it covers rather than colors.
   if (f.tint.a > 0.0) seen = mix(seen, f.tint.rgb, f.tint.a);
   seen += (1.0 - seen) * f.light * (uDark > 0.5 ? 0.18 : 0.3);
-  seen = finish(seen, f.n, within, 1.0);
-  float line = (1.0 - smoothstep(0.0, uPixel * 0.9, within)) * 0.45 * (uDark > 0.5 ? 0.4 : 1.6) * smoothstep(0.0, 0.35, lift);
+  seen = finish(seen, f.n, f.d);
+  float rim = rimCoverage(-f.d, uPixel * 0.9) / max(coverage(f.d), 1e-4);
+  float line = rim * 0.45 * (uDark > 0.5 ? 0.4 : 1.6) * smoothstep(0.0, 0.35, lift);
   vec3 edge = uDark > 0.5 ? vec3(0.75, 0.75, 0.78) : vec3(0.7, 0.7, 0.72);
   seen = mix(seen, edge, clamp(line, 0.0, 1.0));
   return vec4(seen * cover, cover) + result * (1.0 - cover);
