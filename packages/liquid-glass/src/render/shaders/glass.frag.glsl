@@ -173,7 +173,9 @@ float shapeDistance(int i, vec2 p, out vec2 normal) {
     float phi = atan(q.y, q.x);
     vec2 u = q / span;
     // The top's transition is measured from the x axis, the side's (mirrored) from the y axis.
-    vec2 shape = phi > 0.7853982 ? transition(sTop, phi) : transition(sSide, HALF_PI - phi) * vec2(1.0, -1.0);
+    bool useTop = phi > 0.7853982;
+    vec2 shape = transition(useTop ? sTop : sSide, useTop ? phi : HALF_PI - phi);
+    if (!useTop) shape.y = -shape.y;
     float rho = r * shape.x;
     float slope = shape.y / shape.x;
     float stretch = sqrt(1.0 + slope * slope);
@@ -220,21 +222,35 @@ float shareOf(float a, float b, float k) {
 }
 
 Field groupField(int from, int to, vec2 p) {
-  Field a = shapeField(from, p);
-  for (int i = from + 1; i < to; i += 1) {
+  Field a;
+  a.d = 1e9;
+  a.n = vec2(0.0, -1.0);
+  a.c = vec2(0.0);
+  a.h = vec2(1.0);
+  a.r = 0.0;
+  a.alpha = 0.0;
+  a.lift = 0.0;
+  a.magnify = 1.0;
+  a.light = 0.0;
+  a.tint = vec4(0.0);
+  for (int i = from; i < to; i += 1) {
     Field b = shapeField(i, p);
-    float k = uShape[i].w;
-    float s = shareOf(a.d, b.d, k);
-    a.d = mix(b.d, a.d, s) - k * s * (1.0 - s);
-    a.n = mix(b.n, a.n, s);
-    a.c = mix(b.c, a.c, s);
-    a.h = mix(b.h, a.h, s);
-    a.r = mix(b.r, a.r, s);
-    a.alpha = mix(b.alpha, a.alpha, s);
-    a.lift = mix(b.lift, a.lift, s);
-    a.magnify = mix(b.magnify, a.magnify, s);
-    a.light = mix(b.light, a.light, s);
-    a.tint = mix(b.tint, a.tint, s);
+    if (i == from) {
+      a = b;
+    } else {
+      float k = uShape[i].w;
+      float s = shareOf(a.d, b.d, k);
+      a.d = mix(b.d, a.d, s) - k * s * (1.0 - s);
+      a.n = mix(b.n, a.n, s);
+      a.c = mix(b.c, a.c, s);
+      a.h = mix(b.h, a.h, s);
+      a.r = mix(b.r, a.r, s);
+      a.alpha = mix(b.alpha, a.alpha, s);
+      a.lift = mix(b.lift, a.lift, s);
+      a.magnify = mix(b.magnify, a.magnify, s);
+      a.light = mix(b.light, a.light, s);
+      a.tint = mix(b.tint, a.tint, s);
+    }
   }
   float length2 = dot(a.n, a.n);
   a.n = length2 > 1e-8 ? a.n * inversesqrt(length2) : vec2(0.0, -1.0);
@@ -242,12 +258,16 @@ Field groupField(int from, int to, vec2 p) {
 }
 
 float groupDistance(int from, int to, vec2 p) {
-  float a = shapeDistanceOnly(from, p);
-  for (int i = from + 1; i < to; i += 1) {
+  float a = 1e9;
+  for (int i = from; i < to; i += 1) {
     float b = shapeDistanceOnly(i, p);
-    float k = uShape[i].w;
-    float s = shareOf(a, b, k);
-    a = mix(b, a, s) - k * s * (1.0 - s);
+    if (i == from) {
+      a = b;
+    } else {
+      float k = uShape[i].w;
+      float s = shareOf(a, b, k);
+      a = mix(b, a, s) - k * s * (1.0 - s);
+    }
   }
   return a;
 }
@@ -390,6 +410,7 @@ vec3 bodyColor(vec2 p, Field f) {
   return finish(seen, f.n, f.d);
 }
 
+#ifdef GLASS_EXTENDED
 vec4 pillsAt(vec2 p) {
   vec4 sum = vec4(0.0);
   for (int i = uLensEnd; i < uPillEnd; i += 1) {
@@ -403,6 +424,7 @@ vec4 pillsAt(vec2 p) {
   }
   return sum;
 }
+#endif
 
 vec4 groundAt(vec2 p) {
   if (uBodyEnd <= 0) return vec4(0.0);
@@ -418,8 +440,10 @@ vec4 groundAt(vec2 p) {
   vec4 outside = vec4(0.0, 0.0, 0.0, dark);
   if (cover <= 0.0) return outside;
   vec3 body = bodyColor(p, f);
+#ifdef GLASS_EXTENDED
   vec4 pill = pillsAt(p);
   body = pill.rgb + body * (1.0 - pill.a);
+#endif
   if (uLabeled == 1) {
     vec4 label = texture(uLabels, p * uLabelMap.xy + uLabelMap.zw);
     body = label.rgb + body * (1.0 - label.a);
@@ -427,6 +451,7 @@ vec4 groundAt(vec2 p) {
   return vec4(body * cover, cover) + outside;
 }
 
+#ifdef GLASS_EXTENDED
 // What a lens sees at a point: the bodies composited over the sharp backdrop.
 vec3 groundOpaque(vec2 p) {
   vec4 ground = groundAt(p);
@@ -466,11 +491,16 @@ vec4 lensAt(vec2 p, vec4 under) {
   // Fringes only right at the rim, where the bend is steepest.
   float split = mix(uDispersion * bodyPull, 0.03 * size * lensCurve * lensCurve, lift);
   vec2 at = f.c + (p - f.c) / max(f.magnify, 1e-3) + shift;
-  vec3 seen;
-  if (split > 0.01) {
-    seen = vec3(groundOpaque(at - f.n * split).r, groundOpaque(at).g, groundOpaque(at + f.n * split).b);
-  } else {
-    seen = groundOpaque(at);
+  vec3 seen = vec3(0.0);
+  int taps = split > 0.01 ? 3 : 1;
+  for (int ch = 0; ch < 3; ch += 1) {
+    if (ch >= taps) break;
+    float off = taps == 3 ? float(ch - 1) * split : 0.0;
+    vec3 g = groundOpaque(at + f.n * off);
+    if (taps == 1) seen = g;
+    else if (ch == 0) seen.r = g.r;
+    else if (ch == 1) seen.g = g.g;
+    else seen.b = g.b;
   }
   // A thumb's tint is its paint (a white knob at rest), so it covers rather than colors.
   if (f.tint.a > 0.0) seen = mix(seen, f.tint.rgb, f.tint.a);
@@ -482,10 +512,13 @@ vec4 lensAt(vec2 p, vec4 under) {
   seen = mix(seen, edge, clamp(line, 0.0, 1.0));
   return vec4(seen * cover, cover) + result * (1.0 - cover);
 }
+#endif
 
 void main() {
   vec2 p = gl_FragCoord.xy * uFragToLocal.xy + uFragToLocal.zw;
   vec4 color = groundAt(p);
+#ifdef GLASS_EXTENDED
   if (uLensEnd > uBodyEnd) color = lensAt(p, color);
+#endif
   outColor = color * uOpacity;
 }

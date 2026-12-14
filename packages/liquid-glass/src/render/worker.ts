@@ -1,6 +1,5 @@
 import type { BackdropReading, FrameMessage, PageMessage, WorkerMessage } from "../protocol";
 import { Renderer, type Timings } from "./renderer";
-import { warmShaders } from "./warm";
 
 /**
  * The render worker. It owns one WebGL2 context on its own OffscreenCanvas and the placeholder
@@ -27,8 +26,6 @@ const CONTEXT = {
 
 let renderer: Renderer | null = null;
 let canvas: OffscreenCanvas | null = null;
-/** Messages that arrived while the shaders compiled, handled in order once the renderer exists. */
-let waiting: PageMessage[] | null = null;
 let desynchronized = false;
 let telemetry = false;
 let latest: FrameMessage | null = null;
@@ -122,20 +119,13 @@ function start(options: { desynchronized: boolean; telemetry: boolean }): void {
       schedule();
     }
   });
-  waiting = [];
-  void warmShaders(gl).then(() => {
-    const held = waiting ?? [];
-    waiting = null;
-    if (!canvas) return;
-    try {
-      renderer = new Renderer(canvas, gl, desynchronized);
-    } catch (error) {
-      fail(messageOf(error));
-      return;
-    }
-    post({ type: "ready" });
-    for (const message of held) handle(message);
-  });
+  try {
+    renderer = new Renderer(canvas, gl, desynchronized);
+  } catch (error) {
+    fail(messageOf(error));
+    return;
+  }
+  post({ type: "ready" });
 }
 
 /** The last frame drawn, kept to redraw after a restored context. */
@@ -225,10 +215,6 @@ function messageOf(error: unknown): string {
 }
 
 function handle(message: PageMessage): void {
-  if (waiting && message.type !== "dispose") {
-    waiting.push(message);
-    return;
-  }
   switch (message.type) {
     case "start":
       start(message);

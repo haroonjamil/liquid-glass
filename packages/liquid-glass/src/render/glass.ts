@@ -153,9 +153,19 @@ export interface GlassDraw {
   readonly opacity: number;
 }
 
+const extendedFragment = glassFragment.replace(
+  /^(#version 300 es\r?\n)/,
+  "$1#define GLASS_EXTENDED\n",
+);
+
+interface GlassProgram {
+  readonly program: WebGLProgram;
+  readonly u: Record<(typeof UNIFORMS)[number], WebGLUniformLocation | null>;
+}
+
 export class GlassPass {
-  private readonly program: WebGLProgram;
-  private readonly u: Record<(typeof UNIFORMS)[number], WebGLUniformLocation | null>;
+  private readonly body: GlassProgram;
+  private extended: GlassProgram | null = null;
   private readonly box = new Float32Array(MAX_SHAPES * 4);
   private readonly radii = new Float32Array(MAX_SHAPES * 4);
   private readonly shape = new Float32Array(MAX_SHAPES * 4);
@@ -165,17 +175,26 @@ export class GlassPass {
   private readonly empty: WebGLTexture;
 
   constructor(private readonly gl: GL) {
-    this.program = compileProgram(gl, "glass", fullscreenVertex, glassFragment);
-    this.u = uniforms(gl, this.program, UNIFORMS);
+    this.body = this.makeProgram("glass", glassFragment);
     this.empty = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.empty);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
   }
 
+  private makeProgram(name: string, fragment: string): GlassProgram {
+    const program = compileProgram(this.gl, name, fullscreenVertex, fragment);
+    return { program, u: uniforms(this.gl, program, UNIFORMS) };
+  }
+
+  private programFor(set: ShapeSet): GlassProgram {
+    if (set.lensEnd === set.bodyEnd && set.shapes.length === set.lensEnd) return this.body;
+    return (this.extended ??= this.makeProgram("glass extended", extendedFragment));
+  }
+
   draw(d: GlassDraw): void {
     const gl = this.gl;
-    const u = this.u;
     const { surface, set } = d;
+    const { program, u } = this.programFor(set);
     const material = surface.material;
     const [x0, y0, x1, y1] = d.scissor;
     if (x1 <= x0 || y1 <= y0) return;
@@ -190,7 +209,7 @@ export class GlassPass {
     } else {
       gl.disable(gl.BLEND);
     }
-    gl.useProgram(this.program);
+    gl.useProgram(program);
 
     const sx = surface.size.width > 0 ? surface.screen.width / surface.size.width : 1;
     const sy = surface.size.height > 0 ? surface.screen.height / surface.size.height : 1;
@@ -294,7 +313,8 @@ export class GlassPass {
   }
 
   dispose(): void {
-    this.gl.deleteProgram(this.program);
+    this.gl.deleteProgram(this.body.program);
+    if (this.extended) this.gl.deleteProgram(this.extended.program);
     this.gl.deleteTexture(this.empty);
   }
 }

@@ -14,36 +14,38 @@ export function compileProgram(
   fragment: string,
 ): WebGLProgram {
   const program = gl.createProgram();
-  const shaders = [
-    compileShader(gl, name, gl.VERTEX_SHADER, vertex),
-    compileShader(gl, name, gl.FRAGMENT_SHADER, fragment),
-  ];
-  for (const shader of shaders) gl.attachShader(program, shader);
-  gl.linkProgram(program);
-  for (const shader of shaders) gl.deleteShader(shader);
-  // The link status is read once, after both shaders compiled; on a lost context it reads false
-  // too, which the caller treats like any other failure and retries after restore.
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS) && !gl.isContextLost()) {
-    const log = gl.getProgramInfoLog(program) ?? "";
+  const vs = gl.createShader(gl.VERTEX_SHADER);
+  const fs = gl.createShader(gl.FRAGMENT_SHADER);
+  if (!vs || !fs) {
+    if (vs) gl.deleteShader(vs);
+    if (fs) gl.deleteShader(fs);
     gl.deleteProgram(program);
-    throw new Error(`The ${name} shader did not link: ${log}`);
+    throw new Error(`Could not create the ${name} shader`);
   }
+  gl.shaderSource(vs, vertex);
+  gl.compileShader(vs);
+  gl.shaderSource(fs, fragment);
+  gl.compileShader(fs);
+  gl.attachShader(program, vs);
+  gl.attachShader(program, fs);
+  gl.linkProgram(program);
+  // Check link status once rather than stalling on each shader's COMPILE_STATUS first.
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS) && !gl.isContextLost()) {
+    const vsFailed = !gl.getShaderParameter(vs, gl.COMPILE_STATUS);
+    const fsFailed = !gl.getShaderParameter(fs, gl.COMPILE_STATUS);
+    const vsLog = vsFailed ? (gl.getShaderInfoLog(vs) ?? "") : "";
+    const fsLog = fsFailed ? (gl.getShaderInfoLog(fs) ?? "") : "";
+    const linkLog = gl.getProgramInfoLog(program) ?? "";
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
+    gl.deleteProgram(program);
+    if (vsFailed) throw new Error(`The ${name} vertex shader did not compile: ${vsLog}`);
+    if (fsFailed) throw new Error(`The ${name} fragment shader did not compile: ${fsLog}`);
+    throw new Error(`The ${name} shader did not link: ${linkLog}`);
+  }
+  gl.deleteShader(vs);
+  gl.deleteShader(fs);
   return program;
-}
-
-function compileShader(gl: GL, name: string, type: number, source: string): WebGLShader {
-  const shader = gl.createShader(type);
-  if (!shader) throw new Error(`Could not create the ${name} shader`);
-  gl.shaderSource(shader, source);
-  gl.compileShader(shader);
-  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS) && !gl.isContextLost()) {
-    const log = gl.getShaderInfoLog(shader) ?? "";
-    gl.deleteShader(shader);
-    throw new Error(
-      `The ${name} ${type === gl.VERTEX_SHADER ? "vertex" : "fragment"} shader did not compile: ${log}`,
-    );
-  }
-  return shader;
 }
 
 /** Uniform locations by name, looked up once per program. */
