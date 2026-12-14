@@ -511,6 +511,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       telemetry,
       // Deferred: the client may fail while it is being created, before it is assigned.
       onError: (message) => queueMicrotask(() => fail(message)),
+      onReady: () => scene.requestFrame(),
     });
     unsubscribePresented = client.onPresented(onPresented);
     unsubscribeBackdrop = client.onBackdrop((readings) => {

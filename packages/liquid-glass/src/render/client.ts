@@ -17,9 +17,15 @@ const supported = (): boolean =>
 
 /**
  * A worker started before any scene needed it, so its GL context and shaders are ready by the
- * time the first scene arrives. It's kept with what it said before then: a failure to start.
+ * time the first scene arrives. It's kept with what it said before then: that it was ready, or
+ * a failure to start.
  */
-let warm: { worker: Worker; desynchronized: boolean; failure: string | null } | null = null;
+let warm: {
+  worker: Worker;
+  desynchronized: boolean;
+  ready: boolean;
+  failure: string | null;
+} | null = null;
 
 /** Marks, once per page, when the first renderer was ready to draw. */
 let readyMarked = false;
@@ -39,10 +45,13 @@ export function warmRenderWorker(): void {
   const desynchronized = isAppleTouchDevice();
   try {
     const worker = new RenderWorker({ name: "liquid-glass" });
-    const started = { worker, desynchronized, failure: null as string | null };
+    const started = { worker, desynchronized, ready: false, failure: null as string | null };
     worker.addEventListener("message", (event: MessageEvent<WorkerMessage>) => {
       if (event.data.type === "error") started.failure = event.data.message;
-      if (event.data.type === "ready") markReady();
+      if (event.data.type === "ready") {
+        started.ready = true;
+        markReady();
+      }
     });
     worker.addEventListener("error", (event) => {
       event.preventDefault();
@@ -62,7 +71,10 @@ export interface RenderClient {
   detach(surface: number): void;
   display(patch: DisplayListPatch, transfer: Transferable[]): void;
   frame(frame: Omit<FrameMessage, "type">): void;
-  /** Frames posted and not yet presented. */
+  /**
+   * Frames posted and not yet presented; unbounded until the worker is ready. A frame posted
+   * while it compiles would be drawn when it's done, showing the page as it was then.
+   */
   inFlight(): number;
   onPresented(listener: (sequence: number, at: number) => void): () => void;
   /** What the worker measured behind surfaces it redrew (only readings that moved). */
@@ -83,6 +95,8 @@ export function createRenderClient(options: {
   desynchronized: boolean;
   telemetry: Telemetry;
   onError(message: string): void;
+  /** The worker can draw: frames posted from now on show the page as it is. */
+  onReady(): void;
 }): RenderClient {
   const listeners = new Set<(sequence: number, at: number) => void>();
   const backdropListeners = new Set<(readings: readonly BackdropReading[]) => void>();
@@ -90,6 +104,7 @@ export function createRenderClient(options: {
   const pending: number[] = [];
   let worker: Worker | null = null;
   let failed = false;
+  let ready = false;
 
   const fail = (message: string) => {
     if (failed) return;
@@ -120,6 +135,7 @@ export function createRenderClient(options: {
       if (adopted) warm = null;
       const created = adopted?.worker ?? new RenderWorker({ name: "liquid-glass" });
       worker = created;
+      ready = adopted?.ready ?? false;
       if (adopted?.failure) queueMicrotask(() => fail(adopted.failure ?? ""));
       created.addEventListener("message", (event: MessageEvent<WorkerMessage>) => {
         const message = event.data;
@@ -141,7 +157,9 @@ export function createRenderClient(options: {
             fail(message.message);
             return;
           case "ready":
+            ready = true;
             markReady();
+            options.onReady();
             return;
         }
       });
@@ -182,7 +200,7 @@ export function createRenderClient(options: {
       if (post({ type: "frame", ...frame })) pending.push(frame.sequence);
     },
     inFlight() {
-      return pending.length;
+      return ready || failed ? pending.length : Number.POSITIVE_INFINITY;
     },
     onPresented(listener) {
       listeners.add(listener);
