@@ -68,7 +68,7 @@ import { rootWalk, Walker } from "./walk";
 
 export interface CaptureHost {
   /** The glass surface an element is, or null. */
-  surfaceOf(element: Element): { id: number; labelsInGlass: boolean } | null;
+  surfaceOf(element: Element): { id: number; labelsInGlass: boolean; body: boolean } | null;
   /**
    * Every glass surface's element, walked or not: one inside a subtree that was hidden when it
    * was captured (a header fading in from opacity 0) still has content moving under it.

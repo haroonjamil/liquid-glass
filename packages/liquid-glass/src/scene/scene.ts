@@ -50,6 +50,7 @@ import {
   clipsContent,
   computedRadii,
   createSurfaceCanvas,
+  isSurfaceVisible,
   opacityProduct,
   placeCanvas,
   resetSiblingStyles,
@@ -497,7 +498,13 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
   const host: CaptureHost = {
     surfaceOf(element) {
       const record = element instanceof HTMLElement ? surfaces.get(element) : undefined;
-      return record ? { id: record.id, labelsInGlass: record.options.labelsInGlass } : null;
+      return record
+        ? {
+            id: record.id,
+            labelsInGlass: record.options.labelsInGlass,
+            body: record.options.body,
+          }
+        : null;
     },
     surfaces: () => surfaces.keys(),
     send(patch, transfer) {
@@ -723,6 +730,8 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     let relevant = false;
     for (const record of records) {
       if (ours(record.target)) continue;
+      if (record.type === "attributes" && (record.attributeName?.startsWith("data-lg-") ?? false))
+        continue;
       relevant = true;
       const target = record.target;
       if (record.type === "childList") ranksDirty = true;
@@ -730,7 +739,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
         const surface = surfaces.get(target);
         if (surface) surface.cssRadii = null;
         // Only a change on something that contains surfaces can restack them.
-        if (!surface && target.querySelector("[data-lg-surface]")) ranksDirty = true;
+        if (!ranksDirty && !surface && target.querySelector("[data-lg-surface]")) ranksDirty = true;
       }
     }
     if (!relevant) return;
@@ -741,7 +750,6 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     subtree: true,
     childList: true,
     attributes: true,
-    attributeFilter: ["style", "class", "hidden", "open", "dir"],
   });
 
   const resizes = new ResizeObserver((entries) => {
@@ -793,10 +801,14 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
   // Frames
   // ------------------------------------------------------------------------------------------
 
-  const resolvedRadii = (record: SurfaceRecord): Radii => {
+  const resolvedRadii = (record: SurfaceRecord, style?: CSSStyleDeclaration): Radii => {
     const { size } = record;
     if (record.options.radius !== null) return resolveRadii(record.options.radius, size);
-    record.cssRadii ??= computedRadii(getComputedStyle(record.element), size.width, size.height);
+    record.cssRadii ??= computedRadii(
+      style ?? getComputedStyle(record.element),
+      size.width,
+      size.height,
+    );
     return record.cssRadii;
   };
 
@@ -804,8 +816,16 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     const { element } = record;
     const width = element.offsetWidth;
     const height = element.offsetHeight;
-    record.visible = element.isConnected && width > 0 && height > 0;
-    if (!record.visible) return;
+    if (!element.isConnected || width <= 0 || height <= 0) {
+      record.visible = false;
+      return;
+    }
+    const style = getComputedStyle(element);
+    if (!isSurfaceVisible(element, style)) {
+      record.visible = false;
+      return;
+    }
+    record.visible = true;
     const sizeChanged = width !== record.size.width || height !== record.size.height;
     record.size = { width, height };
     if (sizeChanged) record.cssRadii = null;
@@ -813,13 +833,12 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     record.screen = fromDomRect(element.getBoundingClientRect());
     // Style changes reset the cached corners; that is also when the canvas may need to move.
     if (record.cssRadii === null || record.host === "sibling") {
-      const style = getComputedStyle(element);
       record.host = clipsContent(style) && style.position !== "sticky" ? "sibling" : "child";
       record.style = record.host === "sibling" ? style : null;
       record.offset = { left: element.offsetLeft, top: element.offsetTop };
     }
     record.opacity = opacityProduct(element, opacities);
-    const radii = resolvedRadii(record);
+    const radii = resolvedRadii(record, style);
     if (sizeChanged || radii.some((r, i) => r !== record.radii[i])) {
       record.radii = radii;
       record.shapes = null;
@@ -1286,7 +1305,10 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
           o.appearance = next.appearance ?? null;
           element.setAttribute("data-lg-appearance", lookOf(record));
         }
-        if ("body" in next) o.body = next.body ?? true;
+        if ("body" in next && (next.body ?? true) !== o.body) {
+          o.body = next.body ?? true;
+          capture?.invalidate(element);
+        }
         if ("adaptive" in next) o.adaptive = next.adaptive ?? null;
         if ("shadowLift" in next) o.shadowLift = next.shadowLift ?? 0;
         if ("specular" in next) {

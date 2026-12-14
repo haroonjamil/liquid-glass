@@ -69,7 +69,7 @@ import type {
 } from "./types";
 
 export interface WalkHost {
-  surfaceOf(element: Element): { id: number; labelsInGlass: boolean } | null;
+  surfaceOf(element: Element): { id: number; labelsInGlass: boolean; body: boolean } | null;
   /** The live frames of an element added with addSource (grabbed at `size` px), or null. */
   sourceOf(element: Element, size: { width: number; height: number }): Resource | null;
   /** Something an element draws finished loading: capture it again. */
@@ -450,7 +450,7 @@ export class Walker {
     }
     const visibility = style.visibility;
     const opacity = Number.parseFloat(style.opacity);
-    if (visibility !== "visible" || !(opacity > 0)) {
+    if (visibility !== "visible" || style.contentVisibility === "hidden" || !(opacity > 0)) {
       record.state = "hidden";
       return;
     }
@@ -498,10 +498,14 @@ export class Walker {
       (radii ??= radiiOf(style, rect.width / zoom, rect.height / zoom, zoom));
 
     const root = el === document.documentElement || el === document.body;
-    this.box(record, style, rect, borders, base, display, zoom, radiiNow, root);
-    const image = style.backgroundImage;
-    if (image !== "none" && !root)
-      this.background(record, style, image, rect, borders, base, zoom, radiiNow);
+    // A surface that draws its own glass body must not paint its CSS fallback fill into the
+    // page backdrop behind itself.
+    if (!surface?.body) {
+      this.box(record, style, rect, borders, base, display, zoom, radiiNow, root);
+      const image = style.backgroundImage;
+      if (image !== "none" && !root)
+        this.background(record, style, image, rect, borders, base, zoom, radiiNow);
+    }
     const childOwner = surface ? surface.id : input.owner;
     if (display === "list-item")
       this.marker(record, style, rect, borders, { ...base, owner: childOwner }, zoom);

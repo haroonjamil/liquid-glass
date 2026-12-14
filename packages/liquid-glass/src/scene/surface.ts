@@ -38,6 +38,24 @@ export function computedRadii(style: CSSStyleDeclaration, width: number, height:
   );
 }
 
+/**
+ * Whether a surface with a non-zero layout box is painted by the browser. Hidden subtrees
+ * (`visibility: hidden`, `content-visibility: hidden`) keep non-zero `offsetWidth`/`offsetHeight`,
+ * so layout size alone would leave surfaces in inactive kept tabs drawing behind visible glass.
+ */
+export function isSurfaceVisible(
+  element: { checkVisibility?: HTMLElement["checkVisibility"] },
+  style: Pick<CSSStyleDeclaration, "visibility" | "contentVisibility">,
+): boolean {
+  if (style.visibility !== "visible" || style.contentVisibility === "hidden") return false;
+  if (
+    typeof element.checkVisibility === "function" &&
+    !element.checkVisibility({ visibilityProperty: true, contentVisibilityAuto: true })
+  )
+    return false;
+  return true;
+}
+
 /** The product of the opacity of an element and all its ancestors. */
 export function opacityProduct(element: Element, cache: Map<Element, number>): number {
   const chain: Element[] = [];
