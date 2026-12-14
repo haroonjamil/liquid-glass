@@ -147,9 +147,9 @@ Chrome and Safari, but Firefox doesn't ship it yet.
 
 ## Materials
 
-- **Regular** frosts what is behind it (a σ 10 px Gaussian) and tones it toward the appearance
-  with a milky lift, so text on it stays legible over anything: in light, black behind shows as
-  151 of 255 and white as 253; in dark, black as 40 and white as 170.
+- **Regular** frosts the backdrop (a σ 10 px Gaussian). The face keeps nearby colors separate
+  and softens intense colors before they clip. At default tint over a flat backdrop, black and
+  white map to 128 and 253 in light appearance, 20 and 132 in dark appearance.
 - **Clear** keeps the backdrop sharp and untoned: only the rim bends it and catches the light. It
   is meant for glass over media, with bold, bright content on it. Floating clear panels (menus,
   popovers, palettes) frost lightly, since they carry text.
@@ -184,11 +184,13 @@ share and fine detail, on the GPU) and the page adapts the glass:
 - **Small regular glass flips.** Controls, toolbars and tab bars (88 px or less on the shorter
   side, not floating, not tinted, no pinned `appearance`) turn into dark glass over dark content
   and light glass over light content, with hysteresis: in light mode dark below a
-  mean luma of 0.1 and light again above 0.3, in dark mode light above 0.9 and dark again below
-  0.7. The flip cross-fades over 0.3 s. Larger glass (panels, menus, sidebars) never flips, and
+  mean luma of 0.34 and light again above 0.48, in dark mode light above 0.63 and dark again below
+  0.46. After the first reading, changes must persist for 0.35 s and cross-fade over 0.5 s.
+  Tab bars keep their floating shadow while adapting with nearby controls.
+  Larger glass (panels, menus, sidebars) never flips, and
   glass inside glass follows the glass it sits on.
-- **Regular glass deepens its shadow over text** (up to 2.5×) and lightens it over a flat light
-  background (to half).
+- **Regular glass softens busy backgrounds** by reducing contrast and saturation behind
+  labels. Its shadow deepens over text (up to 2.5×) and lightens over flat light backgrounds.
 - **Clear glass dims bright content.** A black layer under the glass at up to 35%, plus up to 25% more over busy content with bright strokes, and a σ 3 px
   frost over dense text. Over flat, light content it takes dark labels and no dimming.
 - **Labels follow.** Each surface carries `data-lg-tone="light|dark"`: the tone its labels
@@ -244,6 +246,27 @@ Script-driven changes the scene can't see (a canvas you draw into without `addSo
   `:first-child` inside a surface see them.
 
 ## Telemetry
+
+### FPS meter
+
+```tsx
+import { GlassFpsMeter, GlassScene } from "@glass-sdk/liquid-glass/react";
+
+<GlassScene>
+  <GlassFpsMeter style={{ position: "fixed", top: 24, left: "50%", translate: "-50% 0" }} />
+</GlassScene>;
+```
+
+Press the counter to see 15 seconds of glass draws. Press it again, click outside or use Escape
+to dismiss. The meter takes `appearance`, `material`, `className` and `style`. Mount it where
+the panel has room to open outside the button's bounds.
+
+The meter counts page animation callbacks per second and samples the nearest scene's worker
+every half second, even with scene telemetry off. Each redrawn surface counts as one draw.
+The timing is the worker's average CPU time per presented frame, excluding GPU completion.
+The history clears when the tab is hidden.
+
+### Scene reports
 
 ```ts
 const scene = createGlassScene({ telemetry: true });

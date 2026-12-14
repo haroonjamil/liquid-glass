@@ -135,7 +135,7 @@ export function createRenderClient(options: {
             for (const listener of backdropListeners) listener(message.readings);
             return;
           case "telemetry":
-            if (options.telemetry.enabled) options.telemetry.merge(message.counters);
+            options.telemetry.merge(message.counters);
             return;
           case "error":
             fail(message.message);
@@ -149,8 +149,7 @@ export function createRenderClient(options: {
         event.preventDefault();
         fail(event.message || "The glass worker failed to start");
       });
-      // Telemetry is always collected; the page drops it while its telemetry is off, so turning
-      // it on later needs no message.
+      // The meter can listen to worker batches even when page reporting is off.
       if (!adopted)
         post({ type: "start", desynchronized: options.desynchronized, telemetry: true });
     } catch (error) {

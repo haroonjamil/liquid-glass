@@ -10,8 +10,8 @@ import type { Appearance, BoxShadow, Material, MaterialKind, Rgba } from "../pro
  *   `pull × radius × (1 − depth / bezel)^falloff` px further in, red and blue split by
  *   `dispersion` of that.
  * - The face's tone on luma: `seen + lift + luma × (gain − curve × luma) − luma`, then
- *   saturation around the new luma. Light: black shows as 151 of 255, white as 253. Dark:
- *   black as 40, white as 170.
+ *   saturation around the new luma. The dark face keeps shadows deep and rolls off bright
+ *   highlights. The light face leaves room for color even over a white page.
  * - Lighting: two thin specular rims from a light straight above (`shine`), a sheen just
  *   inside the lit edges, a faint shade inside the top and the flanks, and a hairline just
  *   outside the edge, darkest on the flanks.
@@ -85,8 +85,8 @@ const LIGHTING = {
 
 /** Regular glass's face, per appearance, at tint amount 0.5. */
 const FACE = {
-  light: { frost: 10, lift: 151 / 255, gain: 0.4, curve: 0, saturation: 0.9 },
-  dark: { frost: 10, lift: 40 / 255, gain: 0.85, curve: 0.34, saturation: 1.2 },
+  light: { frost: 10, lift: 128 / 255, gain: 0.55, curve: 0.06, saturation: 1.08 },
+  dark: { frost: 10, lift: 20 / 255, gain: 0.86, curve: 0.42, saturation: 1.28 },
 } as const;
 
 export function resolveMaterial(options: MaterialOptions): Material {
@@ -126,6 +126,7 @@ export function resolveMaterial(options: MaterialOptions): Material {
   const amount = tintAmountOf(options.tintAmount);
   const face = FACE[appearance];
   const t = amount - 0.5;
+  const range = 1 - (dark ? 0.3 : 0.5) * t;
   return {
     kind,
     appearance,
@@ -135,10 +136,13 @@ export function resolveMaterial(options: MaterialOptions): Material {
     dispersion: 0,
     ...SHARP[appearance],
     lift: dark ? face.lift : clamp01(face.lift * (1 + 0.5 * t)),
-    gain: dark ? face.gain * (1 - 0.3 * t) : face.gain,
-    curve: face.curve,
-    saturation: face.saturation,
+    // Scale the whole curve so that increasing tint can't invert the highlights.
+    gain: face.gain * range,
+    curve: face.curve * range,
+    saturation: face.saturation * (1 - 0.4 * t),
     ...lighting,
+    shine: dark ? 0.21 : 0.15,
+    hairline: dark ? 0.46 : 0.38,
     tint,
     dim: 0,
     shadow,

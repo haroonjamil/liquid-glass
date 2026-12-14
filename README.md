@@ -1,5 +1,14 @@
 # Liquid Glass
 
+This branch of [Glass HQ's Liquid Glass](https://github.com/Glass-HQ/liquid-glass) adds
+adaptive regular glass and a React FPS meter inspired by
+[Edo Lunardi's demo](https://x.com/edo_lunardi/status/2129233487253393705).
+Run `bun install` and `bun run dev`, then open `/?meter` on the lab's local URL. Switch
+backgrounds with the tab bar and tap the counter to inspect the last 15 seconds.
+
+To use this branch in another app, run `bun run build` and install the local
+`packages/liquid-glass` directory in that app. The public npm package below is upstream.
+
 Liquid Glass for the web: refraction, frost, rim light and springy motion, drawn by one WebGL2
 renderer in a worker. The same pixels in Chrome, Safari, Firefox and Electron, at the display's
 rate, up to 120 Hz on iPhone.

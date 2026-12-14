@@ -253,6 +253,56 @@ a {
   font-weight: 500;
 }
 
+.adaptive-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 24px 12px;
+  height: 448px;
+  --lg-tab-icon-size: 24px;
+  --lg-tab-width: 90px;
+}
+
+.meter-demo .adaptive-stage {
+  height: 100dvh;
+  min-height: 430px;
+  border-radius: 0;
+  padding-block: max(24px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-bottom));
+}
+
+.adaptive-stage.ember {
+  background:
+    radial-gradient(ellipse at 89% 109%, #000 18%, transparent 63%),
+    radial-gradient(ellipse at -8% -9%, #260600 2%, transparent 44%),
+    radial-gradient(
+      ellipse 94% 165% at -31% -56%,
+      #6d1000 52%,
+      #ad3403 88%,
+      #cf4909 96%,
+      #e56906 99%,
+      transparent 100%
+    ),
+    linear-gradient(
+      126deg,
+      #742300 12%,
+      #891400 30%,
+      #c03304 37%,
+      #2f0300 43%,
+      #891a03 48%,
+      #060101 55%,
+      #2e0600 59%,
+      #050202 64%
+    );
+}
+
+.adaptive-stage.dusk {
+  background:
+    radial-gradient(ellipse at 36% 80%, #633512, transparent 39%),
+    radial-gradient(ellipse at 77% 96%, #1c4560, transparent 47%),
+    radial-gradient(ellipse at 68% 0%, #382242, transparent 48%), #09090a;
+}
+
 /* Materials */
 
 .materials {

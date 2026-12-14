@@ -62,8 +62,7 @@ export interface GlassSegmentedProps extends Omit<
   labelsInGlass?: boolean;
   bleed?: number;
   /**
-   * The bar floats above the content (a tab bar over a scrolling page): it frosts like a panel,
-   * so its labels stay legible over anything, and casts a floating shadow. Default: false.
+   * The bar casts a floating shadow and uses the tab bar's lens motion. Default: false.
    */
   floating?: boolean;
   /** Light or dark glass whatever the scene's appearance. Default: the scene's. */
@@ -116,6 +115,8 @@ export function GlassSegmented({
   });
   const [lensHeight, setLensHeight] = useState(0);
   const [overhang, setOverhang] = useState(0);
+  // A regular tab bar has a panel's shadow, but follows nearby controls as the page scrolls.
+  const floatingControl = floating && (material ?? scene?.material) === "regular";
   const {
     ref: surfaceRef,
     surface,
@@ -130,7 +131,8 @@ export function GlassSegmented({
     lensHeight,
     overhang,
     body: true,
-    floating,
+    floating: floating && !floatingControl,
+    shadowLift: floatingControl ? 1 : 0,
     appearance,
   });
   const mergedRef = useMergedRef<HTMLDivElement>(surfaceRef, ref);

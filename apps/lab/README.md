@@ -12,6 +12,7 @@ bun run dev            # from the repo root, or `vp dev` in apps/lab
 
 | Section                 | What to look for                                                           |
 | ----------------------- | -------------------------------------------------------------------------- |
+| Adaptive glass          | A live FPS meter and tab bar on warm, cool, light and dark backdrops.      |
 | Materials               | Regular and clear glass over the same photo.                               |
 | Text                    | A lens dragged over small type in several scripts, under a tab bar.        |
 | Gradients               | Hard stops, a conic seam and fine stripes under one long piece of glass.   |
@@ -24,6 +25,9 @@ bun run dev            # from the repo root, or `vp dev` in apps/lab
 | Stress                  | Up to 64 surfaces moving over busy content.                                |
 
 ## Settings
+
+Open `/?meter` to run the adaptive glass example alone, without the video or stress test
+keeping the renderer busy. The meter continues sampling page frames while the glass is idle.
 
 The "…" menu in the corner sets appearance, material, tint amount, specular highlights, auto
 motion (things move by themselves) and telemetry (frame rate and timings). They live in the query

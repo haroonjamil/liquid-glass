@@ -12,6 +12,7 @@ import { useEffect, useLayoutEffect, useState } from "react";
 import { Hud } from "./hud/Hud";
 import { Problems } from "./hud/Problems";
 import { setParam, useAppearance, useSettings, type LabSettings } from "./lib/flags";
+import { Adaptive, AdaptiveStage } from "./sections/Adaptive";
 import { Controls } from "./sections/Controls";
 import { Gradients } from "./sections/Gradients";
 import { Highlight } from "./sections/Highlight";
@@ -25,6 +26,7 @@ import { Stress } from "./sections/Stress";
 import { Text } from "./sections/Text";
 
 const sections = [
+  ["adaptive", "Adaptive glass"],
   ["materials", "Materials"],
   ["text", "Text"],
   ["gradients", "Gradients"],
@@ -51,6 +53,20 @@ export function App() {
     document.documentElement.dataset.theme = appearance;
     document.documentElement.style.colorScheme = appearance;
   }, [appearance]);
+
+  // Isolate the meter from the running video and stress test when measuring idle work.
+  if (settings.params.has("meter")) {
+    return (
+      <GlassScene
+        className="meter-demo"
+        appearance={appearance}
+        tintAmount={settings.tint}
+        specular={settings.specular}
+      >
+        <AdaptiveStage />
+      </GlassScene>
+    );
+  }
 
   return (
     <GlassScene
@@ -82,6 +98,7 @@ export function App() {
               corner apply to the whole page and stay in the address, so a view can be shared.
             </p>
           </header>
+          <Adaptive />
           <Materials night={night} />
           <Text auto={settings.auto} />
           <Gradients />

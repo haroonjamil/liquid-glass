@@ -21,6 +21,8 @@ export interface Telemetry {
   /** performance.mark once per name. */
   mark(name: string): void;
   merge(counters: TelemetryCounters): void; // the worker's, prefixed "worker."
+  /** Listen to the renderer's existing batches independently of page reporting. */
+  subscribeWorker(listener: (counters: TelemetryCounters) => void): () => void;
   subscribe(listener: (report: TelemetryReport) => void): () => void;
   setEnabled(enabled: boolean): void;
 }
@@ -83,6 +85,7 @@ const marked = new Set<string>();
 export function createTelemetry(options: { enabled: boolean; reportEveryMs?: number }): Telemetry {
   const reportEveryMs = options.reportEveryMs ?? 1000;
   const listeners = new Set<(report: TelemetryReport) => void>();
+  const workerListeners = new Set<(counters: TelemetryCounters) => void>();
   let counters = new Map<string, Counter>();
   let enabled = options.enabled;
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -149,12 +152,17 @@ export function createTelemetry(options: { enabled: boolean; reportEveryMs?: num
       }
     },
     merge(incoming) {
+      for (const listener of workerListeners) listener(incoming);
       if (!enabled) return;
       for (const name in incoming) {
         const counter = incoming[name];
         if (!counter) continue;
         add(name.startsWith(workerPrefix) ? name : workerPrefix + name, counter.count, counter.ms);
       }
+    },
+    subscribeWorker(listener) {
+      workerListeners.add(listener);
+      return () => workerListeners.delete(listener);
     },
     subscribe(listener) {
       listeners.add(listener);

@@ -8,9 +8,8 @@ import { TONE_FADE_S } from "./tone";
  *
  * - Regular glass is adaptive. Small pieces (controls, toolbars, tab bars) flip between light
  *   and dark glass with what is behind them, and so do the symbols and text on them. Large
- *   pieces (panels, menus, sidebars, anything floating) never flip: the transition would be
- *   distracting over that much area. Every regular piece casts a stronger shadow over text and
- *   a lighter one over a flat light background.
+ *   pieces (panels, menus, sidebars) never flip. Fine detail behind a surface softens its
+ *   color and deepens its shadow to keep labels legible.
  * - Clear glass has no adaptive look of its own: it stays transparent and needs a dimming layer
  *   between it and bright content for what is on it (bright, bold symbols and text) to read.
  *   That layer is black, up to 35% over bright content and none over dark content, applied by the glass itself, in proportion to how bright the content is.
@@ -59,13 +58,11 @@ export interface AdaptInput {
 
 /**
  * When small regular glass flips: each appearance has a band of mean luma. Below the band the glass is dark, above it light, inside
- * it keeps what it was. Light mode glass turns dark only over very dark content (under 0.1) and
- * back over 0.3; dark mode glass turns light only over very bright content (over 0.9) and back
- * under 0.7.
+ * it keeps what it was. Both bands favor the scene's appearance on midtones.
  */
 export const HYSTERESIS: Readonly<Record<Appearance, readonly [low: number, high: number]>> = {
-  light: [0.1, 0.3],
-  dark: [0.7, 0.9],
+  light: [0.34, 0.48],
+  dark: [0.46, 0.63],
 };
 /** The dimming layer for clear glass over bright content. */
 export const CLEAR_DIM = 0.35;
@@ -173,8 +170,9 @@ export function meaningfulChange(
   next: BackdropLevels,
 ): boolean {
   if (!current) return true;
+  // Even a small change matters when it crosses a tone threshold.
+  if (resolveTone(input, next, tone) !== resolveTone(input, current, tone)) return true;
   if (input.kind === "clear") {
-    if (resolveTone(input, next, tone) !== resolveTone(input, current, tone)) return true;
     const now = clearLook(current);
     const then = clearLook(next);
     return (
@@ -299,7 +297,7 @@ export function stepAdapt(
   const toward = (from: number, to: number) =>
     to > from ? Math.min(to, from + step) : Math.max(to, from - step);
   let mix = state.mix;
-  if (reducedMotion || !input.flips) mix = want;
+  if (reducedMotion || !input.flips || !state.shown) mix = want;
   else if (mix !== want) {
     mix = toward(mix, want);
     if (mix !== want) moving = true;
@@ -356,8 +354,8 @@ export function mixMaterials(light: Material, dark: Material, mix: number): Mate
 }
 
 /**
- * The backdrop-dependent parts of a material: clear glass's dimming layer, and the shadow of
- * regular glass, stronger over text and lighter over a flat light background.
+ * Clear glass dims bright content. Regular glass preserves local color over photos and
+ * quiets the backdrop behind labels over text.
  */
 export function adaptMaterial(
   material: Material,
@@ -379,8 +377,19 @@ export function adaptMaterial(
     const fade = labels * labels * (3 - 2 * labels);
     return quantized({ ...material, frost, dim: look.dim * fade });
   }
-  // Regular glass already frosts enough to keep letters behind from reading as letters.
-  const ranged = material;
+  // Keep the frost cache shared. Compress the face toward the label's opposite pole over
+  // dense strokes, in small steps so settling readings don't redraw an otherwise still bar.
+  const veil = Math.round(busy * 12) / 64;
+  const ranged =
+    veil === 0
+      ? material
+      : {
+          ...material,
+          lift: material.lift * (1 - veil) + (1 - labels) * veil,
+          gain: material.gain * (1 - veil),
+          curve: material.curve * (1 - veil),
+          saturation: material.saturation * (1 - veil),
+        };
   const shadow = ranged.shadow;
   if (!shadow) return quantized(ranged);
   // Regular glass: a stronger shadow over text, a lighter one over a flat light background.

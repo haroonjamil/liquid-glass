@@ -266,10 +266,13 @@ vec3 behindAt(vec2 local) {
 // The face's tone: a milky lift of the darks and a gain on luma, then saturation around the
 // toned luma. Clear glass is the identity.
 vec3 face(vec3 seen) {
+  if (uFace.x == 0.0) return seen; // Clear glass.
   float l = dot(seen, LUMA);
-  vec3 toned = seen + uFace.x + l * (uFace.y - uFace.z * l) - l;
-  float tl = dot(toned, LUMA);
-  return clamp(vec3(tl) + (toned - vec3(tl)) * uFace.w, 0.0, 1.0);
+  float tl = uFace.x + l * (uFace.y - uFace.z * l);
+  // Recover subtle colors lost to frost, easing off on vivid pixels before channels clip.
+  float chroma = max(max(seen.r, seen.g), seen.b) - min(min(seen.r, seen.g), seen.b);
+  float saturation = uFace.w * (1.0 - 0.38 * smoothstep(0.12, 0.72, chroma));
+  return clamp(vec3(tl) + (seen - vec3(l)) * saturation, 0.0, 1.0);
 }
 
 // Colored glass keeps some of the light and dark of what is behind it.
@@ -384,6 +387,8 @@ vec4 groundAt(vec2 p) {
     vec3 under = sharpAt(p);
     float h = hairline(f.n, f.d);
     dark = clamp(h / max(min(under.r, min(under.g, under.b)), 0.004), 0.0, 1.0) * f.alpha;
+    // A single nearly black channel should not ink the whole edge of a colorful backdrop.
+    if (uFace.x > 0.0) dark = min(dark, 0.55 * f.alpha);
   }
   if (uShadowAlpha > 0.0 && cover < 1.0) {
     float castDistance = groupDistance(0, uBodyEnd, p - uShadow.xy) - uShadow.w;

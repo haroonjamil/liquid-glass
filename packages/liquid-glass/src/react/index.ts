@@ -4,6 +4,8 @@ export { GlassSurface } from "./surface";
 export type { GlassSurfaceProps, GlassSurfaceOwnProps } from "./surface";
 export { GlassButton } from "./button";
 export type { GlassButtonProps } from "./button";
+export { GlassFpsMeter } from "./fps-meter";
+export type { GlassFpsMeterProps } from "./fps-meter";
 export { GlassHighlight } from "./highlight";
 export type { GlassHighlightProps } from "./highlight";
 export { GlassSegmented, GlassSegmentedItem } from "./segmented";
