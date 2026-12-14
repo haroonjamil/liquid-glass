@@ -1,14 +1,9 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
-import type { Appearance, MaterialKind, Shape } from "../protocol";
+import type { Appearance, MaterialKind } from "../protocol";
 import { GlassButton } from "./button";
-import {
-  prefersReducedMotion,
-  useGlassScene,
-  useGlassSurface,
-  useGlassTone,
-  useSurfaceMotion,
-} from "./hooks";
+import { GlassCallout } from "./callout";
+import { prefersReducedMotion, useGlassScene, useGlassTone } from "./hooks";
 
 export interface GlassFpsMeterProps {
   className?: string;
@@ -126,13 +121,7 @@ function Details({
   sample: typeof empty;
   open: boolean;
 }) {
-  const { ref, element, surface } = useGlassSurface({
-    radius: 22,
-    floating: true,
-    appearance,
-    material,
-    overhang: 14,
-  });
+  const [element, setElement] = useState<HTMLElement | null>(null);
   const [anchor, setAnchor] = useState({ shift: 0, above: false });
   useLayoutEffect(() => {
     const parent = element?.parentElement;
@@ -158,37 +147,14 @@ function Details({
     return () => window.removeEventListener("resize", position);
   }, [element]);
 
-  // Both parts share a field so the rim runs continuously around the tip.
-  useSurfaceMotion(surface, "pointer", (_now, _dt, s) => {
-    const { width, height } = s.size;
-    const body: Shape = {
-      role: "body",
-      rect: { x: 0, y: 0, width, height },
-      radii: s.radii,
-      lift: 0,
-      magnify: 1,
-      alpha: 1,
-      merge: 18,
-      tint: null,
-      light: 0,
-    };
-    const tip: Shape = {
-      ...body,
-      rect: {
-        x: width / 2 - anchor.shift - 5,
-        y: anchor.above ? height - 1 : -11,
-        width: 10,
-        height: 12,
-      },
-      radii: [5, 5, 5, 5],
-    };
-    return { shapes: [body, tip], moving: false };
-  });
-
   return (
-    <section
-      ref={ref}
+    <GlassCallout
+      ref={setElement}
+      pointAt={element?.parentElement}
+      appearance={appearance}
+      material={material}
       id={id}
+      role="region"
       aria-label="Page performance"
       data-lg-fps-panel=""
       aria-hidden={!open}
@@ -214,7 +180,7 @@ function Details({
         </span>
         <span>{sample.ms ? sample.ms.toFixed(2) : "0"} ms a frame</span>
       </span>
-    </section>
+    </GlassCallout>
   );
 }
 

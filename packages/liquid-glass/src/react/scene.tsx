@@ -59,13 +59,18 @@ const loadEngine = (): Promise<Engine> =>
   ));
 
 /**
- * Starts loading the engine and warming its renderer now, ahead of the first `<GlassScene>`, so
- * glass is drawn sooner after it mounts. Call it as early as the app starts.
+ * Starts loading the engine and warming a renderer now, ahead of the next `<GlassScene>`, so
+ * glass is drawn sooner after it mounts. Call it as early as the app starts, and again ahead of a
+ * scene that mounts later (a popover's, when the pointer reaches its trigger): every scene has a
+ * renderer of its own, and the one warmed here is taken by the next scene to mount.
  */
 export const preloadGlassEngine = (): void => {
-  loadEngine().catch(() => {
-    // The scene loads it again when it mounts, and reports what fails.
-  });
+  loadEngine()
+    .then(() => import("../render/client"))
+    .then((render) => render.warmRenderWorker())
+    .catch(() => {
+      // The scene loads it again when it mounts, and reports what fails.
+    });
 };
 
 /**
