@@ -94,7 +94,7 @@ const css = `
 :where([data-lg-notice]){border-radius:22px;font-size:14px}
 :where([data-lg-notice])>output{flex:1;overflow-wrap:anywhere}
 :where([data-lg-connection]){box-sizing:border-box;display:flex;gap:12px;align-items:center;width:min(100%,360px);padding:10px 12px 10px 20px;border-radius:999px;color:white;font-size:15px;line-height:1.35;text-align:center}
-:where([data-lg-connection])>span:first-of-type{flex:1;min-width:0}
+:where([data-lg-connection-copy]){flex:1;min-width:0}
 :where([data-lg-connection]) strong,:where([data-lg-connection]) strong+span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 :where([data-lg-connection]) strong+span{opacity:.76;font-size:14px}
 :where([data-lg-battery]){position:relative;display:grid;place-items:center;width:44px;height:44px;font-size:13px;font-weight:650;font-variant-numeric:tabular-nums}

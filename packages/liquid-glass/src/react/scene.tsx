@@ -8,6 +8,8 @@ import { SceneContext, useMergedRef } from "./hooks";
 import type { Engine, SceneContextValue } from "./hooks";
 
 export interface GlassSceneProps extends ComponentPropsWithRef<"div"> {
+  /** Capture a wider ancestor for overlays that render in a portal, such as document.body. */
+  captureRoot?: HTMLElement;
   /** Default material for surfaces. Default: "regular". */
   material?: MaterialKind;
   /** Default: follows `prefers-color-scheme`. */
@@ -67,6 +69,7 @@ export const preloadGlassEngine = (): void => {
  * `useGlassScene()` returns null.
  */
 export function GlassScene({
+  captureRoot,
   material = "regular",
   appearance = "auto",
   tintAmount = "default",
@@ -98,7 +101,7 @@ export function GlassScene({
     let live = true;
     // Created with the options of the latest render; later changes go through `configure`.
     const create = (engine: Engine) => {
-      created = engine.createGlassScene({ root, ...latest.current });
+      created = engine.createGlassScene({ root: captureRoot ?? root, ...latest.current });
       setLoaded({ scene: created, engine });
     };
     // Loaded already: the scene and its surfaces come in this commit, before the first paint.
@@ -120,7 +123,7 @@ export function GlassScene({
       setLoaded(null);
       setFailed(false);
     };
-  }, [root]);
+  }, [root, captureRoot]);
 
   const scene = loaded?.scene ?? null;
   useLayoutEffect(() => {

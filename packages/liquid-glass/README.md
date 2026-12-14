@@ -163,6 +163,11 @@ start a short entrance after the first glass frame or on CSS fallback. Mount the
 when you want it to appear. A new React key replays the entrance. Reduced motion skips it.
 Use individual surfaces for this effect, as grouped members share a canvas.
 
+Omit `battery` for devices without a reported charge. Use `accessory` for a custom
+indicator and `render={<button type="button" />}` for an interactive banner.
+For a portal, set `captureRoot={document.body}` on its `GlassScene` to include the
+page behind the overlay. Mount that scene only while the overlay is present.
+
 ## Corners
 
 Glass draws every corner as a continuous corner, not a circular arc: a squircle that keeps a

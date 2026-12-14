@@ -215,19 +215,23 @@ export function GlassSearchField(props: GlassSearchFieldProps) {
 
 export interface GlassConnectionBannerProps extends Common {
   name: string;
-  status?: string;
-  battery: number;
+  status?: ReactNode;
+  battery?: number;
   icon?: ReactNode;
+  /** Custom trailing content in place of the standard battery indicator. */
+  accessory?: ReactNode;
+  render?: GlassSurfaceOwnProps["render"];
 }
 
 export function GlassConnectionBanner({
   name,
   status = "Connected",
   battery,
+  accessory,
   icon,
   ...glass
 }: GlassConnectionBannerProps) {
-  const level = Math.round(Math.min(100, Math.max(0, battery)));
+  const level = battery === undefined ? null : Math.round(Math.min(100, Math.max(0, battery)));
   return (
     <GlassSurface
       material="clear"
@@ -254,30 +258,33 @@ export function GlassConnectionBanner({
           <rect x="16" y="12" width="5" height="9" rx="2.5" />
         </svg>
       )}
-      <span>
+      <span data-lg-connection-copy="">
         <strong>{name}</strong>
-        <span>{status}</span>
+        <span data-lg-connection-status="">{status}</span>
       </span>
-      <span data-lg-battery="">
-        <svg viewBox="0 0 44 44" fill="none" strokeWidth="4" aria-hidden="true">
-          <circle cx="22" cy="22" r="19" stroke="currentColor" opacity=".18" />
-          <circle
-            cx="22"
-            cy="22"
-            r="19"
-            pathLength="100"
-            stroke="#38dc77"
-            strokeLinecap="round"
-            strokeDasharray={`${level} 100`}
-            strokeOpacity={level ? 1 : 0}
-            transform="rotate(-90 22 22)"
-          />
-        </svg>
-        <span aria-hidden="true">{level}</span>
-        <span style={{ position: "absolute", clipPath: "inset(50%)", whiteSpace: "nowrap" }}>
-          Battery {level}%
-        </span>
-      </span>
+      {accessory ??
+        (level !== null && (
+          <span data-lg-battery="">
+            <svg viewBox="0 0 44 44" fill="none" strokeWidth="4" aria-hidden="true">
+              <circle cx="22" cy="22" r="19" stroke="currentColor" opacity=".18" />
+              <circle
+                cx="22"
+                cy="22"
+                r="19"
+                pathLength="100"
+                stroke="#38dc77"
+                strokeLinecap="round"
+                strokeDasharray={`${level} 100`}
+                strokeOpacity={level ? 1 : 0}
+                transform="rotate(-90 22 22)"
+              />
+            </svg>
+            <span aria-hidden="true">{level}</span>
+            <span style={{ position: "absolute", clipPath: "inset(50%)", whiteSpace: "nowrap" }}>
+              Battery {level}%
+            </span>
+          </span>
+        ))}
     </GlassSurface>
   );
 }
