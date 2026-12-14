@@ -68,6 +68,7 @@ export type { GlassGroupProps } from "./group";
 export { GlassProgressiveBlur } from "./progressive";
 export type { BlurSize, GlassProgressiveBlurProps } from "./progressive";
 export {
+  useHasGlassScene,
   useGlassScene,
   useGlassTelemetry,
   useGlassSurface,

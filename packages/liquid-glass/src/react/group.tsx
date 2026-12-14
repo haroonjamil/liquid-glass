@@ -28,6 +28,8 @@ export interface GlassGroupProps extends ComponentPropsWithRef<"div"> {
   labelsInGlass?: boolean;
   /** The group's shadow will lift to a floating one (a menu): keep room for it from the start. */
   liftable?: boolean;
+  /** Adapt to what is behind this group. Default: the scene's. */
+  adaptive?: boolean;
 }
 
 /** The merge radius for a spacing: 24 px at the default 7.33. */
@@ -56,6 +58,7 @@ export function GlassGroup({
   spacing = 7.33,
   labelsInGlass = false,
   liftable,
+  adaptive,
   ref,
   children,
   ...props
@@ -104,6 +107,7 @@ export function GlassGroup({
     ...look(),
     floating,
     liftable,
+    adaptive,
     labelsInGlass,
     ...reach(),
     radius: undefined,

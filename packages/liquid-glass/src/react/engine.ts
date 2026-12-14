@@ -4,7 +4,7 @@
  * costs only the components; the files in `react/` may import from here with `import type` only.
  */
 
-export { createGlassScene } from "../scene/scene";
+export { createGlassScene, primeEngineModules } from "../scene/scene";
 export { computedRadii } from "../scene/surface";
 export { resolveRadii } from "../core/geometry";
 export { resolveColor } from "../core/color";

@@ -48,10 +48,16 @@ const loadEngine = (): Promise<Engine> =>
     // The scene loads the renderer and the capture once it's created. Asking for all three now
     // loads them at once, and the renderer's worker starts on its GL context and shaders as soon
     // as its code is here, before any scene needs it.
-    import("../render/client").then((render) => render.warmRenderWorker()),
+    import("../render/client").then((render) => {
+      render.warmRenderWorker();
+      return render;
+    }),
     import("../capture"),
   ]).then(
-    ([engine]) => (loadedEngine = engine),
+    ([engine, render, captureModule]) => {
+      engine.primeEngineModules(render.createRenderClient, captureModule.createCapture);
+      return (loadedEngine = engine);
+    },
     (error: unknown) => {
       engineRequest = null;
       throw error;

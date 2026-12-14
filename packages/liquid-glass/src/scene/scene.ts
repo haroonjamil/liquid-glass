@@ -311,6 +311,19 @@ const coastMs = 120;
 
 const transparent = (color: Rgba | null) => !color || color[3] === 0;
 
+/** Cached engine modules once loaded, so later scenes start synchronously without a microtask hop. */
+let loadedModules: {
+  createRenderClient: typeof import("../render/client").createRenderClient;
+  createCapture: typeof import("../capture").createCapture;
+} | null = null;
+
+export function primeEngineModules(
+  createRenderClient: typeof import("../render/client").createRenderClient,
+  createCapture: typeof import("../capture").createCapture,
+): void {
+  loadedModules = { createRenderClient, createCapture };
+}
+
 export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
   const root = options.root ?? document.body;
   const doc = root.ownerDocument;
@@ -511,7 +524,11 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       telemetry,
       // Deferred: the client may fail while it is being created, before it is assigned.
       onError: (message) => queueMicrotask(() => fail(message)),
-      onReady: () => scene.requestFrame(),
+      onReady: () => {
+        if (destroyed || error) return;
+        dirty = true;
+        pacer.drawNow();
+      },
     });
     unsubscribePresented = client.onPresented(onPresented);
     unsubscribeBackdrop = client.onBackdrop((readings) => {
@@ -566,17 +583,19 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     ranksDirty = true;
     // The first frame is drawn at once: the page is laid out already, and waiting for the next
     // display frame would only show the glass a frame later.
-    pacer.drawNow();
+    if (client.inFlight() < 2) pacer.drawNow();
   };
 
-  Promise.all([import("../render/client"), import("../capture")]).then(
-    ([render, captureModule]) =>
-      startEngine(render.createRenderClient, captureModule.createCapture),
-    (thrown: unknown) =>
-      fail(
-        `The glass engine failed to load: ${thrown instanceof Error ? thrown.message : String(thrown)}`,
-      ),
-  );
+  let immediateScheduled = false;
+  const scheduleImmediateDraw = () => {
+    if (immediateScheduled || destroyed || error) return;
+    immediateScheduled = true;
+    queueMicrotask(() => {
+      immediateScheduled = false;
+      if (destroyed || error || !dirty || !client || !capture) return;
+      if (client.inFlight() < 2) pacer.drawNow();
+    });
+  };
 
   const boost = gesture ? createBoost(doc.body) : null;
   // A scroll-driven animation of a non-composited property: keeps WebKit sending fresh scroll
@@ -930,6 +949,20 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
   const draw = (now: number, dt: number): boolean => {
     lastDt = dt;
     lightTurning = false;
+    // Measure newly added surfaces before motion callbacks run, so callbacks reading `surface.size`
+    // (such as a callout placing its tip) produce real shapes on the very first frame.
+    let unmeasured = false;
+    for (const record of surfaces.values()) {
+      if (!record.measured) {
+        unmeasured = true;
+        break;
+      }
+    }
+    if (unmeasured) {
+      const initialOpacities = new Map<Element, number>();
+      for (const record of surfaces.values())
+        if (!record.measured) measure(record, initialOpacities);
+    }
     // Motion first: callbacks may write styles that the measurement then reads.
     const stillMoving = stepMotion(now, dt);
     dirty = false;
@@ -1366,6 +1399,9 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       capture?.invalidate(element);
     }
     scene.requestFrame();
+    // Draw a newly mounted surface in a microtask (after sibling effects register its motion
+    // shapes) rather than waiting an extra rAF frame before the worker even sees it.
+    if (client && capture) scheduleImmediateDraw();
     return handle;
   };
 
@@ -1484,6 +1520,20 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
   };
 
   pacer.wake();
+  if (loadedModules) {
+    startEngine(loadedModules.createRenderClient, loadedModules.createCapture);
+  } else {
+    Promise.all([import("../render/client"), import("../capture")]).then(
+      ([render, captureModule]) => {
+        primeEngineModules(render.createRenderClient, captureModule.createCapture);
+        startEngine(render.createRenderClient, captureModule.createCapture);
+      },
+      (thrown: unknown) =>
+        fail(
+          `The glass engine failed to load: ${thrown instanceof Error ? thrown.message : String(thrown)}`,
+        ),
+    );
+  }
   return scene;
 }
 

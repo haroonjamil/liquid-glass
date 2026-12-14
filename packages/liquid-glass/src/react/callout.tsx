@@ -22,6 +22,8 @@ export interface GlassCalloutProps extends ComponentPropsWithRef<"div"> {
   material?: MaterialKind;
   /** Light or dark glass whatever the scene's appearance. */
   appearance?: Appearance;
+  /** Adapt to what is behind this callout. Default: the scene's. */
+  adaptive?: boolean;
 }
 
 /** How far the tip stands off the edge, and how wide it is. */
@@ -56,6 +58,7 @@ export function GlassCallout({
   radius = 22,
   material,
   appearance,
+  adaptive,
   ref,
   children,
   ...rest
@@ -69,6 +72,7 @@ export function GlassCallout({
     floating: true,
     appearance,
     material,
+    adaptive,
     overhang: reach + 3,
   });
   const merged = useMergedRef<HTMLDivElement>(surfaceRef, ref);

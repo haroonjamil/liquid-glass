@@ -29,6 +29,8 @@ export interface GlassButtonProps extends ComponentPropsWithRef<"button"> {
   bleed?: number;
   /** Light or dark glass whatever the scene's appearance. Default: the scene's. */
   appearance?: Appearance;
+  /** Adapt to what is behind this button. Default: the scene's. */
+  adaptive?: boolean;
   /**
    * Scale at full press. Default: 1.164 for buttons up to 66 px wide (at least
    * 2.5 px of growth); wider buttons grow by the same px as a 66 px one.
@@ -45,6 +47,7 @@ export function GlassButton({
   labelsInGlass,
   bleed,
   appearance,
+  adaptive,
   pressScale,
   ref,
   type = "button",
@@ -73,6 +76,7 @@ export function GlassButton({
     labelsInGlass,
     bleed,
     appearance,
+    adaptive,
     // Room for the full growth plus the rubber-band pull.
     overhang: engine
       ? (engine.press.measuredSize * (engine.press.scale - 1)) / 2 + engine.press.pullLimit + 2

@@ -73,3 +73,31 @@ test("motion keeps time while the worker is behind, and the owed frame draws onc
   expect(drawn).toBe(1);
   pacer.destroy();
 });
+
+test("drawNow posts immediately even within minFrameMs of the previous draw", () => {
+  display();
+  let drawn = 0;
+  let owed = true;
+  const pacer = createPacer({
+    gesture: false,
+    boost: null,
+    telemetry: createTelemetry({ enabled: false }),
+    sample() {},
+    wants: () => ({ draw: owed, awake: owed }),
+    inFlight: () => 0,
+    draw() {
+      drawn++;
+      owed = false;
+      return true;
+    },
+    step() {},
+    park() {},
+  });
+  pacer.drawNow();
+  expect(drawn).toBe(1);
+
+  owed = true;
+  pacer.drawNow();
+  expect(drawn).toBe(2);
+  pacer.destroy();
+});

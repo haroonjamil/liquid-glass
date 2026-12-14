@@ -128,7 +128,7 @@ export function createPacer(options: PacerOptions): Pacer {
     holdVsync();
   };
 
-  const tick = (vsyncAt?: number) => {
+  const tick = (vsyncAt?: number, immediate = false) => {
     frame = 0;
     if (destroyed || !running) return;
     // On rAF, use the frame's own timestamp: callbacks can run a couple of ms late after other
@@ -138,7 +138,11 @@ export function createPacer(options: PacerOptions): Pacer {
     options.sample(now);
     const { draw: wants, awake } = options.wants(now);
     const dt = Math.min(Math.max(0, now - lastStepAt) / 1000, loop.stepCapFrames / loop.displayHz);
-    if (wants && now - lastDrawAt >= minFrameMs && options.inFlight() < loop.framesInFlight) {
+    if (
+      wants &&
+      (immediate || now - lastDrawAt >= minFrameMs) &&
+      options.inFlight() < loop.framesInFlight
+    ) {
       lastStepAt = now;
       const previous = lastDrawAt;
       lastDrawAt = now;
@@ -203,10 +207,11 @@ export function createPacer(options: PacerOptions): Pacer {
     drawNow() {
       if (destroyed || document.visibilityState === "hidden") return;
       if (frame) cancelAnimationFrame(frame);
+      frame = 0;
       activeAt = performance.now();
       startVsync();
       running = true;
-      tick();
+      tick(undefined, true);
     },
     wake() {
       if (destroyed || document.visibilityState === "hidden") return;

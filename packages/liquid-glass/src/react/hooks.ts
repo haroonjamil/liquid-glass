@@ -56,6 +56,9 @@ let motionQuery: MediaQueryList | null = null;
 export const prefersReducedMotion = (): boolean =>
   (motionQuery ??= matchMedia("(prefers-reduced-motion: reduce)")).matches;
 
+/** Whether this component is inside a `<GlassScene>`, even while the engine is still loading. */
+export const useHasGlassScene = (): boolean => useContext(SceneContext) !== null;
+
 /** The nearest `<GlassScene>`'s scene, or null before it has mounted (and outside one). */
 export const useGlassScene = (): GlassScene | null => useContext(SceneContext)?.scene ?? null;
 
