@@ -131,20 +131,32 @@ float shapeDistance(int i, vec2 p, out vec2 normal) {
   vec2 rel = p - box.xy;
   vec2 h = box.zw;
   vec4 radii = uRadii[i];
-  // Each corner owns the part of the shape nearest it. A side is split between its two corners
-  // in proportion to their radii, so a large corner beside a small one (a menu's first row,
-  // concentric with the menu above a small corner below) keeps its whole curve, and the two
-  // curves meet on the straight part of the side between them.
-  float splitLeft = h.y * (2.0 * radii.x / max(radii.x + radii.w, 1e-3) - 1.0);
-  float splitRight = h.y * (2.0 * radii.y / max(radii.y + radii.z, 1e-3) - 1.0);
-  bool top = rel.y < (rel.x < 0.0 ? splitLeft : splitRight);
-  float splitTop = h.x * (2.0 * radii.x / max(radii.x + radii.y, 1e-3) - 1.0);
-  float splitBottom = h.x * (2.0 * radii.w / max(radii.w + radii.z, 1e-3) - 1.0);
-  bool left = rel.x < (top ? splitTop : splitBottom);
-  float r = left ? (top ? radii.x : radii.w) : (top ? radii.y : radii.z);
-  // No corner reaches past its share of either side.
-  float shareY = left ? (top ? splitLeft + h.y : h.y - splitLeft) : (top ? splitRight + h.y : h.y - splitRight);
-  float shareX = top ? (left ? splitTop + h.x : h.x - splitTop) : (left ? splitBottom + h.x : h.x - splitBottom);
+  bool top, left;
+  float r, shareX, shareY;
+  // Equal nonzero radii split both axes at the center. Keep the existing handling
+  // of degenerate corners where the denominators below are clamped.
+  if (radii.x >= 1e-3 && all(equal(radii, radii.xxxx))) {
+    top = rel.y < 0.0;
+    left = rel.x < 0.0;
+    r = radii.x;
+    shareX = h.x;
+    shareY = h.y;
+  } else {
+    // Each corner owns the part of the shape nearest it. A side is split between its two corners
+    // in proportion to their radii, so a large corner beside a small one (a menu's first row,
+    // concentric with the menu above a small corner below) keeps its whole curve, and the two
+    // curves meet on the straight part of the side between them.
+    float splitLeft = h.y * (2.0 * radii.x / max(radii.x + radii.w, 1e-3) - 1.0);
+    float splitRight = h.y * (2.0 * radii.y / max(radii.y + radii.z, 1e-3) - 1.0);
+    top = rel.y < (rel.x < 0.0 ? splitLeft : splitRight);
+    float splitTop = h.x * (2.0 * radii.x / max(radii.x + radii.y, 1e-3) - 1.0);
+    float splitBottom = h.x * (2.0 * radii.w / max(radii.w + radii.z, 1e-3) - 1.0);
+    left = rel.x < (top ? splitTop : splitBottom);
+    r = left ? (top ? radii.x : radii.w) : (top ? radii.y : radii.z);
+    // No corner reaches past its share of either side.
+    shareY = left ? (top ? splitLeft + h.y : h.y - splitLeft) : (top ? splitRight + h.y : h.y - splitRight);
+    shareX = top ? (left ? splitTop + h.x : h.x - splitTop) : (left ? splitBottom + h.x : h.x - splitBottom);
+  }
   r = min(r, min(shareX, shareY));
   float most = SQUIRCLE * clamp(uSmoothing[i], 0.0, 1.0);
   // Smoothing along the horizontal edge (it eases into the top or bottom) and the vertical one.
@@ -156,8 +168,9 @@ float shapeDistance(int i, vec2 p, out vec2 normal) {
   vec2 q = rel * side - (h - r);
   float edge = max(q.x, q.y) - r;
   float span = length(q);
-  float phi = atan(q.y, q.x);
-  if (r > 1e-3 && span > 1e-4 && phi >= -atan(sSide) && phi <= HALF_PI + atan(sTop)) {
+  // The corner lies between the rays (1, -sSide) and (-sTop, 1).
+  if (r > 1e-3 && span > 1e-4 && q.y >= -sSide * q.x && q.x >= -sTop * q.y) {
+    float phi = atan(q.y, q.x);
     vec2 u = q / span;
     // The top's transition is measured from the x axis, the side's (mirrored) from the y axis.
     vec2 shape = phi > 0.7853982 ? transition(sTop, phi) : transition(sSide, HALF_PI - phi) * vec2(1.0, -1.0);
@@ -297,7 +310,7 @@ vec3 tinted(vec3 seen, vec4 tint) {
 // `uLight`, so they slide around the rim toward the pointer and stay exactly as subtle.
 const vec2 LIGHT_AXIS = vec2(0.0, -1.0);
 const float BEVEL = 1.2;
-const float SHINE_POWER = 3.0;
+const float SHADE_DEPTH = 18.0;
 const float SHEEN_DEPTH = 6.0;
 const float SHADE = 0.019;
 const float HAIRLINE_WIDTH = 0.85;
@@ -305,21 +318,22 @@ const float HAIRLINE_WIDTH = 0.85;
 // The lighting on the face: a faint shade inside the lit edge and along the flanks, a sheen
 // screen-blended just inside the top and bottom, and two thin specular rims on the bevel.
 vec3 finish(vec3 seen, vec2 n, float d) {
+  if (d <= -SHADE_DEPTH) return seen;
   float within = max(-d, 0.0);
-  vec2 axis = uLight.xy;
-  float facing = dot(n, axis);
-  float entry = pow(max(facing, 0.0), SHINE_POWER);
-  float exit = pow(max(-facing, 0.0), SHINE_POWER);
-  float flank = 1.0 - abs(facing);
-  float bump = smoothstep(0.0, 7.0, within) * (1.0 - smoothstep(7.0, 18.0, within));
+  float facing = dot(n, uLight.xy);
+  float alignment = abs(facing);
+  // Only one of the opposing lights contributes at a time.
+  float shine = alignment * alignment * alignment;
+  float flank = 1.0 - alignment;
+  float bump = smoothstep(0.0, 7.0, within) * (1.0 - smoothstep(7.0, SHADE_DEPTH, within));
   float flankBand = 1.0 - smoothstep(5.0, 17.0, within);
   seen *= 1.0 - (SHADE * max(facing, 0.0) * bump + SHADE * flank * flankBand);
   // The caller multiplies by face coverage. Keep the highlight's weight relative to
   // the covered part of the pixel. 0.85 gives the same area as the old cos^3 bevel.
   float bevel = rimCoverage(-d, 0.85 * BEVEL) / max(coverage(d), 1e-4);
-  float gleam = uLighting.x * (entry + exit) * bevel;
+  float gleam = uLighting.x * shine * bevel;
   float carried = 1.0 - clamp(within / SHEEN_DEPTH, 0.0, 1.0);
-  float sheen = uLighting.y * (entry + exit) * carried;
+  float sheen = uLighting.y * shine * carried;
   seen += (1.0 - seen) * sheen;
   return min(seen + gleam, vec3(1.0));
 }
