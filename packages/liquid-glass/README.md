@@ -273,8 +273,10 @@ Glass refracts what the capture can redraw:
   surfaces and their content.
 - Fed live: `<canvas>` and `<video>` elements, with `scene.addSource(element)` (or
   `useGlassScene()?.addSource(element)` in an effect). It returns a stop function.
-- Not supported: iframes and cross-origin images without CORS (transparent under glass, so the
-  scene's `backdrop` color shows there); CSS filters, blend modes, masks, inset shadows and
+- Cross-origin `<img>` loaded without `crossorigin` is fetched again with CORS for the glass, so
+  it shows when its server allows CORS.
+- Not supported: iframes and cross-origin images whose server refuses CORS (a neutral
+  placeholder under glass); CSS filters, blend modes, masks, inset shadows and
   `backdrop-filter` on content (the content is drawn without the effect); 3D perspective.
 
 Changes under glass are picked up by MutationObserver, ResizeObserver, font and image loads.

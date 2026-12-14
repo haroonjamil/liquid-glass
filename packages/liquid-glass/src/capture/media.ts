@@ -47,14 +47,19 @@ const sameOrigin = (src: string): boolean => {
 /** An SVG given inline, which may hold a `foreignObject` and so taint what it's drawn into. */
 const inlineSvg = (src: string): boolean => /^data:image\/svg\+xml[;,]/i.test(src);
 
-/** Whether a loaded image's pixels can be read (and so sent to the worker). */
+/**
+ * Whether a loaded image's pixels can be read (and so sent to the worker). The answer depends on
+ * how it was fetched as well as where from: the same URL is unreadable without CORS and readable
+ * with it.
+ */
 export function imageReadable(image: HTMLImageElement, src: string): boolean {
   if (sameOrigin(src) && !inlineSvg(src)) return true;
-  const known = readable.get(src);
+  const key = `${image.crossOrigin ?? ""}|${src}`;
+  const known = readable.get(key);
   if (known !== undefined) return known;
   const ok = pixelsReadable(image);
   if (readable.size > 2048) readable.clear();
-  readable.set(src, ok);
+  readable.set(key, ok);
   return ok;
 }
 

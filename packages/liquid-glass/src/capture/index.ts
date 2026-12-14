@@ -36,8 +36,9 @@
  * - Fonts: font-feature-settings, font-variation-settings and font-variant-numeric have no
  *   canvas equivalent; text using them may differ slightly in width.
  * - Pixels the page cannot read are not sent: cross-origin images, videos and canvases without
- *   CORS draw a neutral placeholder (counted as page.capture.tainted). SVG images cannot load
- *   external resources, and `<use>` of an external sprite file draws nothing.
+ *   CORS draw a neutral placeholder (counted as page.capture.tainted). An `<img>` loaded
+ *   without `crossorigin` is loaded again with it, and drawn if its server allows CORS. SVG
+ *   images cannot load external resources, and `<use>` of an external sprite file draws nothing.
  * - Only the window around what is visible is captured: each scroller's visible area plus one
  *   of its own size beyond every edge. Scrolling further captures more (immediately when the
  *   edge gets close). An element entirely outside its window is skipped with its subtree, even

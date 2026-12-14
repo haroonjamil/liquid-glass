@@ -1057,14 +1057,20 @@ export class Walker {
     const place = fitObject(style.objectFit, style.objectPosition, content, natural, zoom);
     if (!place) return;
     const radii = rectEqual(place.dest, content) ? contentRadii(content) : ZERO_RADII;
-    if (!imageReadable(img, src)) {
+    // A cross-origin picture loaded without CORS can't be read, but its server may allow CORS:
+    // a copy loaded with it is drawn instead, and the placeholder only while it loads or if it fails.
+    const readable = imageReadable(img, src)
+      ? img
+      : loadImage(src, img, (el) => this.host.loaded(el));
+    if (!readable) {
       this.placeholder(record, place.dest, radii, base);
       return;
     }
     const size = bitmapSize(natural, place.object, this.dpr, natural.vector);
     const key = `img|${size.width}x${size.height}|${src}`;
     const resource =
-      this.store.get(key) ?? this.store.putAsync(key, () => bitmapOf(img, size.width, size.height));
+      this.store.get(key) ??
+      this.store.putAsync(key, () => bitmapOf(readable, size.width, size.height));
     const k = size.width / natural.width;
     const source = {
       x: place.source.x * k,
