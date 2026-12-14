@@ -127,7 +127,7 @@ Import `GlassSearchField`, `GlassComposer` and `GlassNotice` from
 `@glass-sdk/liquid-glass/react` and render them inside a `GlassScene`.
 
 ```tsx
-<GlassSearchField label="Search notes" value={query} onValueChange={setQuery} />
+<GlassSearchField expandable label="Search notes" value={query} onValueChange={setQuery} />
 <GlassComposer label="New note" sendLabel="Add note" onSend={addNote} />
 {deleted && (
   <GlassNotice action={{ label: "Undo", onClick: undo }} onDismiss={dismiss}>
@@ -139,6 +139,22 @@ Import `GlassSearchField`, `GlassComposer` and `GlassNotice` from
 Both fields support `defaultValue` for uncontrolled use and forward their ref to the input.
 Escape clears search. Enter or the send button submits trimmed, nonempty text and clears
 the composer. The parent controls when the notice disappears.
+
+With `expandable`, the field reserves its full layout width while the glass expands from
+the magnifier. This keeps the canvas size fixed. Escape clears a query, then closes the field.
+
+### Connection banner and entrance motion
+
+```tsx
+<GlassConnectionBanner name="Studio Headphones" battery={85} />
+<GlassSurface enter radius="capsule">Saved</GlassSurface>
+```
+
+The banner defaults to clear glass with a subtle dark tint. Supply `icon`, `status`, `material`
+or `tint` to customize it. The battery level is a percentage. Both examples use `enter` to
+start a short entrance after the first glass frame or on CSS fallback. Mount the surface
+when you want it to appear. A new React key replays the entrance. Reduced motion skips it.
+Use individual surfaces for this effect, as grouped members share a canvas.
 
 ## Corners
 

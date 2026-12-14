@@ -1,15 +1,45 @@
 import {
   GlassComposer,
+  GlassConnectionBanner,
+  GlassButton,
   GlassNotice,
   GlassSearchField,
   GlassSurface,
 } from "@glass-sdk/liquid-glass/react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Section, Stage } from "../lib/ui";
 
 const initial = ["Pick up film rolls", "Book the train to Paris", "Send Maya the playlist"].map(
   (text, index, entries) => ({ text, id: entries.length - index - 1 }),
 );
+
+function Connection() {
+  const host = useRef<HTMLDivElement>(null);
+  const [play, setPlay] = useState(0);
+  useEffect(() => {
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry?.isIntersecting) {
+          setPlay(1);
+          observer.disconnect();
+        }
+      },
+      { threshold: 0.7 },
+    );
+    if (host.current) observer.observe(host.current);
+    return () => observer.disconnect();
+  }, []);
+  return (
+    <Stage className="connection-stage" height={208}>
+      <div ref={host}>
+        {play > 0 && <GlassConnectionBanner key={play} name="Studio Headphones" battery={85} />}
+      </div>
+      <GlassButton appearance="dark" onClick={() => setPlay((value) => value + 1)}>
+        Replay connection
+      </GlassButton>
+    </Stage>
+  );
+}
 
 export function Notes() {
   const [notes, setNotes] = useState(initial);
@@ -28,11 +58,12 @@ export function Notes() {
     <Section
       id="notes"
       title="Quick notes"
-      note="Search, add or delete a note. Reload the page to reset the list."
+      note="Tap the magnifier to search. Add or delete notes, then reload to reset the list."
     >
       <Stage className="notes-stage" height={430}>
         <div className="notes-stack">
           <GlassSearchField
+            expandable
             appearance="dark"
             label="Search notes"
             value={query}
@@ -105,6 +136,7 @@ export function Notes() {
           )}
         </div>
       </Stage>
+      <Connection />
     </Section>
   );
 }

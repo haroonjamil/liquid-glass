@@ -286,7 +286,11 @@ interface SurfaceRecord {
    * written earlier, the browser would stretch the last frame into the new box for a frame or
    * two (a menu's first open, a shadow growing).
    */
-  pendingGeometry: { width: number; height: number; polls: number; write: () => void } | null;
+  pendingGeometry: {
+    boxes: { width: number; height: number; write: () => void }[];
+    polls: number;
+  } | null;
+  enterFrom: number;
   labelsShown: boolean;
   /** Sequence of the first frame that drew it with labels in glass. */
   labelsFrom: number;
@@ -626,13 +630,24 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       if (!pending) continue;
       pending.polls += 1;
       const canvas = record.canvas;
-      const ready =
-        Math.abs(canvas.width - pending.width) <= 1 &&
-        Math.abs(canvas.height - pending.height) <= 1;
-      if (ready || pending.polls > 12) {
-        record.pendingGeometry = null;
-        pending.write();
-      } else waiting = true;
+      // During a continuous resize the worker can stay one or more sizes behind.
+      // Apply the box it actually delivered, keeping later sizes in flight.
+      const { boxes } = pending;
+      const index =
+        pending.polls > 12
+          ? boxes.length - 1
+          : boxes.findLastIndex(
+              (box) =>
+                Math.abs(canvas.width - box.width) <= 1 &&
+                Math.abs(canvas.height - box.height) <= 1,
+            );
+      if (index >= 0) {
+        boxes[index]!.write();
+        boxes.splice(0, index + 1);
+        pending.polls = 0;
+      }
+      if (boxes.length) waiting = true;
+      else record.pendingGeometry = null;
     }
     if (waiting) geometryPoll = requestAnimationFrame(pollGeometry);
     else if (drawnFrame !== 0 && presentedFrame >= drawnFrame) releaseDrawn();
@@ -658,6 +673,10 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     // Canvases resized by this frame take their new box once it reaches them (see pollGeometry).
     if (drawnFrame !== 0 && presented >= drawnFrame && !geometryPoll) releaseDrawn();
     for (const record of surfaces.values()) {
+      if (record.enterFrom > 0 && presented >= record.enterFrom) {
+        record.enterFrom = -1;
+        record.element.setAttribute("data-lg-entered", "");
+      }
       if (record.labelsShown || !record.options.labelsInGlass || record.labelsFrom === 0) continue;
       if (presented >= record.labelsFrom) {
         record.labelsShown = true;
@@ -1011,6 +1030,8 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
         }
         continue;
       }
+      if (record.enterFrom === 0 && record.element.hasAttribute("data-lg-enter"))
+        record.enterFrom = sequence + 1;
       let surfaceMaterial = materialOf(record);
       if (specularOf(record)) {
         const s = record.screen;
@@ -1087,12 +1108,13 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
           // presented; a new or re-shown one takes it at once.
           if (placed && sized) {
             const dpr = window.devicePixelRatio || 1;
-            record.pendingGeometry = {
+            const pending = (record.pendingGeometry ??= { boxes: [], polls: 0 });
+            if (pending.boxes.length >= 12) pending.boxes.shift();
+            pending.boxes.push({
               width: Math.min(8192, Math.max(1, Math.ceil(geometry.width * dpr))),
               height: Math.min(8192, Math.max(1, Math.ceil(geometry.height * dpr))),
-              polls: 0,
               write: place,
-            };
+            });
             if (!geometryPoll) geometryPoll = requestAnimationFrame(pollGeometry);
           } else {
             record.pendingGeometry = null;
@@ -1252,6 +1274,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
         for (const name of [
           "data-lg-surface",
           "data-lg-labels",
+          "data-lg-entered",
           "data-lg-fallback",
           "data-lg-appearance",
           "data-lg-tone",
@@ -1312,6 +1335,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       style: null,
       canvasKey: "",
       pendingGeometry: null,
+      enterFrom: 0,
       labelsShown: false,
       labelsFrom: 0,
       rank: 0,

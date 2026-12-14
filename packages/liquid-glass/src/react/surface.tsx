@@ -1,4 +1,4 @@
-import { cloneElement, createElement, isValidElement } from "react";
+import { cloneElement, createElement, isValidElement, useContext } from "react";
 import type {
   ComponentPropsWithRef,
   CSSProperties,
@@ -9,9 +9,11 @@ import type {
 } from "react";
 import type { Appearance, MaterialKind } from "../protocol";
 import type { RadiusSpec } from "../core/geometry";
-import { SurfaceContext, useGlassSurface, useMergedRef } from "./hooks";
+import { GroupContext, SurfaceContext, useGlassSurface, useMergedRef } from "./hooks";
 
 export interface GlassSurfaceOwnProps {
+  /** Reveal after the first glass frame. Group members enter with their group. */
+  enter?: boolean;
   /** Default: the scene's material. */
   material?: MaterialKind;
   /** CSS color laid over the glass; its alpha is the strength. */
@@ -74,7 +76,9 @@ export function mergeProps(base: AnyProps, own: AnyProps): AnyProps {
 
 /** Glass behind its children. Any element can be glass: use `as` or `render`. */
 export function GlassSurface<T extends ElementType = "div">(props: GlassSurfaceProps<T>) {
+  const group = useContext(GroupContext);
   const {
+    enter,
     material,
     tint,
     radius,
@@ -107,6 +111,7 @@ export function GlassSurface<T extends ElementType = "div">(props: GlassSurfaceP
     lensHeight: undefined,
   });
   const element = render && isValidElement<AnyProps>(render) ? render : null;
+  if (enter && !group) (rest as AnyProps)["data-lg-enter"] = "";
   const mergedRef = useMergedRef<HTMLElement>(surfaceRef, ref, element?.props.ref);
   const content = <SurfaceContext value={surface}>{children}</SurfaceContext>;
 

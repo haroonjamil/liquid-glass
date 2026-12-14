@@ -6,7 +6,13 @@ export { GlassButton } from "./button";
 export type { GlassButtonProps } from "./button";
 export { GlassFpsMeter } from "./fps-meter";
 export type { GlassFpsMeterProps } from "./fps-meter";
-export { GlassComposer, GlassNotice, GlassSearchField } from "./fields";
+export {
+  GlassComposer,
+  GlassNotice,
+  GlassSearchField,
+  GlassConnectionBanner,
+  type GlassConnectionBannerProps,
+} from "./fields";
 export type { GlassComposerProps, GlassNoticeProps, GlassSearchFieldProps } from "./fields";
 export { GlassHighlight } from "./highlight";
 export type { GlassHighlightProps } from "./highlight";

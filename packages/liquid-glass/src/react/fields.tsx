@@ -1,5 +1,11 @@
-import { useRef, type ReactNode, type Ref } from "react";
-import { useControllable, useMergedRef } from "./hooks";
+import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import {
+  useControllable,
+  useMergedRef,
+  useGlassScene,
+  useGlassSurfaceContext,
+  useSurfaceMotion,
+} from "./hooks";
 import { GlassSurface, type GlassSurfaceOwnProps } from "./surface";
 
 interface Common extends Pick<
@@ -9,7 +15,7 @@ interface Common extends Pick<
   className?: string;
 }
 
-export interface GlassSearchFieldProps extends Common {
+interface FieldProps extends Common {
   label?: string;
   placeholder?: string;
   value?: string;
@@ -19,7 +25,11 @@ export interface GlassSearchFieldProps extends Common {
   ref?: Ref<HTMLInputElement>;
 }
 
-export interface GlassComposerProps extends GlassSearchFieldProps {
+export interface GlassSearchFieldProps extends FieldProps {
+  expandable?: boolean;
+}
+
+export interface GlassComposerProps extends FieldProps {
   onSend: (message: string) => void;
   sendLabel?: string;
 }
@@ -50,6 +60,45 @@ function SymbolIcon({ path }: { path: string }) {
 
 const cross = "M6 6l12 12M6 18 18 6";
 
+// Keep the canvas and text layout fixed. Only the glass body's right end moves.
+function SearchBody({ open }: { open: boolean }) {
+  const scene = useGlassScene();
+  const surface = useGlassSurfaceContext();
+  const progress = useRef(Number(open));
+  useLayoutEffect(() => {
+    if (progress.current !== Number(open)) scene?.requestFrame();
+  }, [scene, open]);
+  useSurfaceMotion(surface, "search", (_now, dt, s) => {
+    const target = Number(open);
+    const distance = target - progress.current;
+    progress.current =
+      scene?.reducedMotion || Math.abs(distance) < 0.003
+        ? target
+        : progress.current + distance * (1 - Math.exp(-dt * 18));
+    const width = s.size.width || s.element.offsetWidth;
+    const height = s.size.height || s.element.offsetHeight;
+    if (!height || !width) return { shapes: [], moving: false };
+    const r = height / 2;
+    return {
+      moving: progress.current !== target,
+      shapes: [
+        {
+          role: "body",
+          rect: { x: 0, y: 0, width: height + (width - height) * progress.current, height },
+          radii: [r, r, r, r],
+          lift: 0,
+          magnify: 1,
+          alpha: 1,
+          merge: 0,
+          tint: null,
+          light: 0,
+        },
+      ],
+    };
+  });
+  return null;
+}
+
 function Field({
   label,
   placeholder,
@@ -60,11 +109,21 @@ function Field({
   ref,
   onSend,
   sendLabel = "Send",
+  expandable = false,
   ...glass
 }: GlassSearchFieldProps & Partial<Pick<GlassComposerProps, "onSend" | "sendLabel">>) {
   const [text, change] = useControllable(value, defaultValue, onValueChange);
   const input = useRef<HTMLInputElement>(null);
   const merged = useMergedRef(input, ref);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const open = !expandable || expanded || !!text;
+  const close = () => {
+    change("");
+    setExpanded(false);
+    toggle.current?.focus();
+  };
+  const icon = <SymbolIcon path="M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0ZM15 15l6 6" />;
   const reset = () => {
     change("");
     input.current?.focus();
@@ -76,9 +135,38 @@ function Field({
     }
   };
   return (
-    <GlassSurface {...glass} radius="capsule" data-lg-field={onSend ? "composer" : "search"}>
-      {!onSend && <SymbolIcon path="M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0ZM15 15l6 6" />}
+    <GlassSurface
+      {...glass}
+      radius="capsule"
+      data-lg-expand={expandable ? String(open) : undefined}
+      data-lg-field={onSend ? "composer" : "search"}
+    >
+      {expandable ? (
+        <>
+          <SearchBody open={open} />
+          <button
+            type="button"
+            ref={toggle}
+            disabled={disabled}
+            aria-label={open ? "Close search" : label}
+            aria-expanded={open}
+            onClick={() => {
+              if (open) close();
+              else {
+                setExpanded(true);
+                input.current?.focus();
+              }
+            }}
+          >
+            {icon}
+          </button>
+        </>
+      ) : (
+        !onSend && icon
+      )}
       <input
+        tabIndex={open ? undefined : -1}
+        aria-hidden={!open || undefined}
         ref={merged}
         type={onSend ? "text" : "search"}
         enterKeyHint={onSend ? "send" : "search"}
@@ -93,9 +181,10 @@ function Field({
             event.preventDefault();
             send();
           }
-          if (!onSend && text && event.key === "Escape") {
+          if (!onSend && (text || expandable) && event.key === "Escape") {
             event.preventDefault();
-            reset();
+            if (text) reset();
+            else close();
           }
         }}
       />
@@ -122,6 +211,75 @@ function Field({
 
 export function GlassSearchField(props: GlassSearchFieldProps) {
   return <Field label="Search" {...props} />;
+}
+
+export interface GlassConnectionBannerProps extends Common {
+  name: string;
+  status?: string;
+  battery: number;
+  icon?: ReactNode;
+}
+
+export function GlassConnectionBanner({
+  name,
+  status = "Connected",
+  battery,
+  icon,
+  ...glass
+}: GlassConnectionBannerProps) {
+  const level = Math.round(Math.min(100, Math.max(0, battery)));
+  return (
+    <GlassSurface
+      material="clear"
+      appearance="dark"
+      tint="rgba(8,12,20,.24)"
+      {...glass}
+      radius="capsule"
+      enter
+      data-lg-connection=""
+      as="output"
+    >
+      {icon ?? (
+        <svg
+          width="32"
+          height="32"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          aria-hidden="true"
+        >
+          <path d="M3 15v-3a9 9 0 0 1 18 0v3" />
+          <rect x="3" y="12" width="5" height="9" rx="2.5" />
+          <rect x="16" y="12" width="5" height="9" rx="2.5" />
+        </svg>
+      )}
+      <span>
+        <strong>{name}</strong>
+        <span>{status}</span>
+      </span>
+      <span data-lg-battery="">
+        <svg viewBox="0 0 44 44" fill="none" strokeWidth="4" aria-hidden="true">
+          <circle cx="22" cy="22" r="19" stroke="currentColor" opacity=".18" />
+          <circle
+            cx="22"
+            cy="22"
+            r="19"
+            pathLength="100"
+            stroke="#38dc77"
+            strokeLinecap="round"
+            strokeDasharray={`${level} 100`}
+            strokeOpacity={level ? 1 : 0}
+            transform="rotate(-90 22 22)"
+          />
+        </svg>
+        <span aria-hidden="true">{level}</span>
+        <span style={{ position: "absolute", clipPath: "inset(50%)", whiteSpace: "nowrap" }}>
+          Battery {level}%
+        </span>
+      </span>
+    </GlassSurface>
+  );
 }
 
 export function GlassComposer(props: GlassComposerProps) {

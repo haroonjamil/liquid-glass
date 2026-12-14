@@ -13,7 +13,7 @@ bun run dev            # from the repo root, or `vp dev` in apps/lab
 | Section                 | What to look for                                                           |
 | ----------------------- | -------------------------------------------------------------------------- |
 | Adaptive glass          | A live FPS meter and tab bar on warm, cool, light and dark backdrops.      |
-| Quick notes             | Search, add and delete notes, then undo the last deletion.                 |
+| Quick notes             | Expand search, edit the list and replay a headphone connection banner.     |
 | Materials               | Regular and clear glass over the same photo.                               |
 | Text                    | A lens dragged over small type in several scripts, under a tab bar.        |
 | Gradients               | Hard stops, a conic seam and fine stripes under one long piece of glass.   |

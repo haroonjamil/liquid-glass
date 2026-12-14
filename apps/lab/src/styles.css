@@ -213,6 +213,27 @@ a {
 
 /* Stages */
 
+.connection-stage.stage {
+  margin-top: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 26px;
+  background:
+    radial-gradient(ellipse at 18% 0%, #913f23, transparent 58%),
+    radial-gradient(ellipse at 85% 70%, #1e5164, transparent 54%), #100e16;
+  color: white;
+}
+.connection-stage > div:first-child {
+  width: min(360px, 92%);
+  height: 64px;
+}
+.connection-stage [data-lg-button] {
+  min-height: 38px;
+  padding: 0 16px;
+  font-size: 14px;
+}
 .notes-stage.stage {
   display: grid;
   justify-items: center;
