@@ -21,7 +21,7 @@ bun run dev            # from the repo root, or `vp dev` in apps/lab
 | Controls                | Switch, slider, segmented control and buttons on one panel.                |
 | Highlight and popup     | A highlight following the row under the pointer; a popup scaled in by CSS. |
 | Emoji and right to left | Joiners, skin tones and right-to-left lines under glass.                   |
-| Overlays                | A palette and a context menu that scroll their own lists.                  |
+| Overlays                | Search sample titles and lab commands in the second glass palette.         |
 | Readability             | The same labels on regular and clear glass over hard backdrops.            |
 | Stress                  | Up to 64 surfaces moving over busy content.                                |
 
@@ -34,7 +34,8 @@ The "…" menu in the corner sets appearance, material, tint amount, specular hi
 motion (things move by themselves) and telemetry (frame rate and timings). They live in the query
 string, so a view can be linked: `?theme=dark&material=clear&tint=clear&specular&auto&hud`.
 `?backdrop=` picks the readability backdrop, `?n=` and `?scroll` set up the stress test, and
-`?open` opens the overlays.
+`?open` opens the original overlays. Use `?open=2#overlays` for the library palette.
+Type to filter, use Tab or Shift+Tab to switch scopes, arrow keys to navigate, Enter to select and Escape to close.
 
 Errors and warnings appear in a red box at the top left, so a screenshot shows whether the page
 ran cleanly.

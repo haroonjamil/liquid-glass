@@ -1,6 +1,7 @@
 import { GlassHighlight, GlassSurface } from "@glass-sdk/liquid-glass/react";
 import { useState } from "react";
 import { Section, Stage, Toggle } from "../lib/ui";
+import { LibraryPalette } from "./LibraryPalette";
 
 const bubbles = [
   "Every menu, dialog and popover here is glass, drawn from a copy of the page.",
@@ -18,23 +19,46 @@ const rows = ["Open beside", "Mute", "Rename", "Duplicate", "Archive", "Delete c
  * Overlays the way apps build them: a palette and a context menu that scale in with a CSS
  * animation and scroll their own lists (the glass element is the scroll container).
  */
-export function Overlays({ params }: { params: URLSearchParams }) {
-  const [palette, setPalette] = useState(params.has("open"));
-  const [menu, setMenu] = useState(params.has("open"));
+export function Overlays({
+  params,
+  sections,
+}: {
+  params: URLSearchParams;
+  sections: ReadonlyArray<readonly [string, string]>;
+}) {
+  const [palette, setPalette] = useState(
+    params.get("open") === "2" ? 2 : params.has("open") ? 1 : 0,
+  );
+  const [menu, setMenu] = useState(params.has("open") && palette !== 2);
   const [target, setTarget] = useState<HTMLElement | null>(null);
   return (
     <Section
       id="overlays"
       title="Overlays"
-      note="Glass that scrolls its own content and scales in with CSS, over a conversation."
+      note="Try the simple palette or open Palette 2 to search the sample library and change lab settings."
     >
       <Stage
         className="overlays-stage"
-        height={460}
+        height={640}
         controls={
           <>
-            <Toggle label="Palette" on={palette} onChange={setPalette} />
-            <Toggle label="Menu" on={menu} onChange={setMenu} />
+            <Toggle label="Palette" on={palette === 1} onChange={(on) => setPalette(on ? 1 : 0)} />
+            <Toggle
+              label="Palette 2"
+              on={palette === 2}
+              onChange={(on) => {
+                setPalette(on ? 2 : 0);
+                if (on) setMenu(false);
+              }}
+            />
+            <Toggle
+              label="Menu"
+              on={menu}
+              onChange={(on) => {
+                setMenu(on);
+                if (on && palette === 2) setPalette(0);
+              }}
+            />
           </>
         }
       >
@@ -69,7 +93,8 @@ export function Overlays({ params }: { params: URLSearchParams }) {
             ))}
           </GlassSurface>
         )}
-        {palette && (
+        {palette === 2 && <LibraryPalette sections={sections} onClose={() => setPalette(0)} />}
+        {palette === 1 && (
           <GlassSurface className="palette" radius={24} floating role="dialog" aria-label="Palette">
             <input className="palette-search" placeholder="Search…" aria-label="Search" />
             <p className="palette-group">Go to</p>

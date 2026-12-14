@@ -110,7 +110,7 @@ export function App() {
           <Controls auto={settings.auto} night={night} />
           <Highlight auto={settings.auto} night={night} />
           <Scripts />
-          <Overlays params={settings.params} />
+          <Overlays params={settings.params} sections={sections} />
           <Readability params={settings.params} night={night} />
           <Stress params={settings.params} night={night} />
         </main>

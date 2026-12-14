@@ -1,0 +1,305 @@
+.library-palette {
+  border: 0;
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  position: absolute;
+  inset: 20px 0 auto;
+  margin: auto;
+  width: min(640px, calc(100% - 28px));
+  height: 552px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 58px 42px minmax(0, 1fr) 40px;
+  font-size: 14px;
+  line-height: 1.35;
+  letter-spacing: -0.02em;
+  --lp-soft: color-mix(in srgb, currentColor 72%, transparent);
+  --lp-fill: color-mix(in srgb, currentColor 11%, transparent);
+  --lp-hover: color-mix(in srgb, currentColor 15%, transparent);
+}
+.library-palette button {
+  border: 0;
+  cursor: pointer;
+  background: none;
+  padding: 0;
+  border-radius: 8px;
+}
+.library-palette svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+  opacity: 0.8;
+}
+.lp-search,
+.lp-scopes,
+.lp-option,
+.library-palette footer {
+  display: flex;
+  align-items: center;
+}
+.lp-search {
+  margin: 10px 10px 0;
+  padding: 0 12px;
+  gap: 11px;
+  background: color-mix(in srgb, currentColor 6%, transparent);
+  border-radius: 16px;
+}
+.lp-search input {
+  text-overflow: ellipsis;
+  border: 0;
+  background: none;
+  min-width: 0;
+  flex: 1;
+  font-size: 17px;
+  font-weight: 520;
+  letter-spacing: -0.035em;
+  padding: 0;
+  outline: none;
+}
+.lp-search:focus-within {
+  box-shadow: inset 0 0 0 1px var(--lp-fill);
+}
+.lp-search input::placeholder {
+  color: var(--lp-soft);
+  text-overflow: ellipsis;
+}
+.library-palette kbd,
+.lp-detail button {
+  background: var(--lp-fill);
+  border-radius: 5px;
+  font: inherit;
+  font-weight: 580;
+  font-size: 12px;
+  padding: 2px 6px;
+  min-width: 20px;
+  text-align: center;
+}
+.lp-search button:hover,
+.lp-detail button:hover {
+  background: var(--lp-hover);
+}
+.lp-scopes {
+  padding: 0 13px;
+  gap: 3px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.lp-scopes button {
+  font-size: 13px;
+  font-weight: 570;
+  letter-spacing: inherit;
+  padding: 6px 11px;
+  color: var(--lp-soft);
+}
+.lp-scopes button[aria-pressed="true"],
+.lp-scopes button:hover,
+.lp-option[aria-selected="true"] {
+  background: var(--lp-hover);
+  color: inherit;
+}
+.lp-results {
+  position: relative;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 0 12px 10px;
+}
+.lp-heading {
+  padding: 13px 8px 6px;
+  color: var(--lp-soft);
+  font-size: 12px;
+  font-weight: 620;
+}
+.library-palette .lp-option {
+  width: 100%;
+  text-align: left;
+  letter-spacing: inherit;
+  gap: 12px;
+  min-height: 56px;
+  padding: 6px 12px 6px 8px;
+  border-radius: 11px;
+  cursor: pointer;
+}
+.lp-option > svg {
+  margin: 0 5px;
+}
+.lp-copy {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+.lp-copy > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lp-copy strong {
+  font-weight: 620;
+}
+.lp-copy span,
+.lp-episode,
+.lp-detail span:not(.lp-cover) {
+  color: var(--lp-soft);
+  font-size: 13px;
+  font-weight: 500;
+}
+.library-palette progress {
+  display: block;
+  width: min(162px, 100%);
+  height: 3px;
+  appearance: none;
+  border: 0;
+  border-radius: 4px;
+  overflow: hidden;
+  margin-top: 3px;
+  background: var(--lp-fill);
+  color: inherit;
+}
+.library-palette progress::-webkit-progress-bar {
+  background: transparent;
+}
+.library-palette progress::-webkit-progress-value {
+  background: currentColor;
+  opacity: 0.8;
+  border-radius: 4px;
+}
+.library-palette progress::-moz-progress-bar {
+  background: currentColor;
+}
+.library-palette footer {
+  border-top: 1px solid var(--lp-fill);
+  padding: 0 18px;
+  font-size: 12px;
+  gap: 6px;
+  color: var(--lp-soft);
+  font-weight: 530;
+}
+.library-palette footer kbd:nth-child(n + 3) {
+  margin-left: 7px;
+}
+.library-palette footer span {
+  margin-left: auto;
+}
+.lp-detail,
+.lp-empty {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+  height: 100%;
+  text-align: center;
+  padding: 12px;
+}
+.lp-detail button {
+  padding: 8px 14px;
+  margin-top: 8px;
+}
+.lp-cover {
+  width: 28px;
+  aspect-ratio: 2/3;
+  flex: none;
+  display: grid;
+  align-content: end;
+  text-align: center;
+  color: white;
+  line-height: 1;
+  font-weight: 900;
+  font-size: 5px;
+  letter-spacing: -0.04em;
+  text-shadow: 0 1px 3px #000;
+  padding-bottom: 5px;
+  border-radius: 5px;
+  box-shadow: inset 0 0 0 1px #ffffff25;
+}
+.lp-detail .lp-cover {
+  width: 104px;
+  font-size: 18px;
+  border-radius: 10px;
+  padding-bottom: 14px;
+}
+.lp-cover.hero {
+  background:
+    linear-gradient(140deg, transparent 42%, #032a44 43% 55%, transparent 56%),
+    repeating-conic-gradient(
+      from 25deg at 40% 40%,
+      #ffd742 0 18deg,
+      #f67534 19deg 29deg,
+      #153f60 30deg 35deg
+    );
+}
+.lp-cover.liars {
+  background:
+    linear-gradient(155deg, #79376777, #08082355),
+    url(/photo-night.webp) center/cover;
+}
+.lp-cover.space {
+  background:
+    radial-gradient(circle at 54% 37%, #ffedcd 0 7%, #dd6025 8%, transparent 29%),
+    radial-gradient(ellipse 130% 58% at 70% 102%, #052329 82%, #5dd5c4 93%, transparent 96%),
+    #311b12;
+}
+.lp-cover.titan {
+  background:
+    linear-gradient(135deg, #0f485e88, #16283c11),
+    url(/photo-day.webp) 70% center/cover;
+}
+.lp-cover.hall {
+  background:
+    radial-gradient(ellipse 45% 55% at 20% 85%, #571739 88%, transparent 92%),
+    radial-gradient(ellipse 45% 65% at 80% 78%, #142e4b 87%, transparent 90%),
+    linear-gradient(45deg, #a16e51, #ffe4c2);
+}
+@media (max-width: 540px) {
+  .library-palette {
+    width: calc(100% - 16px);
+    font-size: 13px;
+  }
+  .lp-search {
+    gap: 6px;
+    padding: 0 8px;
+  }
+  .lp-search input {
+    font-size: 16px;
+  }
+  .lp-scopes {
+    padding: 0 6px;
+    gap: 0;
+    justify-content: space-evenly;
+  }
+  .lp-scopes button {
+    font-size: 11px;
+    padding: 7px 5px;
+  }
+  .lp-results {
+    padding-inline: 6px;
+  }
+  .library-palette .lp-option {
+    gap: 7px;
+    padding-inline: 6px;
+  }
+  .lp-copy span,
+  .lp-episode {
+    font-size: 11px;
+  }
+  .library-palette footer {
+    padding: 0 9px;
+    gap: 4px;
+    font-size: 10px;
+  }
+  .library-palette footer kbd {
+    font-size: 10px;
+    padding: 2px 4px;
+    min-width: 14px;
+  }
+  .library-palette footer kbd:nth-child(n + 3) {
+    margin-left: 1px;
+  }
+}
