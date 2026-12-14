@@ -611,6 +611,11 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     },
     inFlight: () => client?.inFlight() ?? 0,
     draw: (now, dt) => draw(now, dt),
+    step(now, dt) {
+      stepMotion(now, dt);
+      // The frame that shows where motion got to is still owed.
+      dirty = true;
+    },
     park() {
       moving = false;
     },
@@ -907,10 +912,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     }
   };
 
-  const draw = (now: number, dt: number): boolean => {
-    lastDt = dt;
-    lightTurning = false;
-    // Motion first: callbacks may write styles that the measurement then reads.
+  const stepMotion = (now: number, dt: number): boolean => {
     let stillMoving = false;
     for (const callback of animations) {
       try {
@@ -920,6 +922,14 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       }
     }
     moving = stillMoving;
+    return stillMoving;
+  };
+
+  const draw = (now: number, dt: number): boolean => {
+    lastDt = dt;
+    lightTurning = false;
+    // Motion first: callbacks may write styles that the measurement then reads.
+    const stillMoving = stepMotion(now, dt);
     dirty = false;
     // Before the engine has loaded, motion still runs; there is just nothing to draw with yet.
     if (error || destroyed || !client || !capture) return false;
@@ -1030,8 +1040,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
         }
         continue;
       }
-      if (record.enterFrom === 0 && record.element.hasAttribute("data-lg-enter"))
-        record.enterFrom = sequence + 1;
+      if (record.enterFrom === 0) record.enterFrom = sequence + 1;
       let surfaceMaterial = materialOf(record);
       if (specularOf(record)) {
         const s = record.screen;

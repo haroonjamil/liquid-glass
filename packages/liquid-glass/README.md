@@ -291,6 +291,9 @@ Script-driven changes the scene can't see (a canvas you draw into without `addSo
 - Canvases never widen the page: near the right edge their overhang is trimmed.
 - Canvases are `aria-hidden`, `pointer-events: none` and carry `data-lg-canvas`; selectors like
   `:first-child` inside a surface see them.
+- A surface gets `data-lg-entered` once its first glass frame is on screen. Keep a CSS look on it
+  until then: on a cold GPU cache the renderer can take seconds to compile its shaders (they compile
+  off the page's compositor, so the page itself keeps running).
 
 ## Telemetry
 

@@ -56,6 +56,8 @@ export interface PacerOptions {
   inFlight(): number;
   /** Draw a frame; `dt` is seconds of motion to advance. Returns whether a frame was posted. */
   draw(now: number, dt: number): boolean;
+  /** Advance motion without posting a frame, while the worker is behind. */
+  step(now: number, dt: number): void;
   /** The loop is parking. */
   park(): void;
 }
@@ -135,11 +137,8 @@ export function createPacer(options: PacerOptions): Pacer {
     const now = vsyncAt ?? performance.now();
     options.sample(now);
     const { draw: wants, awake } = options.wants(now);
+    const dt = Math.min(Math.max(0, now - lastStepAt) / 1000, loop.stepCapFrames / loop.displayHz);
     if (wants && now - lastDrawAt >= minFrameMs && options.inFlight() < loop.framesInFlight) {
-      const dt = Math.min(
-        Math.max(0, now - lastStepAt) / 1000,
-        loop.stepCapFrames / loop.displayHz,
-      );
       lastStepAt = now;
       const previous = lastDrawAt;
       lastDrawAt = now;
@@ -149,6 +148,12 @@ export function createPacer(options: PacerOptions): Pacer {
         if (wanted && now - previous >= frameGapMs && Number.isFinite(previous))
           telemetry.tick(TelemetryCounter.gap, now - previous);
       }
+      activeAt = now;
+    } else if (wants && now - lastStepAt >= minFrameMs) {
+      // The worker is behind, or still compiling its first frame: motion keeps time, and the next
+      // posted frame shows where it got to instead of motion freezing until the worker catches up.
+      lastStepAt = now;
+      options.step(now, dt);
       activeAt = now;
     } else if (!wants && !awake) {
       // Idle time must not count as motion when something starts again.

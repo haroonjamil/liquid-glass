@@ -1,0 +1,74 @@
+import { afterEach, expect, test } from "vite-plus/test";
+import { createPacer } from "../src/scene/pacer";
+import { createTelemetry } from "../src/scene/telemetry";
+
+const saved = {
+  window: globalThis.window,
+  document: globalThis.document,
+  requestAnimationFrame: globalThis.requestAnimationFrame,
+  cancelAnimationFrame: globalThis.cancelAnimationFrame,
+};
+
+afterEach(() => Object.assign(globalThis, saved));
+
+/** A display that runs at 60 Hz when told to. */
+function display() {
+  let queued: FrameRequestCallback[] = [];
+  let now = 0;
+  Object.assign(globalThis, {
+    window: globalThis,
+    document: {
+      visibilityState: "visible",
+      scrollingElement: null,
+      documentElement: {},
+      addEventListener() {},
+      removeEventListener() {},
+    },
+    requestAnimationFrame: (callback: FrameRequestCallback) => queued.push(callback),
+    cancelAnimationFrame() {},
+  });
+  return (frames: number) => {
+    for (let i = 0; i < frames; i++) {
+      now += 1000 / 60;
+      const due = queued;
+      queued = [];
+      for (const callback of due) callback(now);
+    }
+  };
+}
+
+test("motion keeps time while the worker is behind, and the owed frame draws once it catches up", () => {
+  const run = display();
+  let inFlight = 2;
+  let owed = true;
+  let drawn = 0;
+  let stepped = 0;
+  const pacer = createPacer({
+    gesture: false,
+    boost: null,
+    telemetry: createTelemetry({ enabled: false }),
+    sample() {},
+    wants: () => ({ draw: owed, awake: owed }),
+    inFlight: () => inFlight,
+    draw() {
+      drawn++;
+      owed = false;
+      return true;
+    },
+    step(_now, dt) {
+      stepped += dt;
+    },
+    park() {},
+  });
+  pacer.wake();
+
+  // A worker still compiling its shaders presents nothing for half a second.
+  run(30);
+  expect(drawn).toBe(0);
+  expect(stepped).toBeGreaterThan(0.4);
+
+  inFlight = 0;
+  run(1);
+  expect(drawn).toBe(1);
+  pacer.destroy();
+});
