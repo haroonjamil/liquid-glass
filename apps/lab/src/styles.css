@@ -38,7 +38,7 @@ body {
   margin: 0;
   color: var(--fg);
   font:
-    15px/1.6 ui-sans-serif,
+    15px/1.6 "Inter Variable",
     system-ui,
     -apple-system,
     BlinkMacSystemFont,
@@ -46,6 +46,10 @@ body {
     sans-serif;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+}
+
+[data-lg-fps-panel] {
+  font-family: inherit;
 }
 
 h1,
@@ -208,6 +212,89 @@ a {
 }
 
 /* Stages */
+
+.notes-stage.stage {
+  display: grid;
+  justify-items: center;
+  padding: 26px 14px;
+  background:
+    radial-gradient(ellipse at 95% 110%, #ffad76, transparent 47%),
+    radial-gradient(ellipse at 0% 12%, #138f95, transparent 62%),
+    linear-gradient(145deg, #132233 35%, #55437f 76%, #aa575b);
+  color: white;
+}
+.notes-stack {
+  display: grid;
+  align-content: start;
+  width: min(100%, 390px);
+  min-width: 0;
+  gap: 12px;
+  font-size: 16px;
+}
+.notes-panel {
+  padding: 16px 10px 10px 18px;
+  min-width: 0;
+  border-radius: 26px;
+}
+.notes-panel header {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 21px;
+  font-weight: 650;
+  letter-spacing: -0.03em;
+}
+.notes-panel header span {
+  font-size: 13px;
+  font-weight: 550;
+  opacity: 0.7;
+}
+.notes-panel ul {
+  margin: 6px 0 0;
+  padding: 0;
+  overflow: auto;
+  max-height: 132px;
+  min-height: 132px;
+  scrollbar-width: thin;
+}
+.notes-panel li {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: 15px;
+  gap: 8px;
+}
+.notes-panel li + li {
+  box-shadow: inset 0 1px rgb(255 255 255 / 0.15);
+}
+.notes-panel li span {
+  flex: 1;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.notes-panel button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  opacity: 0.7;
+  border-radius: 50%;
+  outline-offset: -4px;
+}
+.notes-panel button:hover {
+  opacity: 1;
+  background: rgb(255 255 255 / 0.1);
+}
+.notes-empty {
+  opacity: 0.75;
+  justify-content: center;
+}
+.notes-stack input:focus-visible {
+  outline: none;
+}
 
 .stage {
   position: relative;

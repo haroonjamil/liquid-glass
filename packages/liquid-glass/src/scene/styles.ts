@@ -66,6 +66,18 @@ const css = `
 :where([data-lg-fallback][data-lg-appearance=dark]){background-color:var(--lg-fallback-dark,rgb(44 44 46 / .78))}
 :where([data-lg-button]){-webkit-appearance:none;appearance:none;display:inline-flex;align-items:center;justify-content:center;gap:var(--lg-button-gap,4px);box-sizing:border-box;min-height:var(--lg-button-height,28px);padding:0 var(--lg-button-padding,10px);margin:0;border:0;border-radius:var(--lg-button-radius,999px);background:none;color:inherit;font:inherit;line-height:1.2;white-space:nowrap;cursor:pointer;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
 :where([data-lg-button]):disabled{cursor:default;opacity:var(--lg-disabled-opacity,.45)}
+:where([data-lg-field],[data-lg-notice]){display:flex;align-items:center;gap:8px;box-sizing:border-box;min-width:0;min-height:46px;padding:5px 6px 5px 16px;border-radius:999px}
+:where([data-lg-field]>svg){opacity:.7;flex:none}
+:where([data-lg-field]>input){appearance:none;min-width:0;flex:1;background:transparent;border:0;padding:0;outline:none;color:inherit;font:inherit;font-size:16px;line-height:1.4}
+:where([data-lg-field]>input)::placeholder{color:currentColor;opacity:.65}
+:where([data-lg-field]>input)::-webkit-search-cancel-button{appearance:none}
+:where([data-lg-field]:has(input:focus-visible),[data-lg-field]>button:focus-visible,[data-lg-notice]>button:focus-visible){outline:var(--lg-focus-ring,2px solid Highlight);outline-offset:2px}
+:where([data-lg-field],[data-lg-notice])>button{display:inline-flex;align-items:center;justify-content:center;flex:none;min-width:36px;min-height:36px;border:none;border-radius:999px;padding:0 6px;color:inherit;font:inherit;font-weight:600;background:none;cursor:pointer;touch-action:manipulation}
+:where([data-lg-field])>button[data-lg-send]{background:var(--lg-send,#007aff);color:white}
+:where([data-lg-field],[data-lg-notice])>button:disabled{opacity:.45;cursor:default}
+:where([data-lg-field],[data-lg-notice])>button:active:not(:disabled){opacity:.7}
+:where([data-lg-notice]){border-radius:22px;font-size:14px}
+:where([data-lg-notice])>output{flex:1;overflow-wrap:anywhere}
 :where([data-lg-button]):focus-visible{outline:var(--lg-focus-ring,2px solid Highlight);outline-offset:2px}
 :where([data-lg-fps]){position:relative;display:inline-flex;vertical-align:middle;direction:ltr;--lg-mono:ui-monospace,"SFMono-Regular",Consolas,monospace;font-variant-numeric:tabular-nums}
 :where([data-lg-fps]>[data-lg-button]){min-width:112px;height:36px;padding:0 12px;gap:10px}

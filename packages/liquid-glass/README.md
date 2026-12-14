@@ -121,6 +121,25 @@ are custom properties:
 Give glass elements a transparent background: the glass is drawn behind the element's content,
 above its own background.
 
+### Search, compose and show feedback
+
+Import `GlassSearchField`, `GlassComposer` and `GlassNotice` from
+`@glass-sdk/liquid-glass/react` and render them inside a `GlassScene`.
+
+```tsx
+<GlassSearchField label="Search notes" value={query} onValueChange={setQuery} />
+<GlassComposer label="New note" sendLabel="Add note" onSend={addNote} />
+{deleted && (
+  <GlassNotice action={{ label: "Undo", onClick: undo }} onDismiss={dismiss}>
+    Note deleted
+  </GlassNotice>
+)}
+```
+
+Both fields support `defaultValue` for uncontrolled use and forward their ref to the input.
+Escape clears search. Enter or the send button submits trimmed, nonempty text and clears
+the composer. The parent controls when the notice disappears.
+
 ## Corners
 
 Glass draws every corner as a continuous corner, not a circular arc: a squircle that keeps a

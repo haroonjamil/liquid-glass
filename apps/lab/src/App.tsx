@@ -18,6 +18,7 @@ import { Gradients } from "./sections/Gradients";
 import { Highlight } from "./sections/Highlight";
 import { Media } from "./sections/List";
 import { Materials } from "./sections/Materials";
+import { Notes } from "./sections/Notes";
 import { Overlays } from "./sections/Overlays";
 import { Progressive } from "./sections/Progressive";
 import { Readability } from "./sections/Readability";
@@ -27,6 +28,7 @@ import { Text } from "./sections/Text";
 
 const sections = [
   ["adaptive", "Adaptive glass"],
+  ["notes", "Quick notes"],
   ["materials", "Materials"],
   ["text", "Text"],
   ["gradients", "Gradients"],
@@ -99,6 +101,7 @@ export function App() {
             </p>
           </header>
           <Adaptive />
+          <Notes />
           <Materials night={night} />
           <Text auto={settings.auto} />
           <Gradients />
