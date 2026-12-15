@@ -1,6 +1,6 @@
 import type { Atlas } from "./atlas";
 import type { Clip, DisplayListPatch, Item, Rgba, Scroller, SurfaceFrame } from "../protocol";
-import { type Box, expand, intersects } from "./rect";
+import { type Box, isEmpty } from "./rect";
 
 /** How many page changes are remembered by place; older ones count as touching everything. */
 const DAMAGE_LIMIT = 256;
@@ -319,22 +319,30 @@ export class DisplayList {
    * frame's scroll offsets. Equal stamps mean the page looks the same there.
    */
   pageStamp(read: Box, offsets: Float32Array): number {
-    let stamp = this.damageFloor;
     // Item boxes may grow a little in the painter (shadows, anti-aliasing).
-    const area = expand(read, 32);
-    for (const entry of this.damage) {
-      if (entry.version <= stamp) continue;
-      if (!entry.box) {
-        stamp = entry.version;
-        continue;
-      }
+    const reads = !isEmpty(read);
+    const left = read[0] - 32;
+    const top = read[1] - 32;
+    const right = read[2] + 32;
+    const bottom = read[3] + 32;
+    // Versions rise along `damage`, so the newest entry that touches `read` is the stamp.
+    for (let at = this.damage.length - 1; at >= 0; at -= 1) {
+      const entry = this.damage[at];
+      if (!entry || entry.version <= this.damageFloor) break;
+      const box = entry.box;
+      if (!box) return entry.version;
+      if (!reads) continue;
       const index = this.scrollerIndex.get(entry.scroller) ?? 0;
       const dx = offsets[index * 4] ?? 0;
       const dy = offsets[index * 4 + 1] ?? 0;
-      const [x0, y0, x1, y1] = entry.box;
-      if (intersects([x0 + dx, y0 + dy, x1 + dx, y1 + dy], area)) stamp = entry.version;
+      const x0 = box[0] + dx;
+      const y0 = box[1] + dy;
+      const x1 = box[2] + dx;
+      const y1 = box[3] + dy;
+      if (x1 > x0 && y1 > y0 && x0 < right && left < x1 && y0 < bottom && top < y1)
+        return entry.version;
     }
-    return stamp;
+    return this.damageFloor;
   }
 
   /** Everything drawn inside `changed` clips, or clips nested in them. */

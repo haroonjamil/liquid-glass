@@ -1,4 +1,12 @@
-import type { BackdropReading, DisplayListPatch, FrameMessage, SurfaceFrame } from "../protocol";
+import type {
+  BackdropReading,
+  BoxShadow,
+  DisplayListPatch,
+  FrameMessage,
+  Material,
+  Shape,
+  SurfaceFrame,
+} from "../protocol";
 import { Atlas } from "./atlas";
 import { DisplayList, surfaceScale } from "./display-list";
 import { FrostCache, frostCell, type Frost } from "./frost";
@@ -64,8 +72,9 @@ export interface Timings {
 interface Slot {
   readonly canvas: OffscreenCanvas;
   readonly context: OffscreenCanvasRenderingContext2D | null;
-  /** Inputs of what the placeholder shows now; equal inputs skip drawing and copying. */
-  signature: string;
+  /** Hash of the inputs of what the placeholder shows (NaN: nothing); equal inputs skip drawing. */
+  signatureLo: number;
+  signatureHi: number;
   labels: Target | null;
   labelSignature: string;
   /** What the placeholder shows, in parts, so a frame redraws only the part that changed. */
@@ -75,13 +84,16 @@ interface Slot {
 /**
  * A placeholder's pixels, by what they depend on. `whole`: inputs that change every pixel (size,
  * shadow, labels). `inside`: what shows only inside the shapes (the backdrop where the glass
- * reads, where it is on screen, and the material's frost and tone). `shapes`: one key per shape,
- * and `boxes` the local CSS px each one's change reaches (its shadow, lens ring and merging).
+ * reads, where it is on screen, and the material's frost and tone). `shapes`: one hash per shape
+ * (lo, hi, lo, hi, ...), and `boxes` the local CSS px each one's change reaches (its shadow, lens
+ * ring and merging).
  */
 interface Shown {
-  readonly whole: string;
-  readonly inside: string;
-  readonly shapes: readonly string[];
+  readonly wholeLo: number;
+  readonly wholeHi: number;
+  readonly insideLo: number;
+  readonly insideHi: number;
+  readonly shapes: readonly number[];
   readonly boxes: readonly Box[];
 }
 
@@ -128,6 +140,13 @@ interface Plan {
   readonly height: number;
   readonly dpr: number;
   level: number;
+  /** This frame's hashes: the surface itself, what its placeholder shows, and its backdrop. */
+  selfLo: number;
+  selfHi: number;
+  lo: number;
+  hi: number;
+  backdropLo: number;
+  backdropHi: number;
 }
 
 interface Layer {
@@ -142,6 +161,9 @@ interface Layer {
 interface Level {
   readonly key: string;
   readonly signature: string;
+  /** `signature` as a hash, which the level above chains from. */
+  readonly lo: number;
+  readonly hi: number;
   layer: Layer;
 }
 
@@ -165,8 +187,11 @@ export class Renderer {
   private lastOffsets: Float32Array = new Float32Array(0);
   private frameIndex = 0;
   private compactedAt = -Infinity;
-  /** The GL canvas size each of the last frames needed. */
-  private readonly recent: [number, number][] = [];
+  /** The GL canvas size each of the last frames needed, a ring of SHRINK_AFTER_FRAMES. */
+  private readonly recentWidths = new Float64Array(SHRINK_AFTER_FRAMES);
+  private readonly recentHeights = new Float64Array(SHRINK_AFTER_FRAMES);
+  private recentCount = 0;
+  private recentNext = 0;
   private readonly maxTexture: number;
   private readonly maxCanvas: number;
 
@@ -194,7 +219,8 @@ export class Renderer {
     this.slots.set(id, {
       canvas,
       context,
-      signature: "",
+      signatureLo: NaN,
+      signatureHi: NaN,
       labels: null,
       labelSignature: "",
       shown: null,
@@ -234,7 +260,8 @@ export class Renderer {
     this.sceneWidth = 0;
     this.sceneHeight = 0;
     for (const slot of this.slots.values()) {
-      slot.signature = "";
+      slot.signatureLo = NaN;
+      slot.signatureHi = NaN;
       slot.labels = null;
       slot.labelSignature = "";
       slot.shown = null;
@@ -300,6 +327,15 @@ export class Renderer {
       .filter((surface) => this.slots.has(surface.id))
       .map((surface) => planSurface(surface, view, dpr))
       .sort((a, b) => a.surface.rank - b.surface.rank || a.surface.id - b.surface.id);
+    for (const plan of plans) {
+      hash.begin();
+      hashSurface(hash, plan.surface);
+      hash.exact(this.list.ownerVersion(plan.surface.id));
+      hash.exact(this.scrollVersion);
+      hash.finish();
+      plan.selfLo = hash.lo;
+      plan.selfHi = hash.hi;
+    }
     // A surface only needs to sit a level above the lower-ranked surfaces it overlaps (it reads
     // where they are, or they read where it is). Surfaces that don't overlap share a level, so
     // the number of backdrop layers is how deep glass is stacked, not how many surfaces there
@@ -328,9 +364,17 @@ export class Renderer {
     for (let level = 0; level < groups.length; level += 1) {
       const below = levels[level - 1];
       if (!below) {
+        hash.begin();
+        hash.exact(this.list.pageVersion);
+        hash.exact(this.scrollVersion);
+        hash.exact(pw);
+        hash.exact(ph);
+        hash.finish();
         levels.push({
           key: "page",
           signature: `${this.list.pageVersion}:${this.scrollVersion}:${pw}x${ph}`,
+          lo: hash.lo,
+          hi: hash.hi,
           layer: this.page,
         });
         continue;
@@ -341,14 +385,26 @@ export class Renderer {
         levels.push(below);
         continue;
       }
-      const contents = lower.map((plan) => this.surfaceSignature(plan)).join(",");
       const layer = (this.layers[level] ??= {
         target: null,
         signature: "",
         valid: [],
         usedAt: 0,
       });
-      levels.push({ key: `layer${level}`, signature: `${below.signature}|${contents}`, layer });
+      // The layer depends on the lower surfaces that can draw where it holds pixels or is about
+      // to (`need` and the margin composed around it), so glass moving elsewhere keeps it.
+      hash.begin();
+      hash.pair(below.lo, below.hi);
+      for (const plan of lower)
+        if (reaches(plan.footprint, layer.valid, mine)) hash.pair(plan.selfLo, plan.selfHi);
+      hash.finish();
+      levels.push({
+        key: `layer${level}`,
+        signature: `${hash.lo}:${hash.hi}`,
+        lo: hash.lo,
+        hi: hash.hi,
+        layer,
+      });
     }
     // Frost is shared by surfaces that read the same backdrop at the same sigma close to one
     // another; surfaces far apart each get their own, so nothing between them is frosted.
@@ -362,28 +418,45 @@ export class Renderer {
     // What each placeholder shows depends only on the page where it reads and on the lower
     // surfaces that overlap that region (with everything they depend on in turn): a lens gliding
     // at one end of the page must not redraw, and re-present, glass at the other end.
-    const signatures = new Map<Plan, string>();
-    const backdrops = new Map<Plan, string>();
+    // A lower surface enters as its own final hash, so this is one step per surface however deep
+    // the glass is stacked.
     for (const plan of plans) {
-      const parts = [`${this.list.pageStamp(plan.paint, this.lastOffsets)}`];
+      hash.begin();
+      hash.exact(this.list.pageStamp(plan.paint, this.lastOffsets));
       for (const lower of plans) {
         if (lower === plan) break;
         if (lower.surface.rank < plan.surface.rank && intersects(lower.footprint, plan.paint))
-          parts.push(signatures.get(lower) ?? "");
+          hash.pair(lower.lo, lower.hi);
       }
+      hash.finish();
+      const readLo = hash.lo;
+      const readHi = hash.hi;
       const screen = plan.surface.screen;
-      backdrops.set(
-        plan,
-        `${parts.join("|")}@${screen.x},${screen.y},${screen.width},${screen.height}:${this.scrollVersion}:${this.sceneWidth}x${this.sceneHeight}`,
-      );
-      signatures.set(
-        plan,
-        `${parts.join("|")}#${this.surfaceSignature(plan)}#${plan.dpr}:${this.sceneWidth}x${this.sceneHeight}`,
-      );
+      hash.begin();
+      hash.pair(readLo, readHi);
+      hash.exact(screen.x);
+      hash.exact(screen.y);
+      hash.exact(screen.width);
+      hash.exact(screen.height);
+      hash.exact(this.scrollVersion);
+      hash.exact(this.sceneWidth);
+      hash.exact(this.sceneHeight);
+      hash.finish();
+      plan.backdropLo = hash.lo;
+      plan.backdropHi = hash.hi;
+      hash.begin();
+      hash.pair(readLo, readHi);
+      hash.pair(plan.selfLo, plan.selfHi);
+      hash.exact(plan.dpr);
+      hash.exact(this.sceneWidth);
+      hash.exact(this.sceneHeight);
+      hash.finish();
+      plan.lo = hash.lo;
+      plan.hi = hash.hi;
     }
     const dirty = plans.filter((plan) => {
       const slot = this.slots.get(plan.surface.id);
-      return slot && slot.signature !== signatures.get(plan);
+      return slot && (slot.signatureLo !== plan.lo || slot.signatureHi !== plan.hi);
     });
     // The device px of each dirty placeholder that differ from what it shows: often much less
     // than all of it (a lens moving in a still bar; glass moving with its shadow unchanged), and
@@ -392,7 +465,7 @@ export class Renderer {
     const regions = new Map<Plan, Box>();
     for (const plan of dirty) {
       const slot = this.slots.get(plan.surface.id);
-      if (slot) regions.set(plan, this.changedRegion(plan, slot, backdrops.get(plan) ?? ""));
+      if (slot) regions.set(plan, this.changedRegion(plan, slot));
     }
     const drawn = dirty.filter((plan) => !isEmpty(regions.get(plan) ?? EMPTY));
     timings.surfaces = drawn.length;
@@ -467,7 +540,8 @@ export class Renderer {
         const slot = this.slots.get(plan.surface.id);
         if (!region || !slot) continue;
         if (isEmpty(region)) {
-          slot.signature = signatures.get(plan) ?? "";
+          slot.signatureLo = plan.lo;
+          slot.signatureHi = plan.hi;
           continue;
         }
         const target = level.layer.target;
@@ -493,7 +567,8 @@ export class Renderer {
         // The placeholder's origin in the GL canvas, so that `region` lands on `spot`.
         const origin = [spot[0] - region[0], spot[1] - region[1]] as const;
         jobs.push({ plan, x: origin[0], y: origin[1], region, backdrop: target, frost, labels });
-        slot.signature = signatures.get(plan) ?? "";
+        slot.signatureLo = plan.lo;
+        slot.signatureHi = plan.hi;
         copies.push({
           slot,
           x: spot[0],
@@ -568,11 +643,6 @@ export class Renderer {
     return table;
   }
 
-  private surfaceSignature(plan: Plan): string {
-    const surface = plan.surface;
-    return `${JSON.stringify(surface)}:${this.list.ownerVersion(surface.id)}:${this.scrollVersion}`;
-  }
-
   /**
    * The device px of a dirty placeholder whose pixels differ from what it shows (see `Shown`),
    * and remember what it will show. Everything when its size, shadow or labels changed. Else:
@@ -580,50 +650,70 @@ export class Renderer {
    * shadows, rings and outlines depend only on the shapes and the shadow), and around each shape
    * that changed, before and after, as far as its change reaches.
    */
-  private changedRegion(plan: Plan, slot: Slot, backdrop: string): Box {
+  private changedRegion(plan: Plan, slot: Slot): Box {
     const surface = plan.surface;
     const set = plan.set;
     const full: Box = [0, 0, plan.width, plan.height];
     const merge = set.merge.reduce((most, radius) => Math.max(most, radius), 0);
-    const shapes = set.shapes.map((shape, index) => `${JSON.stringify(shape)}:${set.merge[index]}`);
-    const boxes = set.shapes.map((shape, index) =>
-      expand(rectBox(shape.rect), changeReach(plan, index) + merge),
-    );
-    const labels = surface.labelsInGlass
-      ? `${this.list.ownerVersion(surface.id)}:${this.scrollVersion}`
-      : "";
-    const whole = [
-      plan.width,
-      plan.height,
-      plan.dpr,
-      surface.bleed.join(","),
-      surface.size.width,
-      surface.size.height,
-      // Outside the shapes only the shadow, the outline and lens rings show, and of the
-      // material they use only these; the rest (frost, tone, dim, which adapting changes) shows
-      // inside the shapes, like the backdrop.
-      surface.material.kind,
-      surface.material.appearance,
-      JSON.stringify(surface.material.shadow),
-      surface.opacity > 0,
-      labels,
-      set.bodyEnd,
-      set.lensEnd,
-      set.shapes.length,
-    ].join("|");
-    const inside = `${backdrop}|${JSON.stringify(surface.material)}`;
+    const count = set.shapes.length;
+    const shapes: number[] = [];
+    const boxes: Box[] = [];
+    set.shapes.forEach((shape, index) => {
+      hash.begin();
+      hashShape(hash, shape);
+      hash.exact(set.merge[index] ?? NaN);
+      hash.finish();
+      shapes.push(hash.lo, hash.hi);
+      boxes.push(expand(rectBox(shape.rect), changeReach(plan, index) + merge));
+    });
+    hash.begin();
+    hash.exact(plan.width);
+    hash.exact(plan.height);
+    hash.exact(plan.dpr);
+    hash.exact(surface.bleed.length);
+    for (const side of surface.bleed) hash.exact(side);
+    hash.exact(surface.size.width);
+    hash.exact(surface.size.height);
+    // Outside the shapes only the shadow, the outline and lens rings show, and of the material
+    // they use only these; the rest (frost, tone, dim, which adapting changes) shows inside the
+    // shapes, like the backdrop.
+    hash.text(surface.material.kind);
+    hash.text(surface.material.appearance);
+    hashShadow(hash, surface.material.shadow);
+    hash.flag(surface.opacity > 0);
+    hash.flag(surface.labelsInGlass);
+    if (surface.labelsInGlass) {
+      hash.exact(this.list.ownerVersion(surface.id));
+      hash.exact(this.scrollVersion);
+    }
+    hash.exact(set.bodyEnd);
+    hash.exact(set.lensEnd);
+    hash.exact(count);
+    hash.finish();
+    const wholeLo = hash.lo;
+    const wholeHi = hash.hi;
+    hash.begin();
+    hash.pair(plan.backdropLo, plan.backdropHi);
+    hashMaterial(hash, surface.material);
+    hash.finish();
+    const insideLo = hash.lo;
+    const insideHi = hash.hi;
     const before = slot.shown;
-    slot.shown = { whole, inside, shapes, boxes };
-    if (!before || before.whole !== whole) return full;
+    slot.shown = { wholeLo, wholeHi, insideLo, insideHi, shapes, boxes };
+    if (!before || before.wholeLo !== wholeLo || before.wholeHi !== wholeHi) return full;
     let local: Box = EMPTY;
-    if (before.inside !== inside) {
+    if (before.insideLo !== insideLo || before.insideHi !== insideHi) {
       // Refraction, frost, tone and the one-pixel outline: inside the shapes, a few px past them.
       for (const shape of set.shapes) local = union(local, expand(rectBox(shape.rect), merge + 3));
     }
-    shapes.forEach((key, index) => {
-      if (key === before.shapes[index]) return;
+    for (let index = 0; index < count; index += 1) {
+      if (
+        shapes[index * 2] === before.shapes[index * 2] &&
+        shapes[index * 2 + 1] === before.shapes[index * 2 + 1]
+      )
+        continue;
       local = union(local, union(boxes[index] ?? EMPTY, before.boxes[index] ?? EMPTY));
-    });
+    }
     if (isEmpty(local)) return EMPTY;
     // A lens shows what is under it magnified and shifted: a change anywhere under it changes
     // all of it (and a lens it grows into, in turn).
@@ -704,22 +794,28 @@ export class Renderer {
     const gl = this.gl;
     const target = (layer.target ??= createTarget(gl, this.sceneWidth, this.sceneHeight));
     const composed: Box[] = [];
-    // Frost and labels are made before the layer is touched, so drawing into it is one pass.
-    const prepared = lower.map((plan) => {
-      const slot = this.slots.get(plan.surface.id);
-      return {
-        plan,
-        labels: slot ? this.labelsFor(gpu, plan, slot, scale) : null,
-        frost: frostFor(plan, below),
-      };
-    });
+    const regions: { region: Box; pixels: Box }[] = [];
     for (const box of missing) {
       const region = intersect(
         intersect(expand(box, MARGIN), holding(below.layer.valid, box)),
         view,
       );
       const pixels = toPixels(region, scale, this.sceneWidth, this.sceneHeight);
-      if (isEmpty(pixels)) continue;
+      if (!isEmpty(pixels)) regions.push({ region, pixels });
+    }
+    // Frost and labels are made before the layer is touched, so drawing into it is one pass, and
+    // only for the surfaces drawn into it.
+    const prepared: { plan: Plan; labels: Job["labels"]; frost: Frost | null }[] = [];
+    for (const plan of lower) {
+      if (!regions.some(({ region }) => intersects(plan.footprint, region))) continue;
+      const slot = this.slots.get(plan.surface.id);
+      prepared.push({
+        plan,
+        labels: slot ? this.labelsFor(gpu, plan, slot, scale) : null,
+        frost: frostFor(plan, below),
+      });
+    }
+    for (const { region, pixels } of regions) {
       gl.disable(gl.SCISSOR_TEST);
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, source.framebuffer);
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, target.framebuffer);
@@ -951,41 +1047,48 @@ export class Renderer {
   private place(plans: readonly Plan[], regions: Map<Plan, Box>): Map<Plan, [number, number]> {
     const spots = new Map<Plan, [number, number]>();
     if (!plans.length) return spots;
-    const sizes = new Map(
-      plans.map((plan) => {
-        const r = regions.get(plan) ?? [0, 0, plan.width, plan.height];
-        return [plan, [r[2] - r[0], r[3] - r[1]] as const];
-      }),
-    );
-    const w = (plan: Plan) => sizes.get(plan)?.[0] ?? 0;
-    const h = (plan: Plan) => sizes.get(plan)?.[1] ?? 0;
-    const sorted = [...plans].sort((a, b) => h(b) - h(a) || w(b) - w(a));
+    let area = 0;
+    let widest = 0;
+    const sorted = plans.map((plan) => {
+      const r = regions.get(plan) ?? [0, 0, plan.width, plan.height];
+      const w = r[2] - r[0];
+      const h = r[3] - r[1];
+      area += w * h;
+      widest = Math.max(widest, w);
+      return { plan, w, h };
+    });
+    // Tallest first, then widest; ties keep their order (sort is stable).
+    sorted.sort((a, b) => b.h - a.h || b.w - a.w);
     const pack = (width: number, height: number): boolean => {
       spots.clear();
       const packer = new Packer(width, height);
-      for (const plan of sorted) {
-        const spot = packer.place(w(plan), h(plan));
+      for (const { plan, w, h } of sorted) {
+        const spot = packer.place(w, h);
         if (!spot) return false;
         spots.set(plan, spot);
       }
       return true;
     };
-    const area = plans.reduce((sum, plan) => sum + w(plan) * h(plan), 0);
-    const widest = plans.reduce((most, plan) => Math.max(most, w(plan)), 0);
     const width = Math.min(
       this.maxCanvas,
       roundUp(Math.max(widest, Math.sqrt(area) * 1.25, CANVAS_STEP), CANVAS_STEP),
     );
     const dry = new Packer(width, this.maxCanvas);
-    for (const plan of sorted) dry.place(w(plan), h(plan));
+    for (const { w, h } of sorted) dry.place(w, h);
     const height = Math.min(this.maxCanvas, roundUp(Math.max(dry.used, CANVAS_STEP), CANVAS_STEP));
     // The size the last frames needed: shrinking to less would only grow again.
-    this.recent.push([width, height]);
-    if (this.recent.length > SHRINK_AFTER_FRAMES) this.recent.shift();
-    const keepWidth = Math.max(...this.recent.map(([recentWidth]) => recentWidth));
-    const keepHeight = Math.max(...this.recent.map(([, recentHeight]) => recentHeight));
+    this.recentWidths[this.recentNext] = width;
+    this.recentHeights[this.recentNext] = height;
+    this.recentNext = (this.recentNext + 1) % SHRINK_AFTER_FRAMES;
+    this.recentCount = Math.min(this.recentCount + 1, SHRINK_AFTER_FRAMES);
+    let keepWidth = 0;
+    let keepHeight = 0;
+    for (let index = 0; index < this.recentCount; index += 1) {
+      keepWidth = Math.max(keepWidth, this.recentWidths[index] ?? 0);
+      keepHeight = Math.max(keepHeight, this.recentHeights[index] ?? 0);
+    }
     const oversized =
-      this.recent.length >= SHRINK_AFTER_FRAMES &&
+      this.recentCount >= SHRINK_AFTER_FRAMES &&
       this.canvas.width * this.canvas.height > 2 * keepWidth * keepHeight;
     if (!oversized && pack(this.canvas.width, this.canvas.height)) return spots;
     this.canvas.width = Math.max(width, keepWidth);
@@ -1046,6 +1149,12 @@ function planSurface(surface: SurfaceFrame, view: Box, dpr: number): Plan {
     height: Math.min(limit, Math.max(1, Math.ceil((surface.size.height + top + bottom) * dpr))),
     dpr,
     level: 0,
+    selfLo: 0,
+    selfHi: 0,
+    lo: 0,
+    hi: 0,
+    backdropLo: 0,
+    backdropHi: 0,
   };
 }
 
@@ -1129,6 +1238,207 @@ function bodyScreenBox(plan: Plan): Box {
     screen.x + box[2] * kx,
     screen.y + box[3] * ky,
   ]);
+}
+
+/**
+ * Whether a lower surface's `footprint` can draw where a layer holds pixels (`valid`) or will
+ * compose this frame (each box of `need` and the MARGIN around it, see `ensureLayer`).
+ */
+function reaches(footprint: Box, valid: Region, need: Region): boolean {
+  if (isEmpty(footprint)) return false;
+  for (const box of valid) if (intersects(footprint, box)) return true;
+  for (const box of need) {
+    if (isEmpty(box)) continue;
+    if (
+      footprint[0] < box[2] + MARGIN &&
+      box[0] - MARGIN < footprint[2] &&
+      footprint[1] < box[3] + MARGIN &&
+      box[1] - MARGIN < footprint[3]
+    )
+      return true;
+  }
+  return false;
+}
+
+const scalar = new Float64Array(1);
+const scalarWords = new Uint32Array(scalar.buffer);
+// Exponent all ones and a mantissa: no finite number has these words.
+const NULL = 0x7ff00001;
+const UNDEFINED = 0x7ff00002;
+const TRUE = 0x7ff00003;
+const FALSE = 0x7ff00004;
+const PRESENT = 0x7ff00005;
+const NAN = 0x7ff00006;
+
+/**
+ * A 64-bit hash in two 32-bit lanes (`lo`, `hi`), fed value by value without allocating. Every
+ * value is two words, and null, undefined and non-finite numbers are words no finite number has,
+ * so different inputs feed different words. `json` treats numbers as JSON.stringify does (-0 is
+ * 0, non-finite is null), `exact` as String does (-0 is 0, NaN, Infinity and -Infinity apart).
+ */
+export class Hash {
+  lo = 0;
+  hi = 0;
+
+  begin(): void {
+    this.lo = 0x2545f491;
+    this.hi = 0x9e3779b9;
+  }
+
+  finish(): void {
+    this.lo = mix32(this.lo);
+    this.hi = mix32(this.hi ^ 0x5bd1e995);
+  }
+
+  json(value: number): void {
+    if (Number.isFinite(value)) this.number(value);
+    else this.token(NULL);
+  }
+
+  exact(value: number): void {
+    if (value !== value) this.token(NAN);
+    else this.number(value);
+  }
+
+  /** A JSON value that may be missing: undefined, null, or a number. */
+  optional(value: number | null | undefined): void {
+    if (value === undefined) this.token(UNDEFINED);
+    else if (value === null) this.token(NULL);
+    else this.json(value);
+  }
+
+  flag(value: boolean | undefined): void {
+    this.token(value === undefined ? UNDEFINED : value ? TRUE : FALSE);
+  }
+
+  text(value: string): void {
+    this.exact(value.length);
+    for (let index = 0; index < value.length; index += 1) this.word(value.charCodeAt(index));
+  }
+
+  /** A JSON array of numbers (null or missing elements are null, as in JSON). */
+  numbers(values: readonly number[] | null | undefined): void {
+    if (values === undefined) return this.token(UNDEFINED);
+    if (values === null) return this.token(NULL);
+    this.exact(values.length);
+    for (const value of values) {
+      if (typeof value === "number") this.json(value);
+      else this.token(NULL);
+    }
+  }
+
+  /** Another hash, as one value. */
+  pair(lo: number, hi: number): void {
+    this.word(lo);
+    this.word(hi);
+  }
+
+  present(): void {
+    this.token(PRESENT);
+  }
+
+  private number(value: number): void {
+    scalar[0] = value + 0;
+    this.word(scalarWords[0] ?? 0);
+    this.word(scalarWords[1] ?? 0);
+  }
+
+  private token(token: number): void {
+    this.word(token);
+    this.word(token);
+  }
+
+  private word(value: number): void {
+    // lo: a Murmur3 round. hi: xor, xorshift and odd multiplies, each reversible.
+    let k = Math.imul(value, 0xcc9e2d51);
+    k = (k << 15) | (k >>> 17);
+    let lo = this.lo ^ Math.imul(k, 0x1b873593);
+    lo = (lo << 13) | (lo >>> 19);
+    this.lo = (Math.imul(lo, 5) + 0xe6546b64) | 0;
+    let hi = this.hi ^ Math.imul(value ^ (value >>> 15), 0x85ebca6b);
+    hi = Math.imul(hi ^ (hi >>> 13), 0xc2b2ae35);
+    this.hi = hi ^ (hi >>> 16);
+  }
+}
+
+function mix32(value: number): number {
+  let h = value ^ (value >>> 16);
+  h = Math.imul(h, 0x85ebca6b);
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35);
+  return (h ^ (h >>> 16)) >>> 0;
+}
+
+/** The worker renders one frame at a time, so one hash serves every signature. */
+const hash = new Hash();
+
+/** Every field of a surface, equal where JSON.stringify of it is equal. */
+export function hashSurface(h: Hash, surface: SurfaceFrame): void {
+  h.json(surface.id);
+  h.json(surface.rank);
+  h.json(surface.screen.x);
+  h.json(surface.screen.y);
+  h.json(surface.screen.width);
+  h.json(surface.screen.height);
+  h.json(surface.size.width);
+  h.json(surface.size.height);
+  h.exact(surface.shapes.length);
+  for (const shape of surface.shapes) hashShape(h, shape);
+  hashMaterial(h, surface.material);
+  h.json(surface.opacity);
+  h.numbers(surface.bleed);
+  h.flag(surface.labelsInGlass);
+}
+
+function hashShape(h: Hash, shape: Shape): void {
+  h.text(shape.role);
+  h.json(shape.rect.x);
+  h.json(shape.rect.y);
+  h.json(shape.rect.width);
+  h.json(shape.rect.height);
+  h.numbers(shape.radii);
+  h.optional(shape.smoothing);
+  h.json(shape.lift);
+  h.json(shape.magnify);
+  h.json(shape.alpha);
+  h.json(shape.merge);
+  h.numbers(shape.tint);
+  h.json(shape.light);
+}
+
+function hashMaterial(h: Hash, material: Material): void {
+  h.text(material.kind);
+  h.text(material.appearance);
+  h.json(material.frost);
+  h.json(material.bezel);
+  h.json(material.pull);
+  h.json(material.falloff);
+  h.json(material.dispersion);
+  h.json(material.sharp);
+  h.json(material.rimSharp);
+  h.json(material.lift);
+  h.json(material.gain);
+  h.json(material.curve);
+  h.json(material.saturation);
+  h.json(material.shine);
+  h.json(material.sheen);
+  h.json(material.hairline);
+  h.json(material.hairlineCap);
+  h.numbers(material.tint);
+  h.json(material.dim);
+  hashShadow(h, material.shadow);
+  h.optional(material.lightAngle);
+}
+
+function hashShadow(h: Hash, shadow: BoxShadow | null | undefined): void {
+  if (shadow === undefined) return h.optional(undefined);
+  if (shadow === null) return h.optional(null);
+  h.present();
+  h.json(shadow.x);
+  h.json(shadow.y);
+  h.json(shadow.blur);
+  h.json(shadow.spread);
+  h.numbers(shadow.color);
 }
 
 function frostId(level: Level, sigma: number, gamma: number): string {

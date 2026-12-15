@@ -62,16 +62,32 @@ export interface ShapeSet {
   readonly merge: readonly number[];
 }
 
+const ONE_BODY_MERGE: readonly number[] = [0];
+
 export function arrangeShapes(surface: SurfaceFrame): ShapeSet {
-  const visible = surface.shapes.filter(
-    (shape) => shape.alpha > 0 && shape.rect.width > 0 && shape.rect.height > 0,
-  );
-  const bodies = visible.filter((shape) => shape.role === "body");
-  const lenses = visible.filter((shape) => shape.role === "lens" || shape.role === "thumb");
-  const pills = visible.filter((shape) => shape.role === "pill");
-  const shapes = [...bodies, ...lenses, ...pills].slice(0, MAX_SHAPES);
-  const bodyEnd = Math.min(bodies.length, MAX_SHAPES);
-  const lensEnd = Math.min(bodies.length + lenses.length, MAX_SHAPES);
+  const only = surface.shapes.length === 1 ? surface.shapes[0] : undefined;
+  if (only && only.role === "body" && visible(only)) {
+    return { shapes: surface.shapes, bodyEnd: 1, lensEnd: 1, merge: ONE_BODY_MERGE };
+  }
+  const shapes: Shape[] = [];
+  let bodies = 0;
+  let lenses = 0;
+  for (const shape of surface.shapes) {
+    if (shape.role !== "body" || !visible(shape)) continue;
+    bodies += 1;
+    if (shapes.length < MAX_SHAPES) shapes.push(shape);
+  }
+  for (const shape of surface.shapes) {
+    if ((shape.role !== "lens" && shape.role !== "thumb") || !visible(shape)) continue;
+    lenses += 1;
+    if (shapes.length < MAX_SHAPES) shapes.push(shape);
+  }
+  for (const shape of surface.shapes) {
+    if (shape.role !== "pill" || !visible(shape)) continue;
+    if (shapes.length < MAX_SHAPES) shapes.push(shape);
+  }
+  const bodyEnd = Math.min(bodies, MAX_SHAPES);
+  const lensEnd = Math.min(bodies + lenses, MAX_SHAPES);
   const merge = shapes.map((shape, index) => {
     const first = index < bodyEnd ? 0 : index < lensEnd ? bodyEnd : lensEnd;
     let radius = 0;
@@ -82,6 +98,10 @@ export function arrangeShapes(surface: SurfaceFrame): ShapeSet {
     return radius;
   });
   return { shapes, bodyEnd, lensEnd, merge };
+}
+
+function visible(shape: Shape): boolean {
+  return shape.alpha > 0 && shape.rect.width > 0 && shape.rect.height > 0;
 }
 
 /**
