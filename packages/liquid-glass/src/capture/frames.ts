@@ -40,6 +40,9 @@ interface ClipState {
   radii: Radii;
 }
 
+/** Where `movedFrom` writes the offsets it compares, grown as scrollers are found. */
+let scratch = new Float32Array(24);
+
 const radiiEqual = (a: Radii, b: Radii) =>
   a[0] === b[0] && a[1] === b[1] && a[2] === b[2] && a[3] === b[3];
 
@@ -208,17 +211,33 @@ export class Frames {
   /** Flat [id, dx, dy, ...] scroll movement per scroller since its base. */
   deltas(): Float32Array {
     const out = new Float32Array(this.scrollers.size * 3);
+    this.fillDeltas(out);
+    return out;
+  }
+
+  /** Whether `deltas()` would now differ from `previous`, without making a new array. */
+  movedFrom(previous: Float32Array): boolean {
+    if (previous.length !== this.scrollers.size * 3) return true;
+    if (scratch.length < previous.length) scratch = new Float32Array(previous.length);
+    this.fillDeltas(scratch);
+    for (let i = 0; i < previous.length; i += 1) if (scratch[i] !== previous[i]) return true;
+    return false;
+  }
+
+  private fillDeltas(out: Float32Array): void {
+    const sx = scrollX;
+    const sy = scrollY;
+    const viewport = this.scrollers.get(VIEWPORT);
     let at = 0;
     for (const state of this.scrollers.values()) {
       let x: number;
       let y: number;
       if (state.id === VIEWPORT) {
-        x = scrollX - state.baseX;
-        y = scrollY - state.baseY;
+        x = sx - state.baseX;
+        y = sy - state.baseY;
       } else if (state.id === FIXED) {
-        const viewport = this.scrollers.get(VIEWPORT);
-        x = viewport ? viewport.baseX - scrollX : 0;
-        y = viewport ? viewport.baseY - scrollY : 0;
+        x = viewport ? viewport.baseX - sx : 0;
+        y = viewport ? viewport.baseY - sy : 0;
       } else if (state.el) {
         x = (state.el.scrollLeft - state.baseX) * state.zoom;
         y = (state.el.scrollTop - state.baseY) * state.zoom;
@@ -231,7 +250,6 @@ export class Frames {
       out[at + 2] = y;
       at += 3;
     }
-    return out;
   }
 
   /** Drop scrollers and clips of elements that left the document. */

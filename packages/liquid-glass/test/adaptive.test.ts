@@ -68,3 +68,15 @@ test("meter subscriptions leave scene telemetry off and unsubscribe independentl
   expect(draws).toBe(7);
   expect(telemetry.enabled).toBe(false);
 });
+
+test("settled glass keeps its state from step to step, and moving glass gets a new one", () => {
+  const settled = stepAdapt({ ...initialAdapt("light"), target: dusk }, control, 1 / 60, false);
+  const next = stepAdapt(settled.state, control, 1 / 60, false);
+  expect(next.state).toBe(settled.state);
+  expect(next.moving).toBe(false);
+  const brighter = { ...dusk, luma: 0.9 };
+  const easing = stepAdapt({ ...settled.state, target: brighter }, control, 1 / 60, false);
+  expect(easing.state).not.toBe(settled.state);
+  expect(easing.moving).toBe(true);
+  expect(easing.state.shown?.luma).toBeGreaterThan(dusk.luma);
+});

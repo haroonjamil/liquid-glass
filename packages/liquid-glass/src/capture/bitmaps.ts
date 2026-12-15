@@ -1,10 +1,10 @@
 /**
  * Every bitmap the capture sends: text runs, icons, images, gradients and live frames. Bitmaps
  * are shared by a content key and reference-counted by the items drawing them. When the last
- * item lets go, a bitmap that took a decode to make (an image, an icon) is kept a little longer
- * within a pixel budget, so one that comes back after a re-render or a scroll shows at once;
- * bitmaps drawn synchronously (text runs, gradients) are released straight away, since a text
- * line that changed rarely comes back and drawing it again costs microseconds.
+ * item lets go, a bitmap is kept a little longer within a pixel budget, so one that comes back
+ * after a re-render or a scroll is neither drawn nor uploaded again. Bitmaps that took a decode
+ * to make (an image, an icon) are the last to go: the ones drawn synchronously (text runs,
+ * gradients) leave first, so images keep the whole budget they had before those were kept.
  *
  * Uploads and releases queue up here and leave with the next patch. A bitmap released before it
  * was ever sent is closed locally and never mentioned to the worker.
@@ -20,8 +20,12 @@ const IDLE_COUNT = 512;
 
 export class BitmapStore {
   private readonly byKey = new Map<string, Resource>();
-  /** Unused, ready resources in least-recently-used order. */
+  /** Unused, ready resources that took a decode to make, in least-recently-used order. */
   private readonly idle = new Set<Resource>();
+  /** Unused, ready resources drawn synchronously, in least-recently-used order. */
+  private readonly idleDrawn = new Set<Resource>();
+  /** Resources drawn synchronously (see `putSync`). */
+  private readonly drawn = new WeakSet<Resource>();
   private idlePixels = 0;
   private nextId = 1;
   private uploads = new Map<number, ImageBitmap>();
@@ -36,8 +40,14 @@ export class BitmapStore {
 
   get(key: string): Resource | undefined {
     const resource = this.byKey.get(key);
-    if (resource && this.idle.delete(resource)) this.idlePixels -= resource.width * resource.height;
+    if (resource) this.wake(resource);
     return resource;
+  }
+
+  /** Take a resource out of the idle lists, if it is in one. */
+  private wake(resource: Resource): void {
+    if (this.idle.delete(resource) || this.idleDrawn.delete(resource))
+      this.idlePixels -= resource.width * resource.height;
   }
 
   private create(key: string, owned: boolean, keep: boolean): Resource {
@@ -60,7 +70,8 @@ export class BitmapStore {
 
   /** A resource whose bitmap is ready now. */
   putSync(key: string, image: ImageBitmap): Resource {
-    const resource = this.create(key, false, false);
+    const resource = this.create(key, false, true);
+    this.drawn.add(resource);
     this.ready(resource, image);
     return resource;
   }
@@ -127,8 +138,7 @@ export class BitmapStore {
 
   acquire(resource: Resource): void {
     resource.refs += 1;
-    if (resource.refs === 1 && this.idle.delete(resource))
-      this.idlePixels -= resource.width * resource.height;
+    if (resource.refs === 1) this.wake(resource);
   }
 
   release(resource: Resource): void {
@@ -143,18 +153,20 @@ export class BitmapStore {
       this.free(resource);
       return;
     }
-    this.idle.add(resource);
+    (this.drawn.has(resource) ? this.idleDrawn : this.idle).add(resource);
     this.idlePixels += resource.width * resource.height;
     this.trim(IDLE_PIXELS, IDLE_COUNT);
   }
 
-  /** Release unused bitmaps down to a budget. */
+  /** Release unused bitmaps down to a budget, the synchronously drawn ones first. */
   trim(pixels: number, count: number): void {
-    for (const resource of this.idle) {
-      if (this.idlePixels <= pixels && this.idle.size <= count) break;
-      this.idle.delete(resource);
-      this.idlePixels -= resource.width * resource.height;
-      this.free(resource);
+    for (const list of [this.idleDrawn, this.idle]) {
+      for (const resource of list) {
+        if (this.idlePixels <= pixels && this.idle.size + this.idleDrawn.size <= count) return;
+        list.delete(resource);
+        this.idlePixels -= resource.width * resource.height;
+        this.free(resource);
+      }
     }
   }
 
@@ -200,5 +212,6 @@ export class BitmapStore {
     this.uploads.clear();
     this.byKey.clear();
     this.idle.clear();
+    this.idleDrawn.clear();
   }
 }

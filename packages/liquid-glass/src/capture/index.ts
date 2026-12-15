@@ -55,6 +55,7 @@
  */
 
 import type { DisplayListPatch, Rect, Rgba } from "../protocol";
+import { transformOnlyChange } from "../scene/stacking";
 import type { Telemetry } from "../scene/telemetry";
 import { BitmapStore } from "./bitmaps";
 import { contains, expand, intersects, rectEqual, shift } from "./css";
@@ -74,6 +75,11 @@ export interface CaptureHost {
    * was captured (a header fading in from opacity 0) still has content moving under it.
    */
   surfaces(): Iterable<Element>;
+  /**
+   * A surface's border box on screen as the host measured it with nothing written since, or
+   * null to read it from the DOM.
+   */
+  surfaceRect?(element: Element): Rect | null;
   /** A patch to post to the worker, with its ImageBitmaps in `transfer`. */
   send(patch: DisplayListPatch, transfer: Transferable[]): void;
   /** Something changed under glass: the scene should draw a frame. */
@@ -84,6 +90,8 @@ export interface CaptureHost {
 export interface Capture {
   /** Flat [scrollerId, dx, dy, ...] since capture, read synchronously for this frame. */
   scrollDeltas(): Float32Array;
+  /** Whether `scrollDeltas()` would now differ from `previous` (which it returned earlier). */
+  scrolledFrom(previous: Float32Array): boolean;
   /** Recapture an element's subtree (or everything) before the next frame. */
   invalidate(element?: Element): void;
   /** Send pending patches now (the scene calls it before posting a frame). */
@@ -240,6 +248,7 @@ export function createCapture(
     subtree: true,
     childList: true,
     attributes: true,
+    attributeOldValue: true,
     characterData: true,
   };
 
@@ -260,22 +269,74 @@ export function createCapture(
   // them. That holds while the element and everything in it paints nothing of its own apart from
   // surfaces, and its paint-relevant style is what it was the last time it was looked at.
   const paintStyles = new WeakMap<Element, string>();
+  /**
+   * Bumped whenever what `glassOnly` reads may have changed: records' drafts and children (any
+   * walk) and which elements are surfaces (the host invalidates them as it adds or removes one).
+   */
+  let generation = 0;
+  const glassOnlyMemo = new WeakMap<ElementRecord, { generation: number; value: boolean }>();
   function glassOnly(record: ElementRecord): boolean {
-    if (record.drafts.length) return false;
+    const memo = glassOnlyMemo.get(record);
+    if (memo?.generation === generation) return memo.value;
+    let value = record.drafts.length === 0;
     for (const child of record.children) {
-      if (child.kind !== "element") return false;
-      if (host.surfaceOf(child.el)) {
-        if (child.drafts.length) return false;
-        continue;
-      }
-      if (!glassOnly(child)) return false;
+      if (!value) break;
+      if (child.kind !== "element") value = false;
+      else if (host.surfaceOf(child.el)) value = child.drafts.length === 0;
+      else value = glassOnly(child);
     }
-    return true;
+    if (memo) {
+      memo.generation = generation;
+      memo.value = value;
+    } else glassOnlyMemo.set(record, { generation, value });
+    return value;
   }
-  function onlyMoved(target: Node): boolean {
+  /**
+   * Culled records whose transform alone changed: the walk they would get is skipped while they
+   * stay outside their scroller's window (see `settleMovedCulled`).
+   */
+  const movedCulled = new Set<ElementRecord>();
+  /**
+   * Run, at the start of a pass, what a walk would do for each culled record that only moved:
+   * still entirely outside its scroller's window, it stays culled with its new box; otherwise
+   * (or when that can't be told without its style) it is captured again as before.
+   */
+  function settleMovedCulled(): void {
+    for (const record of movedCulled) {
+      const el = record.el;
+      if (walker.records.get(el) === record && record.state === "culled") {
+        const cull = frames.scrollers.get(record.boxScroller)?.cull;
+        const bounds = el.getBoundingClientRect();
+        if (cull && bounds.width > 0 && bounds.height > 0) {
+          const rect = frames.normalise(bounds, record.boxScroller);
+          if (!intersects(rect, cull)) {
+            record.rect = rect;
+            continue;
+          }
+        }
+      }
+      if (mark(el, "deep")) schedule();
+    }
+    movedCulled.clear();
+  }
+  function onlyMoved(target: Node, oldValue: string | null, name: string): boolean {
     if (!(target instanceof HTMLElement)) return false;
     const record = walker.records.get(target);
-    if (!record || record.state !== "drawn" || !glassOnly(record)) return false;
+    if (!record) return false;
+    if (
+      name === "style" &&
+      record.state !== "hidden" &&
+      glassOnly(record) &&
+      transformOnlyChange(oldValue, target.getAttribute("style"))
+    ) {
+      if (record.state === "culled") {
+        movedCulled.add(record);
+        return true;
+      }
+      // Its paint can't have changed with its transform; it was looked at once before.
+      if (paintStyles.has(target)) return true;
+    }
+    if (record.state !== "drawn" || !glassOnly(record)) return false;
     const style = getComputedStyle(target);
     const signature = [
       style.display,
@@ -311,7 +372,8 @@ export function createCapture(
       if (record.type === "attributes") {
         const name = record.attributeName ?? "";
         if (name.startsWith("data-lg-")) continue;
-        if ((name === "style" || name === "class") && onlyMoved(target)) continue;
+        if ((name === "style" || name === "class") && onlyMoved(target, record.oldValue, name))
+          continue;
         const svg = outermostSvg(target);
         if (svg) touchSvg(svg);
         any = mark(svg ?? target, "deep") !== null || any;
@@ -519,13 +581,20 @@ export function createCapture(
       if (!surface.isConnected) continue;
       const info = host.surfaceOf(surface);
       if (!info) continue;
-      const r = surface.getBoundingClientRect();
-      if (r.width <= 0 || r.height <= 0) continue;
-      const rect = expand(
-        { x: r.left, y: r.top, width: r.width, height: r.height },
-        GLASS_MARGIN,
-        GLASS_MARGIN,
-      );
+      const measured = host.surfaceRect?.(surface);
+      let rect: Rect;
+      if (measured) {
+        if (measured.width <= 0 || measured.height <= 0) continue;
+        rect = expand(measured, GLASS_MARGIN, GLASS_MARGIN);
+      } else {
+        const r = surface.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) continue;
+        rect = expand(
+          { x: r.left, y: r.top, width: r.width, height: r.height },
+          GLASS_MARGIN,
+          GLASS_MARGIN,
+        );
+      }
       glass.push({
         id: info.id,
         labelsInGlass: info.labelsInGlass,
@@ -661,6 +730,7 @@ export function createCapture(
         ledger.commit(walker.records.get(root) ?? null);
       } finally {
         walker.end();
+        generation += 1;
       }
     });
   }
@@ -703,6 +773,7 @@ export function createCapture(
     if (destroyed) return;
     glass = null;
     frames.begin();
+    settleMovedCulled();
     const entries = [...dirty];
     dirty.clear();
     forced.clear();
@@ -723,6 +794,7 @@ export function createCapture(
     if (destroyed) return;
     glass = null;
     frames.begin();
+    settleMovedCulled();
     // Values set from script fire no event.
     for (const record of walker.forms) {
       const el = record.el;
@@ -787,6 +859,8 @@ export function createCapture(
 
   function invalidate(element?: Element): void {
     if (destroyed) return;
+    // A surface added or removed changes what is glass only.
+    generation += 1;
     const marked = mark(element ?? root, "deep");
     if (marked) forced.add(marked);
     // The scene flushes on its next frame; idle time catches it if no frame comes.
@@ -801,6 +875,7 @@ export function createCapture(
 
   return {
     scrollDeltas: () => frames.deltas(),
+    scrolledFrom: (previous) => frames.movedFrom(previous),
     invalidate,
     flush,
     addSource: (element) => sources.add(element),
@@ -820,6 +895,7 @@ export function createCapture(
       forced.clear();
       animating.clear();
       stickies.clear();
+      movedCulled.clear();
     },
   };
 }

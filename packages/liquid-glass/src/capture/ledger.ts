@@ -68,9 +68,9 @@ export class Ledger {
       this.emit(draft);
     }
     for (const resource of this.released) this.store.release(resource);
-    this.touched = new Map();
-    this.retired = new Set();
-    this.released = [];
+    this.touched.clear();
+    this.retired.clear();
+    this.released.length = 0;
     this.structural = false;
   }
 
@@ -101,8 +101,8 @@ export class Ledger {
   take(): { upsert: Item[]; remove: number[] } {
     const upsert = [...this.upserts.values()];
     const remove = [...this.removes];
-    this.upserts = new Map();
-    this.removes = new Set();
+    this.upserts.clear();
+    this.removes.clear();
     return { upsert, remove };
   }
 

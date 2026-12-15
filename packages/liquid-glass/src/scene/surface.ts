@@ -56,8 +56,15 @@ export function isSurfaceVisible(
   return true;
 }
 
-/** The product of the opacity of an element and all its ancestors. */
-export function opacityProduct(element: Element, cache: Map<Element, number>): number {
+/**
+ * The product of the opacity of an element and all its ancestors. `style` is the element's own
+ * computed style when the caller already has it.
+ */
+export function opacityProduct(
+  element: Element,
+  cache: Map<Element, number>,
+  style?: CSSStyleDeclaration,
+): number {
   const chain: Element[] = [];
   let product = 1;
   for (let node: Element | null = element; node; node = node.parentElement) {
@@ -71,7 +78,7 @@ export function opacityProduct(element: Element, cache: Map<Element, number>): n
   // Fill the cache from the top down so siblings share their ancestors' work.
   for (let i = chain.length - 1; i >= 0; i -= 1) {
     const node = chain[i]!;
-    const own = parseFloat(getComputedStyle(node).opacity);
+    const own = parseFloat((i === 0 && style ? style : getComputedStyle(node)).opacity);
     product *= Number.isFinite(own) ? own : 1;
     cache.set(node, product);
   }

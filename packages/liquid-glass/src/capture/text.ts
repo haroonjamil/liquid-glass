@@ -242,7 +242,39 @@ export function linesOf(rects: DOMRectList): Line[] {
 }
 
 const SPACE = /\s/;
-const NON_SPACE = /\S/gu;
+
+/** Whether a UTF-16 code unit is white space as `\s` has it (all of it is in the BMP). */
+function isSpaceCode(c: number): boolean {
+  return c <= 0x20
+    ? c === 0x20 || (c >= 0x09 && c <= 0x0d)
+    : c === 0xa0 ||
+        c === 0x1680 ||
+        (c >= 0x2000 && c <= 0x200a) ||
+        c === 0x2028 ||
+        c === 0x2029 ||
+        c === 0x202f ||
+        c === 0x205f ||
+        c === 0x3000 ||
+        c === 0xfeff;
+}
+
+/**
+ * Offsets of the code points in `data` that aren't white space, as `/\S/gu` would match them
+ * (a surrogate pair counts once, at its first unit), without a match object for each.
+ */
+export function nonSpaceStops(data: string): number[] {
+  const stops: number[] = [];
+  for (let i = 0; i < data.length; i += 1) {
+    const c = data.charCodeAt(i);
+    if (isSpaceCode(c)) continue;
+    stops.push(i);
+    if (c >= 0xd800 && c <= 0xdbff) {
+      const next = data.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) i += 1;
+    }
+  }
+  return stops;
+}
 
 /**
  * Character offsets where lines start, for the lines in `needed` (and the line after each, so
@@ -267,8 +299,7 @@ export function lineStarts(
   const preformatted = whiteSpace === "pre" ? mapPreformatted(data, lines.length) : null;
   if (preformatted) return preformatted;
 
-  const stops: number[] = [];
-  for (const match of data.matchAll(NON_SPACE)) stops.push(match.index);
+  const stops = nonSpaceStops(data);
   const n = stops.length;
   const memo = new Map<number, number>();
   const lineAt = (y: number): number => {

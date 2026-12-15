@@ -41,6 +41,10 @@ const MAX_GRADIENT_SIDE = 384;
 const at = (list: string[], index: number): string =>
   list[index] ?? list[index % Math.max(1, list.length)] ?? "";
 
+/** The canvas backgrounds are drawn into, reused (see `draw`). */
+let drawCanvas: OffscreenCanvas | null = null;
+let drawContext: OffscreenCanvasRenderingContext2D | null = null;
+
 /**
  * Plan an element's background images. Returns null when nothing can be drawn yet (images still
  * loading: `onLoad` is called with the element when they arrive).
@@ -142,11 +146,19 @@ export function backgroundOf(
   return {
     key,
     draw: () => {
-      const canvas = new OffscreenCanvas(
-        Math.max(1, Math.ceil(w * scale)),
-        Math.max(1, Math.ceil(h * scale)),
-      );
-      const context = canvas.getContext("2d");
+      const pixelWidth = Math.max(1, Math.ceil(w * scale));
+      const pixelHeight = Math.max(1, Math.ceil(h * scale));
+      // Setting the size (even to the same one) clears the canvas and resets its context, so a
+      // reused canvas draws exactly as a new one would.
+      if (!drawCanvas) {
+        drawCanvas = new OffscreenCanvas(pixelWidth, pixelHeight);
+        drawContext = drawCanvas.getContext("2d");
+      } else {
+        drawCanvas.width = pixelWidth;
+        drawCanvas.height = pixelHeight;
+      }
+      const canvas = drawCanvas;
+      const context = drawContext;
       if (!context) return null;
       context.scale(scale, scale);
       for (let index = layers.length - 1; index >= 0; index -= 1) {

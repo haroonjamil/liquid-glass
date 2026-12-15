@@ -310,6 +310,15 @@ export function stepAdapt(
     labels = toward(labels, wantLabels);
     if (labels !== wantLabels) moving = true;
   }
+  // A settled surface steps every frame without changing: it keeps its state as it is.
+  const same =
+    shown === state.shown &&
+    tone === state.tone &&
+    mix === state.mix &&
+    labels === state.labels &&
+    pending === state.pending &&
+    pendingFor === state.pendingFor;
+  if (same) return { state, moving };
   return { state: { ...state, target, shown, tone, mix, labels, pending, pendingFor }, moving };
 }
 

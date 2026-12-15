@@ -44,7 +44,7 @@ import { hasGestureEvents, isAppleTouchDevice } from "./ios/detect";
 import { createDragPad } from "./ios/drag-pad";
 import type { DragPad, DragPadHandlers } from "./ios/drag-pad";
 import { createPacer } from "./pacer";
-import { rankSurfaces } from "./stacking";
+import { rankSurfaces, transformOnlyChange } from "./stacking";
 import { freshClass, injectStyles } from "./styles";
 import {
   canvasGeometry,
@@ -265,6 +265,15 @@ interface SurfaceRecord {
   readonly layers: Map<string, readonly Shape[]>;
   shapes: readonly Shape[] | null;
   cssRadii: Radii | null;
+  /**
+   * Its computed position or overflow may have changed (it was added, resized, restyled, or
+   * something above it was): where its canvas lives is read again at the next measure.
+   */
+  styleDirty: boolean;
+  /** The nearest surface element above it, as of the last ranking (see `ranksDirty`). */
+  surfaceParent: SurfaceRecord | null;
+  /** The frame (see `measureToken`) whose read pass measured `screen`, if any. */
+  screenToken: number;
   radii: Radii;
   size: { width: number; height: number };
   border: { left: number; top: number };
@@ -277,6 +286,8 @@ interface SurfaceRecord {
   measured: boolean;
   material: Material | null;
   materialKey: string;
+  /** What `materialKey` was last built from: when none of it changed, neither did the key. */
+  readonly materialInputs: MaterialInputs;
   /** How far the surface draws past its border box: shadow, overhanging shapes. */
   reach: number;
   /** The reach per side, trimmed where it would make the page scroll further. */
@@ -288,7 +299,8 @@ interface SurfaceRecord {
   offset: { left: number; top: number };
   /** The surface's computed style, kept while its canvas is a sibling (it mirrors it). */
   style: CSSStyleDeclaration | null;
-  canvasKey: string;
+  /** Where the canvas was last placed, or null when it is to be placed and shown afresh. */
+  placed: CanvasPlace | null;
   /**
    * A new size or place for the canvas, waiting for the worker to present the frame drawn at it:
    * written earlier, the browser would stretch the last frame into the new box for a frame or
@@ -305,6 +317,54 @@ interface SurfaceRecord {
   rank: number;
   handle: GlassSurfaceHandle;
 }
+
+/** Everything a surface's material key is made of, as read (see `materialOf`). */
+interface MaterialInputs {
+  kind: MaterialKind | null;
+  tintAmount: TintAmount | undefined;
+  look: Appearance | null;
+  width: number;
+  height: number;
+  tint: Rgba | null;
+  floating: boolean;
+  flipping: boolean;
+  mix: number;
+  levels: { luma: number; contrast: number; bright: number; detail: number } | null;
+  tone: Appearance | null;
+  adapts: boolean;
+  labels: number;
+  shadowLift: number;
+}
+
+interface CanvasPlace {
+  readonly host: CanvasHost;
+  readonly left: number;
+  readonly top: number;
+  readonly width: number;
+  readonly height: number;
+  readonly mirrored: ReturnType<typeof siblingStyles> | null;
+}
+
+const sameTint = (a: Rgba | null, b: Rgba | null): boolean =>
+  a === b ||
+  (a !== null && b !== null && a[0] === b[0] && a[1] === b[1] && a[2] === b[2] && a[3] === b[3]);
+
+const sameMirror = (
+  a: ReturnType<typeof siblingStyles> | null,
+  b: ReturnType<typeof siblingStyles> | null,
+): boolean =>
+  a === b ||
+  (a !== null &&
+    b !== null &&
+    a.position === b.position &&
+    a.zIndex === b.zIndex &&
+    a.transform === b.transform &&
+    a.transformOrigin === b.transformOrigin &&
+    a.opacity === b.opacity &&
+    a.visibility === b.visibility);
+
+/** Opacity is read before the capture's flush unless the surface is this far off screen (px). */
+const OPACITY_DEFER_PX = 300;
 
 /**
  * Glass this close (CSS px) to other glass of the same material adapts with it as one group: a
@@ -390,11 +450,34 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     capture = createCapture(root, host, { backdrop: next });
   };
 
+  /**
+   * The root and its ancestors as `backdrop` last walked them, each with its live computed style
+   * and its background color as last read and parsed: the colors are read every frame, but only
+   * a changed one is parsed again.
+   */
+  const backdropChain: {
+    node: Element;
+    style: CSSStyleDeclaration;
+    text: string;
+    color: Rgba | null;
+  }[] = [];
   const backdrop = (): Rgba => {
     const given = backdropOption ? resolveColor(backdropOption, root) : null;
     if (given) return given;
-    for (let node: Element | null = root; node; node = node.parentElement) {
-      const color = parseColor(getComputedStyle(node).backgroundColor);
+    let index = 0;
+    for (let node: Element | null = root; node; node = node.parentElement, index += 1) {
+      let entry = backdropChain[index];
+      if (entry?.node !== node) {
+        backdropChain.length = index;
+        entry = { node, style: getComputedStyle(node), text: "", color: null };
+        backdropChain.push(entry);
+      }
+      const text = entry.style.backgroundColor;
+      if (text !== entry.text) {
+        entry.text = text;
+        entry.color = parseColor(text);
+      }
+      const color = entry.color;
       if (color && !transparent(color)) return color;
     }
     return appearance() === "dark" ? [0, 0, 0, 1] : [1, 1, 1, 1];
@@ -416,6 +499,13 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       if (record.screen.width <= 0 || record.screen.height <= 0) continue;
       candidates.push(record);
     }
+    if (candidates.length < 2) {
+      if (adaptGroups.size) adaptGroups = new Map();
+      return;
+    }
+    // Swept left to right: once a surface starts further right than the gap past another's
+    // right edge, it and every one after it are too far from that one.
+    candidates.sort((a, b) => a.screen.x - b.screen.x);
     const groupOf = new Map<SurfaceRecord, SurfaceRecord[]>();
     const near = (a: Rect, b: Rect) =>
       Math.max(a.x - (b.x + b.width), b.x - (a.x + a.width)) <= ADAPT_GROUP_GAP &&
@@ -427,6 +517,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       const a = candidates[i]!;
       for (let j = i + 1; j < candidates.length; j += 1) {
         const b = candidates[j]!;
+        if (b.screen.x - (a.screen.x + a.screen.width) > ADAPT_GROUP_GAP) break;
         if (!sameLook(a, b) || !near(a.screen, b.screen)) continue;
         const ga = groupOf.get(a);
         const gb = groupOf.get(b);
@@ -465,10 +556,21 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
   let dirty = true;
   let measureAll = true;
   let ranksDirty = true;
+  /** Something adaptive grouping reads changed other than a measurement (options, appearance). */
+  let groupsDirty = true;
   let moving = false;
+  /** Counts read passes; a surface measured in the current one has it as `screenToken`. */
+  let measureToken = 0;
+  /** From the read pass to the end of the capture's flush: measured rects are still current. */
+  let rectsLive = false;
+  /** The viewport as of the last frame, for the cheap off-screen test in `measure`. */
+  let lastViewportWidth = window.innerWidth;
+  let lastViewportHeight = window.innerHeight;
   let touching = false;
   let lastScrollAt = -Infinity;
   let lastScroll: Float32Array = new Float32Array(0);
+  /** `wants` skipped comparing scroll offsets because a full frame was coming anyway. */
+  let scrollUnchecked = false;
 
   /** Waiting on `drawn()`, and the settled frame that releases them once it's presented. */
   const drawnWaiters: (() => void)[] = [];
@@ -514,6 +616,11 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
         : null;
     },
     surfaces: () => surfaces.keys(),
+    surfaceRect(element) {
+      if (!rectsLive) return null;
+      const record = element instanceof HTMLElement ? surfaces.get(element) : undefined;
+      return record?.visible && record.screenToken === measureToken ? record.screen : null;
+    },
     send(patch, transfer) {
       if (client) client.display(patch, transfer);
       // Nobody will draw them: free the bitmaps now.
@@ -636,7 +743,10 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     },
     wants(now) {
       // The scroll offsets are read every tick: on iOS scroll events arrive late in a fling.
-      if (capture && !sameFloats(capture.scrollDeltas(), lastScroll)) {
+      // A frame that is coming anyway and measures everything learns nothing from them here;
+      // `draw` notes the scroll itself.
+      if ((dirty || moving) && measureAll) scrollUnchecked = true;
+      else if (capture?.scrolledFrom(lastScroll)) {
         dirty = true;
         measureAll = true;
         lastScrollAt = now;
@@ -737,21 +847,36 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
 
   const mutations = new MutationObserver((records) => {
     let relevant = false;
+    let restyled = false;
     for (const record of records) {
       if (ours(record.target)) continue;
       if (record.type === "attributes" && (record.attributeName?.startsWith("data-lg-") ?? false))
         continue;
       relevant = true;
       const target = record.target;
-      if (record.type === "childList") ranksDirty = true;
-      else if (target instanceof HTMLElement) {
+      if (record.type === "childList") {
+        ranksDirty = true;
+        restyled = true;
+      } else if (target instanceof HTMLElement) {
+        // Glass moved by script: it is measured again, but nothing else about it changed.
+        if (
+          record.attributeName === "style" &&
+          transformOnlyChange(record.oldValue, target.getAttribute("style"))
+        )
+          continue;
         const surface = surfaces.get(target);
-        if (surface) surface.cssRadii = null;
-        // Only a change on something that contains surfaces can restack them.
-        if (!ranksDirty && !surface && target.querySelector("[data-lg-surface]")) ranksDirty = true;
+        if (surface) {
+          surface.cssRadii = null;
+          surface.styleDirty = true;
+        } else if (!restyled && target.querySelector("[data-lg-surface]")) {
+          // Only a change on something that contains surfaces can restack or restyle them.
+          ranksDirty = true;
+          restyled = true;
+        }
       }
     }
     if (!relevant) return;
+    if (restyled) for (const surface of surfaces.values()) surface.styleDirty = true;
     measureAll = true;
     scene.requestFrame();
   });
@@ -759,12 +884,16 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     subtree: true,
     childList: true,
     attributes: true,
+    attributeOldValue: true,
   });
 
   const resizes = new ResizeObserver((entries) => {
     for (const entry of entries) {
       const record = entry.target instanceof HTMLElement ? surfaces.get(entry.target) : undefined;
-      if (record) record.cssRadii = null;
+      if (record) {
+        record.cssRadii = null;
+        record.styleDirty = true;
+      }
     }
     measureAll = true;
     scene.requestFrame();
@@ -802,6 +931,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     if (appearanceOption !== "auto") return;
     for (const record of surfaces.values())
       record.element.setAttribute("data-lg-appearance", lookOf(record));
+    groupsDirty = true;
     scene.requestFrame();
   };
   colorScheme.addEventListener("change", onScheme);
@@ -827,26 +957,45 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     const height = element.offsetHeight;
     if (!element.isConnected || width <= 0 || height <= 0) {
       record.visible = false;
+      record.styleDirty = true;
       return;
     }
     const style = getComputedStyle(element);
     if (!isSurfaceVisible(element, style)) {
       record.visible = false;
+      record.styleDirty = true;
       return;
     }
     record.visible = true;
     const sizeChanged = width !== record.size.width || height !== record.size.height;
-    record.size = { width, height };
-    if (sizeChanged) record.cssRadii = null;
-    record.border = { left: element.clientLeft, top: element.clientTop };
+    if (sizeChanged) {
+      record.size = { width, height };
+      record.cssRadii = null;
+      record.styleDirty = true;
+    }
+    const border = record.border;
+    if (border.left !== element.clientLeft || border.top !== element.clientTop)
+      record.border = { left: element.clientLeft, top: element.clientTop };
     record.screen = fromDomRect(element.getBoundingClientRect());
-    // Style changes reset the cached corners; that is also when the canvas may need to move.
-    if (record.cssRadii === null || record.host === "sibling") {
+    record.screenToken = measureToken;
+    // Where the canvas lives follows the surface's position and overflow.
+    if (record.styleDirty || record.host === "sibling") {
+      record.styleDirty = false;
       record.host = clipsContent(style) && style.position !== "sticky" ? "sibling" : "child";
       record.style = record.host === "sibling" ? style : null;
       record.offset = { left: element.offsetLeft, top: element.offsetTop };
     }
-    record.opacity = record.culled ? NaN : opacityProduct(element, opacities);
+    // Read now, with the rest of the read pass; glass far off screen is culled and doesn't need
+    // it (read after the flush, if it turns out it does).
+    const s = record.screen;
+    const far = OPACITY_DEFER_PX + record.reach;
+    record.opacity =
+      s.x + s.width < -far ||
+      s.y + s.height < -far ||
+      s.x > lastViewportWidth + far ||
+      s.y > lastViewportHeight + far
+        ? NaN
+        : opacityProduct(element, opacities, style);
     const radii = resolvedRadii(record, style);
     if (sizeChanged || radii.some((r, i) => r !== record.radii[i])) {
       record.radii = radii;
@@ -867,6 +1016,44 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     const { mix, shown, tone, labels } = record.adapt;
     const levels = adapts ? shown : null;
     const flipping = adapts && adaptInputOf(record.adaptParent ?? record).flips;
+    // The key is made of these alone: when none changed since it was last built, it is the same.
+    const last = record.materialInputs;
+    const unchanged =
+      last.kind === kind &&
+      last.tintAmount === tintAmount &&
+      last.look === look &&
+      last.width === width &&
+      last.height === height &&
+      sameTint(last.tint, tint) &&
+      last.floating === floating &&
+      last.flipping === flipping &&
+      last.mix === mix &&
+      (last.levels === levels ||
+        (last.levels !== null &&
+          levels !== null &&
+          last.levels.luma === levels.luma &&
+          last.levels.contrast === levels.contrast &&
+          last.levels.bright === levels.bright &&
+          last.levels.detail === levels.detail)) &&
+      last.tone === tone &&
+      last.adapts === adapts &&
+      last.labels === labels &&
+      last.shadowLift === shadowLift;
+    if (record.material && unchanged) return record.material;
+    last.kind = kind;
+    last.tintAmount = tintAmount;
+    last.look = look;
+    last.width = width;
+    last.height = height;
+    last.tint = tint;
+    last.floating = floating;
+    last.flipping = flipping;
+    last.mix = mix;
+    last.levels = levels;
+    last.tone = tone;
+    last.adapts = adapts;
+    last.labels = labels;
+    last.shadowLift = shadowLift;
     const levelsKey = levels
       ? `${levels.luma.toFixed(3)},${levels.contrast.toFixed(3)},${levels.bright.toFixed(3)},${levels.detail.toFixed(3)}`
       : "";
@@ -953,7 +1140,12 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
   let lightTurning = false;
   let lastDt = 1 / 60;
   const syncLight = () => {
-    const wanted = [...surfaces.values()].some(specularOf);
+    let wanted = false;
+    for (const record of surfaces.values()) {
+      if (!specularOf(record)) continue;
+      wanted = true;
+      break;
+    }
     if (wanted && !lightSource) lightSource = subscribeLight(window, () => scene.requestFrame());
     else if (!wanted && lightSource) {
       lightSource.release();
@@ -999,8 +1191,16 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
 
     if (ranksDirty) {
       ranksDirty = false;
+      groupsDirty = true;
       const ranks = rankSurfaces([...surfaces.keys()].filter((element) => element.isConnected));
-      for (const record of surfaces.values()) record.rank = ranks.get(record.element) ?? 0;
+      for (const record of surfaces.values()) {
+        record.rank = ranks.get(record.element) ?? 0;
+        // Which surface one sits in changes only with the tree or the set of surfaces, and
+        // either makes the ranks dirty.
+        const parentElement = record.element.parentElement?.closest("[data-lg-surface]");
+        record.surfaceParent =
+          (parentElement instanceof HTMLElement ? surfaces.get(parentElement) : undefined) ?? null;
+      }
     }
 
     // Motion moves elements too, so a frame with motion measures everything.
@@ -1009,9 +1209,14 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     const all = measureAll || stillMoving || activity.active;
     measureAll = false;
     const opacities = new Map<Element, number>();
+    measureToken += 1;
+    let measuredAny = false;
     telemetry.time(TelemetryCounter.measure, () => {
-      for (const record of surfaces.values())
-        if (all || !record.measured) measure(record, opacities);
+      for (const record of surfaces.values()) {
+        if (!all && record.measured) continue;
+        measure(record, opacities);
+        measuredAny = true;
+      }
     });
 
     // Adapting to the backdrop: ease readings in, resolve tones, run flips. Glass inside glass
@@ -1020,11 +1225,15 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     // grouped with its neighbours takes the tone and flip of the group's largest glass, and the
     // group's readings (see `onBackdrop`).
     const parentOf = (record: SurfaceRecord): SurfaceRecord | null => {
-      const parentElement = record.element.parentElement?.closest("[data-lg-surface]");
-      const parent = parentElement instanceof HTMLElement ? surfaces.get(parentElement) : undefined;
+      const parent = record.surfaceParent;
       return parent?.visible && adaptsOf(parent) ? parent : null;
     };
-    groupAdaptiveSurfaces(parentOf);
+    // Groups follow what was measured, options and appearance: with none of them changed, the
+    // last frame's groups stand.
+    if (measuredAny || groupsDirty) {
+      groupsDirty = false;
+      groupAdaptiveSurfaces(parentOf);
+    }
     const adapted = new Set<SurfaceRecord>();
     const adapt = (record: SurfaceRecord) => {
       if (adapted.has(record)) return;
@@ -1038,17 +1247,24 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
           record.adapt = initialAdapt(input.appearance);
       } else {
         const next = stepAdapt(record.adapt, input, dt, motionQuery.matches);
-        const host = record.adaptParent;
-        record.adapt = host
-          ? {
-              ...next.state,
-              tone: host.adapt.tone,
-              mix: host.adapt.mix,
-              labels: host.adapt.labels,
-              pending: host.adapt.pending,
-              pendingFor: host.adapt.pendingFor,
-            }
-          : next.state;
+        const host = record.adaptParent?.adapt;
+        const state = next.state;
+        record.adapt =
+          host &&
+          (state.tone !== host.tone ||
+            state.mix !== host.mix ||
+            state.labels !== host.labels ||
+            state.pending !== host.pending ||
+            state.pendingFor !== host.pendingFor)
+            ? {
+                ...state,
+                tone: host.tone,
+                mix: host.mix,
+                labels: host.labels,
+                pending: host.pending,
+                pendingFor: host.pendingFor,
+              }
+            : state;
         if (next.moving) moving = true;
       }
       const tone = adaptsOf(record) ? record.adapt.tone : input.appearance;
@@ -1078,9 +1294,19 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     for (const record of surfaces.values()) if (record.visible) adapt(record);
 
     restartCaptureIfBackdropChanged();
-    capture.flush();
+    // Nothing is written between the read pass and the flush: the capture may take the rects
+    // measured above rather than read them again.
+    rectsLive = true;
+    try {
+      capture.flush();
+    } finally {
+      rectsLive = false;
+    }
     telemetry.mark("liquid-glass:first-capture");
     const scroll = capture.scrollDeltas();
+    // `wants` may have left the check to this frame (see there).
+    if (scrollUnchecked && !sameFloats(scroll, lastScroll)) lastScrollAt = now;
+    scrollUnchecked = false;
     lastScroll = scroll;
 
     const frames: SurfaceFrame[] = [];
@@ -1090,6 +1316,8 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       height: window.innerHeight,
       dpr: window.devicePixelRatio || 1,
     };
+    lastViewportWidth = viewport.width;
+    lastViewportHeight = viewport.height;
     const page = doc.documentElement;
     // Canvases reach past their surfaces; near the right or bottom edge of the page that would
     // make it scroll. When the page's overflow on an axis is no more than what canvases added
@@ -1105,7 +1333,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
         if ((hidden || record.host === "sibling") && record.canvas.style.display !== "none") {
           writes.push(() => (record.canvas.style.display = "none"));
           // Shown again, the canvas is placed and shown afresh.
-          record.canvasKey = "";
+          record.placed = null;
         }
         continue;
       }
@@ -1184,17 +1412,20 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
         record.offset,
       );
       const mirrored = record.style ? siblingStyles(record.style, record.size, record.bleed) : null;
-      const key = `${host},${geometry.left},${geometry.top},${geometry.width},${geometry.height},${mirrored ? Object.values(mirrored).join(",") : ""}`;
+      const last = record.placed;
+      const sized =
+        last === null ||
+        last.left !== geometry.left ||
+        last.top !== geometry.top ||
+        last.width !== geometry.width ||
+        last.height !== geometry.height;
       const misplaced =
         host === "child"
           ? canvas.parentNode !== element || element.firstChild !== canvas
           : canvas.nextSibling !== element;
-      if (key !== record.canvasKey || misplaced) {
-        const placed = record.canvasKey !== "" && !misplaced && canvas.style.display !== "none";
-        const sized =
-          record.canvasKey.split(",").slice(1, 5).join(",") !==
-          `${geometry.left},${geometry.top},${geometry.width},${geometry.height}`;
-        record.canvasKey = key;
+      if (sized || last.host !== host || !sameMirror(last.mirrored, mirrored) || misplaced) {
+        const placed = last !== null && !misplaced && canvas.style.display !== "none";
+        record.placed = { host, ...geometry, mirrored };
         const place = () => {
           canvas.style.left = `${geometry.left}px`;
           canvas.style.top = `${geometry.top}px`;
@@ -1330,6 +1561,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
         if ("radius" in next) {
           o.radius = next.radius ?? null;
           record.cssRadii = null;
+          record.styleDirty = true;
           record.measured = false;
         }
         if ("smoothing" in next) o.smoothing = smoothingOf(next.smoothing);
@@ -1362,6 +1594,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
         }
         record.material = null;
         record.shapes = null;
+        groupsDirty = true;
         scene.requestFrame();
       },
       remove() {
@@ -1423,6 +1656,9 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       layers: new Map(),
       shapes: null,
       cssRadii: null,
+      styleDirty: true,
+      surfaceParent: null,
+      screenToken: 0,
       radii: capsuleRadii({ width: 0, height: 0 }),
       size: { width: 0, height: 0 },
       border: { left: 0, top: 0 },
@@ -1433,13 +1669,29 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       measured: false,
       material: null,
       materialKey: "",
+      materialInputs: {
+        kind: null,
+        tintAmount: undefined,
+        look: null,
+        width: Number.NaN,
+        height: Number.NaN,
+        tint: null,
+        floating: false,
+        flipping: false,
+        mix: Number.NaN,
+        levels: null,
+        tone: null,
+        adapts: false,
+        labels: Number.NaN,
+        shadowLift: Number.NaN,
+      },
       reach: 0,
       bleed: [0, 0, 0, 0],
       placedBleed: [0, 0, 0, 0],
       host: "child",
       offset: { left: 0, top: 0 },
       style: null,
-      canvasKey: "",
+      placed: null,
       pendingGeometry: null,
       enterFrom: 0,
       labelsShown: false,
@@ -1540,6 +1792,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
         record.material = null;
         record.element.setAttribute("data-lg-appearance", lookOf(record));
       }
+      groupsDirty = true;
       if (next.backdrop !== backdropOption && "backdrop" in next) {
         backdropOption = next.backdrop;
         // The backdrop travels with every patch, so the capture starts over with the new one.
