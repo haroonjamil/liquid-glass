@@ -67,7 +67,6 @@ float clipCoverage(vec2 p) {
 void main() {
   vec2 halfSize = vRect.zw * 0.5;
   vec2 p = vPoint - vRect.xy - halfSize;
-  float outer = cover(roundedBox(p, halfSize, vRadii));
   vec4 color;
   if (vKind == 1) {
     vec2 along = clamp((vPoint - vRect.xy) / max(vRect.zw, vec2(1e-4)), 0.0, 1.0);
@@ -75,9 +74,11 @@ void main() {
     vec2 low = min(vPaint.xy, vPaint.zw) + vExtra.xy * 0.5;
     vec2 high = max(vPaint.xy, vPaint.zw) - vExtra.xy * 0.5;
     vec2 uv = clamp(mix(vPaint.xy, vPaint.zw, along), low, high);
-    bool rounded = max(max(vRadii.x, vRadii.y), max(vRadii.z, vRadii.w)) > 0.0;
-    color = texture(uPage, uv) * (rounded ? outer : 1.0);
+    color = texture(uPage, uv);
+    // Most bitmaps (text runs) are square: no rounded box to cover.
+    if (max(max(vRadii.x, vRadii.y), max(vRadii.z, vRadii.w)) > 0.0) color *= cover(roundedBox(p, halfSize, vRadii));
   } else if (vKind == 2) {
+    float outer = cover(roundedBox(p, halfSize, vRadii));
     float spread = vExtra.y;
     vec4 radii = vec4(
       vRadii.x > 0.0 ? max(vRadii.x + spread, 0.0) : 0.0,
@@ -89,6 +90,7 @@ void main() {
     // An outer shadow only shows outside the border box it belongs to.
     color = vInk * shade * (1.0 - outer);
   } else {
+    float outer = cover(roundedBox(p, halfSize, vRadii));
     vec4 border = vExtra;
     vec4 fill = vPaint * outer;
     if (max(max(border.x, border.y), max(border.z, border.w)) > 0.0) {
