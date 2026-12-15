@@ -855,7 +855,7 @@ export class Walker {
     fill: boolean,
   ): BitmapDraft | null {
     if (box.width <= 0 || box.height <= 0) return null;
-    const run = { text, style, box, zoom, dpr: this.dpr, fill };
+    const run = { text, style, box, zoom, dpr: this.dpr, fill, subpixel: base.owner !== 0 };
     const cacheKey = `${this.epoch}${runKey(run)}`;
     let resource = this.store.get(cacheKey);
     if (!resource) {

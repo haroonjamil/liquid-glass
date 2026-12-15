@@ -460,6 +460,8 @@ export interface Run {
   readonly dpr: number;
   /** Stretch spaces so the run fills the box (justified text). */
   readonly fill: boolean;
+  /** Snap glyph rasterisation to quarter-pixel x phase (needed for sharp in-glass labels). */
+  readonly subpixel?: boolean;
 }
 
 /** Bitmap pixels per layout px: the device ratio times the transform scale, in steps. */
@@ -475,11 +477,14 @@ const phaseOf = (x: number, dpr: number): number => {
   return Math.round((device - Math.floor(device)) * 4) / 4;
 };
 
+const runPhase = (run: Run): number =>
+  run.subpixel !== false && Math.abs(run.zoom - 1) < 0.01 ? phaseOf(run.box.x, run.dpr) : 0;
+
 export function runKey(run: Run): string {
   const scale = rasterScale(run.zoom, run.dpr);
   const width = Math.round((run.box.width / run.zoom) * 4);
   const height = Math.round((run.box.height / run.zoom) * 4);
-  const phase = Math.abs(run.zoom - 1) < 0.01 ? phaseOf(run.box.x, run.dpr) : 0;
+  const phase = runPhase(run);
   return `t|${run.text}|${run.style.key}|${scale}|${width}x${height}|${phase}|${run.fill ? 1 : 0}`;
 }
 
@@ -514,7 +519,7 @@ export function drawRun(run: Run): { image: ImageBitmap; meta: RunMeta } | null 
   }
   const left = Math.ceil((padX + shadowLeft) * scale);
   const top = Math.ceil(padTop * scale);
-  const phase = Math.abs(zoom - 1) < 0.01 ? phaseOf(run.box.x, run.dpr) : 0;
+  const phase = runPhase(run);
   const pixelWidth = Math.max(
     1,
     left + Math.ceil(width * scale + phase) + Math.ceil((padX + shadowRight) * scale),

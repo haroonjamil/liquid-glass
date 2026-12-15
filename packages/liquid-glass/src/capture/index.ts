@@ -509,21 +509,25 @@ export function createCapture(
   // Under glass
   // -------------------------------------------------------------------------------------------
 
-  let glass: Rect[] | null = null;
-  function glassRects(): Rect[] {
+  let glass: { id: number; labelsInGlass: boolean; rect: Rect }[] | null = null;
+  function glassRects(): { id: number; labelsInGlass: boolean; rect: Rect }[] {
     if (glass) return glass;
     glass = [];
     for (const surface of host.surfaces()) {
       if (!surface.isConnected) continue;
+      const info = host.surfaceOf(surface);
+      if (!info) continue;
       const r = surface.getBoundingClientRect();
       if (r.width > 0 && r.height > 0)
-        glass.push(
-          expand(
+        glass.push({
+          id: info.id,
+          labelsInGlass: info.labelsInGlass,
+          rect: expand(
             { x: r.left, y: r.top, width: r.width, height: r.height },
             GLASS_MARGIN,
             GLASS_MARGIN,
           ),
-        );
+        });
     }
     return glass;
   }
@@ -534,7 +538,14 @@ export function createCapture(
     for (let at: Element | null = element; !record && at; at = parentOf(at))
       record = walker.records.get(at);
     if (!record) return false;
-    if (record.input.owner !== 0 || host.surfaceOf(record.el)) return true;
+    const ownSurface = host.surfaceOf(record.el);
+    const owner = ownSurface ? ownSurface.id : record.input.owner;
+    const list = glassRects();
+    if (
+      owner !== 0 &&
+      (ownSurface?.labelsInGlass || list.some((g) => g.id === owner && g.labelsInGlass))
+    )
+      return true;
     let rect = record.rect;
     let scroller = record.boxScroller;
     for (let up = record.parent; (rect.width <= 0 || rect.height <= 0) && up; up = up.parent) {
@@ -543,7 +554,9 @@ export function createCapture(
     }
     const chain = frames.chain(scroller);
     const now = shift(rect, -chain.x, -chain.y);
-    return glassRects().some((g) => intersects(g, now));
+    return owner !== 0
+      ? list.some((g) => g.id !== owner && intersects(g.rect, now))
+      : list.some((g) => intersects(g.rect, now));
   }
 
   // -------------------------------------------------------------------------------------------

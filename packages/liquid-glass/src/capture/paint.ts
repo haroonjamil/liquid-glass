@@ -35,6 +35,8 @@ const URL_PATTERN = /^url\(\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([^)]*)
 const GRADIENT = /^(repeating-)?(linear|radial|conic)-gradient\(/;
 /** Pixels in one background bitmap at most. */
 const MAX_PIXELS = 4 * 1024 * 1024;
+/** Smooth non-repeating CSS gradients are linearly filtered (and frosted) on the GPU. */
+const MAX_GRADIENT_SIDE = 384;
 
 const at = (list: string[], index: number): string =>
   list[index] ?? list[index % Math.max(1, list.length)] ?? "";
@@ -104,6 +106,10 @@ export function backgroundOf(
     px(style.paddingLeft),
   ] as const;
   let scale = dpr * zoom;
+  if (layers.every((layer) => !layer.url && !layer.text.startsWith("repeating-"))) {
+    const maxSide = Math.max(w, h);
+    if (maxSide * scale > MAX_GRADIENT_SIDE) scale = MAX_GRADIENT_SIDE / maxSide;
+  }
   if (w * h * scale * scale > MAX_PIXELS) scale = Math.sqrt(MAX_PIXELS / (w * h));
   scale = Math.min(scale, 4096 / w, 4096 / h);
   const key = [
