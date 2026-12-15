@@ -1,5 +1,5 @@
 import { compileProgram, createTarget, deleteTarget, type GL, type Target, uniforms } from "./gl";
-import { contains, EMPTY, expand, intersect, isEmpty, type Box } from "./rect";
+import { expand, holding, intersect, intersects, isEmpty, type Box, type Region } from "./rect";
 import blurFragment from "./shaders/frost-blur.frag.glsl?raw";
 import downFragment from "./shaders/frost-down.frag.glsl?raw";
 import fullscreenVertex from "./shaders/fullscreen.vert.glsl?raw";
@@ -38,7 +38,7 @@ export interface FrostSource {
   /** Changes whenever the backdrop's content changes. */
   readonly signature: string;
   /** Where the backdrop is valid, CSS px. */
-  readonly valid: Box;
+  readonly valid: Region;
 }
 
 export interface Frost {
@@ -52,16 +52,30 @@ interface Entry {
   readonly cell: number;
   readonly sigma: number;
   readonly taps: number;
+  /** The Gaussian's weight for taps 1..MAX_TAPS, as the blur shader used to compute them. */
+  readonly weights: Float32Array;
   readonly gamma: number;
   readonly width: number;
   readonly height: number;
-  readonly down: Target;
-  readonly across: Target;
   readonly blurred: Target;
+  readonly frost: Frost;
   signature: string;
-  valid: Box;
+  /** Where `blurred` holds the frost of `signature`, in cells: exactly what was blurred. */
+  valid: Box[];
   usedAt: number;
 }
+
+/**
+ * The downsampled cells and the first blur pass: written and read within one `compute`, so every
+ * entry of a size shares them.
+ */
+interface Scratch {
+  readonly down: Target;
+  readonly across: Target;
+}
+
+/** More separate boxes than this in an entry's validity and it is blurred afresh. */
+const MAX_VALID_BOXES = 12;
 
 export class FrostCache {
   private readonly down: WebGLProgram;
@@ -69,6 +83,7 @@ export class FrostCache {
   private readonly uDown;
   private readonly uBlur;
   private readonly entries = new Map<string, Entry>();
+  private readonly scratch = new Map<string, Scratch>();
   private frame = 0;
 
   constructor(private readonly gl: GL) {
@@ -81,7 +96,11 @@ export class FrostCache {
       "uTaps",
       "uGamma",
     ] as const);
-    this.uBlur = uniforms(gl, this.blur, ["uSource", "uAxis", "uSigma", "uTaps"] as const);
+    this.uBlur = uniforms(gl, this.blur, ["uSource", "uAxis", "uTaps", "uWeights"] as const);
+    gl.useProgram(this.down);
+    gl.uniform1i(this.uDown.uSource, 0);
+    gl.useProgram(this.blur);
+    gl.uniform1i(this.uBlur.uSource, 0);
   }
 
   beginFrame(): void {
@@ -89,15 +108,15 @@ export class FrostCache {
   }
 
   /**
-   * Frost of `source` at `sigma` CSS px, valid at least over `need` (screen CSS px). `key`
-   * names the source texture; entries are per source, sigma and gamma.
+   * Frost of `source` at `sigma` CSS px, valid at least over every box of `need` (screen CSS
+   * px). `key` names the source texture; entries are per source, sigma and gamma.
    */
   ensure(
     key: string,
     source: FrostSource,
     sigma: number,
     gamma: number,
-    need: Box,
+    need: Region,
     viewport: { width: number; height: number },
   ): Frost {
     const gl = this.gl;
@@ -111,31 +130,39 @@ export class FrostCache {
       entry = undefined;
     }
     if (!entry) {
+      const blurred = createTarget(gl, width, height);
+      const scaled = sigma / cell;
+      const taps = Math.min(MAX_TAPS, Math.ceil((2.5 * sigma) / cell));
       entry = {
         cell,
-        sigma: sigma / cell,
-        taps: Math.min(MAX_TAPS, Math.ceil((2.5 * sigma) / cell)),
+        sigma: scaled,
+        taps,
+        weights: gaussianWeights(scaled),
         gamma,
         width,
         height,
-        down: createTarget(gl, width, height),
-        across: createTarget(gl, width, height),
-        blurred: createTarget(gl, width, height),
+        blurred,
+        frost: {
+          texture: blurred.texture,
+          uvScale: [1 / (cell * width), 1 / (cell * height)],
+          gamma,
+        },
         signature: "",
-        valid: EMPTY,
+        valid: [],
         usedAt: this.frame,
       };
       this.entries.set(id, entry);
     }
     entry.usedAt = this.frame;
-    if (entry.signature !== source.signature) entry.valid = EMPTY;
-    if (!contains(entry.valid, need)) this.compute(entry, source, need, viewport);
+    if (entry.signature !== source.signature) entry.valid = [];
     entry.signature = source.signature;
-    return {
-      texture: entry.blurred.texture,
-      uvScale: [1 / (entry.cell * entry.width), 1 / (entry.cell * entry.height)],
-      gamma: entry.gamma,
-    };
+    for (const box of need) {
+      if (isEmpty(box)) continue;
+      const cells = toCells(box, cell, entry);
+      if (isEmpty(cells) || uncovered(entry.valid, cells).length === 0) continue;
+      this.fill(entry, source, box, viewport);
+    }
+    return entry.frost;
   }
 
   /** Drop entries no frame has used for a while (their glass went away). */
@@ -150,42 +177,60 @@ export class FrostCache {
     this.gl.deleteProgram(this.blur);
   }
 
-  private compute(
+  /**
+   * Blur what `need` and the margin around it ask that the entry doesn't hold yet: only the
+   * strips glass moved into, not the whole box again.
+   */
+  private fill(
     entry: Entry,
     source: FrostSource,
     need: Box,
     viewport: { width: number; height: number },
   ): void {
-    const gl = this.gl;
     const region = intersect(
       expand(need, MARGIN),
-      intersect(source.valid, [0, 0, viewport.width, viewport.height]),
+      intersect(holding(source.valid, need), [0, 0, viewport.width, viewport.height]),
     );
     if (isEmpty(region)) return;
+    const wanted = toCells(region, entry.cell, entry);
+    if (isEmpty(wanted)) return;
+    let pieces = uncovered(entry.valid, wanted);
+    if (!pieces.length) return;
+    if (entry.valid.length + pieces.length > MAX_VALID_BOXES) {
+      entry.valid = [];
+      pieces = [wanted];
+    }
+    for (const piece of pieces) {
+      this.compute(entry, source, piece, viewport);
+      entry.valid = joinExact(entry.valid, piece);
+    }
+  }
+
+  /** Blur the cells of `cells` (already inside the entry) into `entry.blurred`. */
+  private compute(
+    entry: Entry,
+    source: FrostSource,
+    cells: Box,
+    viewport: { width: number; height: number },
+  ): void {
+    const gl = this.gl;
+    const scratch = this.scratchFor(entry.width, entry.height);
     const c = entry.cell;
-    const cells: Box = [
-      Math.floor(region[0] / c),
-      Math.floor(region[1] / c),
-      Math.ceil(region[2] / c),
-      Math.ceil(region[3] / c),
-    ];
     const all: Box = [0, 0, entry.width, entry.height];
     const t = entry.taps;
     // Each blur pass reads `taps` cells to either side, so earlier passes cover more.
     const downCells = intersect([cells[0] - t, cells[1] - t, cells[2] + t, cells[3] + t], all);
     const acrossCells = intersect([cells[0], cells[1] - t, cells[2], cells[3] + t], all);
-    const blurCells = intersect(cells, all);
 
     gl.disable(gl.BLEND);
     gl.enable(gl.SCISSOR_TEST);
     gl.viewport(0, 0, entry.width, entry.height);
 
     gl.useProgram(this.down);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, entry.down.framebuffer);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, scratch.down.framebuffer);
     scissor(gl, downCells);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, source.target.texture);
-    gl.uniform1i(this.uDown.uSource, 0);
     gl.uniform2f(this.uDown.uSourceSize, source.target.width, source.target.height);
     const texelsPerCell = (c * source.target.width) / viewport.width;
     gl.uniform1f(this.uDown.uCell, texelsPerCell);
@@ -195,31 +240,133 @@ export class FrostCache {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
     gl.useProgram(this.blur);
-    gl.uniform1f(this.uBlur.uSigma, Math.max(entry.sigma, 0.01));
     gl.uniform1i(this.uBlur.uTaps, entry.taps);
-    gl.uniform1i(this.uBlur.uSource, 0);
+    gl.uniform1fv(this.uBlur.uWeights, entry.weights);
 
-    gl.bindFramebuffer(gl.FRAMEBUFFER, entry.across.framebuffer);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, scratch.across.framebuffer);
     scissor(gl, acrossCells);
-    gl.bindTexture(gl.TEXTURE_2D, entry.down.texture);
+    gl.bindTexture(gl.TEXTURE_2D, scratch.down.texture);
     gl.uniform2i(this.uBlur.uAxis, 1, 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, entry.blurred.framebuffer);
-    scissor(gl, blurCells);
-    gl.bindTexture(gl.TEXTURE_2D, entry.across.texture);
+    scissor(gl, cells);
+    gl.bindTexture(gl.TEXTURE_2D, scratch.across.texture);
     gl.uniform2i(this.uBlur.uAxis, 0, 1);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
 
-    entry.valid = [blurCells[0] * c, blurCells[1] * c, blurCells[2] * c, blurCells[3] * c];
+  private scratchFor(width: number, height: number): Scratch {
+    const id = `${width}x${height}`;
+    let scratch = this.scratch.get(id);
+    if (!scratch) {
+      scratch = {
+        down: createTarget(this.gl, width, height),
+        across: createTarget(this.gl, width, height),
+      };
+      this.scratch.set(id, scratch);
+    }
+    return scratch;
   }
 
   private free(id: string, entry: Entry): void {
-    deleteTarget(this.gl, entry.down);
-    deleteTarget(this.gl, entry.across);
     deleteTarget(this.gl, entry.blurred);
     this.entries.delete(id);
+    for (const other of this.entries.values())
+      if (other.width === entry.width && other.height === entry.height) return;
+    const size = `${entry.width}x${entry.height}`;
+    const scratch = this.scratch.get(size);
+    if (!scratch) return;
+    deleteTarget(this.gl, scratch.down);
+    deleteTarget(this.gl, scratch.across);
+    this.scratch.delete(size);
   }
+}
+
+/**
+ * The blur's weights for taps 1..MAX_TAPS: exp(-0.5 tap² / sigma²), each step rounded to float
+ * as the shader computed them per pixel before.
+ */
+export function gaussianWeights(sigma: number): Float32Array {
+  const weights = new Float32Array(MAX_TAPS);
+  const s = Math.fround(Math.max(sigma, 0.01));
+  const variance = Math.fround(s * s);
+  for (let tap = 1; tap <= MAX_TAPS; tap += 1) {
+    const exponent = Math.fround(Math.fround(-0.5 * tap * tap) / variance);
+    weights[tap - 1] = Math.exp(exponent);
+  }
+  return weights;
+}
+
+/** The cells of the entry a CSS box touches. */
+function toCells(box: Box, cell: number, entry: { width: number; height: number }): Box {
+  return intersect(
+    [
+      Math.floor(box[0] / cell),
+      Math.floor(box[1] / cell),
+      Math.ceil(box[2] / cell),
+      Math.ceil(box[3] / cell),
+    ],
+    [0, 0, entry.width, entry.height],
+  );
+}
+
+/** The parts of `box` no box of `region` holds, as disjoint boxes. */
+export function uncovered(region: readonly Box[], box: Box): Box[] {
+  let rest: Box[] = [box];
+  for (const held of region) {
+    if (!rest.length) break;
+    const next: Box[] = [];
+    for (const piece of rest) subtract(piece, held, next);
+    rest = next;
+  }
+  return rest;
+}
+
+/** `box` less `cut`, pushed onto `out` as up to four boxes: above, below, left, right. */
+function subtract(box: Box, cut: Box, out: Box[]): void {
+  if (!intersects(box, cut)) {
+    out.push(box);
+    return;
+  }
+  const [x0, y0, x1, y1] = box;
+  const top = Math.max(y0, cut[1]);
+  const bottom = Math.min(y1, cut[3]);
+  if (cut[1] > y0) out.push([x0, y0, x1, cut[1]]);
+  if (cut[3] < y1) out.push([x0, cut[3], x1, y1]);
+  if (cut[0] > x0) out.push([x0, top, cut[0], bottom]);
+  if (cut[2] < x1) out.push([cut[2], top, x1, bottom]);
+}
+
+/**
+ * `region` with `box` added (disjoint from it), joined only with boxes it extends into one exact
+ * rectangle, so the region never claims a cell nobody blurred.
+ */
+export function joinExact(region: readonly Box[], box: Box): Box[] {
+  let joined = box;
+  let apart = [...region];
+  for (let again = true; again;) {
+    again = false;
+    const rest: Box[] = [];
+    for (const other of apart) {
+      const both = exactUnion(joined, other);
+      if (both) {
+        joined = both;
+        again = true;
+      } else rest.push(other);
+    }
+    apart = rest;
+  }
+  apart.push(joined);
+  return apart;
+}
+
+function exactUnion(a: Box, b: Box): Box | null {
+  if (a[1] === b[1] && a[3] === b[3] && (a[2] === b[0] || b[2] === a[0]))
+    return [Math.min(a[0], b[0]), a[1], Math.max(a[2], b[2]), a[3]];
+  if (a[0] === b[0] && a[2] === b[2] && (a[3] === b[1] || b[3] === a[1]))
+    return [a[0], Math.min(a[1], b[1]), a[2], Math.max(a[3], b[3])];
+  return null;
 }
 
 function scissor(gl: GL, box: Box): void {

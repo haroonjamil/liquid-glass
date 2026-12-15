@@ -183,6 +183,24 @@ interface GlassProgram {
   readonly u: Record<(typeof UNIFORMS)[number], WebGLUniformLocation | null>;
 }
 
+/**
+ * GL state the last draw of a batch left, so the next skips setting it again. Only valid between
+ * `beginBatch` and `endBatch`: other passes change it in between batches.
+ */
+interface Bound {
+  program: GlassProgram | null;
+  framebuffer: WebGLFramebuffer | null | undefined;
+  scissor: boolean;
+  targetWidth: number;
+  targetHeight: number;
+  blend: boolean | null;
+  viewportWidth: number;
+  viewportHeight: number;
+  backdrop: WebGLTexture | null;
+  frost: WebGLTexture | null;
+  labels: WebGLTexture | null;
+}
+
 export class GlassPass {
   private readonly body: GlassProgram;
   private extended: GlassProgram | null = null;
@@ -193,6 +211,20 @@ export class GlassPass {
   private readonly light = new Float32Array(MAX_SHAPES);
   private readonly smoothing = new Float32Array(MAX_SHAPES);
   private readonly empty: WebGLTexture;
+  private batching = false;
+  private readonly bound: Bound = {
+    program: null,
+    framebuffer: undefined,
+    scissor: false,
+    targetWidth: -1,
+    targetHeight: -1,
+    blend: null,
+    viewportWidth: Number.NaN,
+    viewportHeight: Number.NaN,
+    backdrop: null,
+    frost: null,
+    labels: null,
+  };
 
   constructor(private readonly gl: GL) {
     this.body = this.makeProgram("glass", glassFragment);
@@ -202,8 +234,15 @@ export class GlassPass {
   }
 
   private makeProgram(name: string, fragment: string): GlassProgram {
-    const program = compileProgram(this.gl, name, fullscreenVertex, fragment);
-    return { program, u: uniforms(this.gl, program, UNIFORMS) };
+    const gl = this.gl;
+    const program = compileProgram(gl, name, fullscreenVertex, fragment);
+    const u = uniforms(gl, program, UNIFORMS);
+    // The samplers' units never change.
+    gl.useProgram(program);
+    gl.uniform1i(u.uBackdrop, UNIT_BACKDROP);
+    gl.uniform1i(u.uFrost, UNIT_FROST);
+    gl.uniform1i(u.uLabels, UNIT_LABELS);
+    return { program, u };
   }
 
   private programFor(set: ShapeSet): GlassProgram {
@@ -211,25 +250,76 @@ export class GlassPass {
     return (this.extended ??= this.makeProgram("glass extended", extendedFragment));
   }
 
+  /**
+   * Draws until `endBatch` follow one another with no other pass between them, so state they
+   * share (target, program, textures) is set once.
+   */
+  beginBatch(): void {
+    this.forget();
+    this.batching = true;
+  }
+
+  endBatch(): void {
+    this.batching = false;
+    this.forget();
+    this.gl.disable(this.gl.BLEND);
+  }
+
+  private forget(): void {
+    const bound = this.bound;
+    bound.program = null;
+    bound.framebuffer = undefined;
+    bound.scissor = false;
+    bound.targetWidth = -1;
+    bound.targetHeight = -1;
+    bound.blend = null;
+    bound.viewportWidth = Number.NaN;
+    bound.viewportHeight = Number.NaN;
+    bound.backdrop = null;
+    bound.frost = null;
+    bound.labels = null;
+  }
+
   draw(d: GlassDraw): void {
     const gl = this.gl;
     const { surface, set } = d;
-    const { program, u } = this.programFor(set);
+    const glass = this.programFor(set);
+    const { program, u } = glass;
     const material = surface.material;
     const [x0, y0, x1, y1] = d.scissor;
     if (x1 <= x0 || y1 <= y0) return;
+    if (!this.batching) this.forget();
+    const bound = this.bound;
 
-    gl.bindFramebuffer(gl.FRAMEBUFFER, d.framebuffer);
-    gl.viewport(0, 0, d.targetWidth, d.targetHeight);
-    gl.enable(gl.SCISSOR_TEST);
-    gl.scissor(x0, y0, x1 - x0, y1 - y0);
-    if (d.blend) {
-      gl.enable(gl.BLEND);
-      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    } else {
-      gl.disable(gl.BLEND);
+    if (bound.framebuffer !== d.framebuffer) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, d.framebuffer);
+      bound.framebuffer = d.framebuffer;
+      bound.targetWidth = -1;
     }
-    gl.useProgram(program);
+    if (bound.targetWidth !== d.targetWidth || bound.targetHeight !== d.targetHeight) {
+      gl.viewport(0, 0, d.targetWidth, d.targetHeight);
+      bound.targetWidth = d.targetWidth;
+      bound.targetHeight = d.targetHeight;
+    }
+    if (!bound.scissor) {
+      gl.enable(gl.SCISSOR_TEST);
+      bound.scissor = true;
+    }
+    gl.scissor(x0, y0, x1 - x0, y1 - y0);
+    if (bound.blend !== d.blend) {
+      if (d.blend) {
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      } else {
+        gl.disable(gl.BLEND);
+      }
+      bound.blend = d.blend;
+    }
+    if (bound.program !== glass) {
+      gl.useProgram(program);
+      bound.program = glass;
+      bound.viewportWidth = Number.NaN;
+    }
 
     const sx = surface.size.width > 0 ? surface.screen.width / surface.size.width : 1;
     const sy = surface.size.height > 0 ? surface.screen.height / surface.size.height : 1;
@@ -241,57 +331,80 @@ export class GlassPass {
       d.fragToLocal[3],
     );
     gl.uniform4f(u.uLocalToScreen, sx || 1, sy || 1, surface.screen.x, surface.screen.y);
-    gl.uniform2f(u.uViewport, d.viewport.width, d.viewport.height);
+    if (bound.viewportWidth !== d.viewport.width || bound.viewportHeight !== d.viewport.height) {
+      gl.uniform2f(u.uViewport, d.viewport.width, d.viewport.height);
+      bound.viewportWidth = d.viewport.width;
+      bound.viewportHeight = d.viewport.height;
+    }
     gl.uniform1f(u.uPixel, d.pixel);
 
-    gl.activeTexture(gl.TEXTURE0 + UNIT_BACKDROP);
-    gl.bindTexture(gl.TEXTURE_2D, d.backdrop);
-    gl.uniform1i(u.uBackdrop, UNIT_BACKDROP);
-    gl.activeTexture(gl.TEXTURE0 + UNIT_FROST);
-    gl.bindTexture(gl.TEXTURE_2D, d.frost?.texture ?? this.empty);
-    gl.uniform1i(u.uFrost, UNIT_FROST);
+    if (bound.backdrop !== d.backdrop) {
+      gl.activeTexture(gl.TEXTURE0 + UNIT_BACKDROP);
+      gl.bindTexture(gl.TEXTURE_2D, d.backdrop);
+      bound.backdrop = d.backdrop;
+    }
+    const frost = d.frost?.texture ?? this.empty;
+    if (bound.frost !== frost) {
+      gl.activeTexture(gl.TEXTURE0 + UNIT_FROST);
+      gl.bindTexture(gl.TEXTURE_2D, frost);
+      bound.frost = frost;
+    }
     gl.uniform1i(u.uFrosted, d.frost ? 1 : 0);
     gl.uniform2f(u.uFrostScale, d.frost?.uvScale[0] ?? 0, d.frost?.uvScale[1] ?? 0);
     gl.uniform1f(u.uFrostGamma, d.frost?.gamma ?? 1);
-    gl.activeTexture(gl.TEXTURE0 + UNIT_LABELS);
-    gl.bindTexture(gl.TEXTURE_2D, d.labels?.texture ?? this.empty);
-    gl.uniform1i(u.uLabels, UNIT_LABELS);
+    const labels = d.labels?.texture ?? this.empty;
+    if (bound.labels !== labels) {
+      gl.activeTexture(gl.TEXTURE0 + UNIT_LABELS);
+      gl.bindTexture(gl.TEXTURE_2D, labels);
+      bound.labels = labels;
+    }
     gl.uniform1i(u.uLabeled, d.labels ? 1 : 0);
-    const map = d.labels?.map ?? [0, 0, 0, 0];
-    gl.uniform4f(u.uLabelMap, map[0], map[1], map[2], map[3]);
+    const map = d.labels?.map;
+    if (map) gl.uniform4f(u.uLabelMap, map[0], map[1], map[2], map[3]);
+    else gl.uniform4f(u.uLabelMap, 0, 0, 0, 0);
 
-    this.box.fill(0);
-    this.radii.fill(0);
-    this.shape.fill(0);
-    this.tint.fill(0);
-    this.light.fill(0);
-    this.smoothing.fill(0);
-    set.shapes.forEach((shape, i) => {
+    // The shader reads shapes [0, count) only, so only those are written and uploaded.
+    const count = set.shapes.length;
+    const box = this.box;
+    const radii = this.radii;
+    const shapeData = this.shape;
+    const tint = this.tint;
+    for (let i = 0; i < count; i += 1) {
+      const shape = set.shapes[i]!;
       const r = shape.rect;
-      this.box.set([r.x + r.width / 2, r.y + r.height / 2, r.width / 2, r.height / 2], i * 4);
-      this.radii.set(shape.radii, i * 4);
-      this.shape.set(
-        [
-          Math.min(1, Math.max(0, shape.lift)),
-          shape.magnify > 0 ? shape.magnify : 1,
-          Math.min(1, shape.alpha),
-          set.merge[i] ?? 0,
-        ],
-        i * 4,
-      );
-      if (shape.tint) this.tint.set(shape.tint, i * 4);
+      const o = i * 4;
+      box[o] = r.x + r.width / 2;
+      box[o + 1] = r.y + r.height / 2;
+      box[o + 2] = r.width / 2;
+      box[o + 3] = r.height / 2;
+      const corners = shape.radii;
+      radii[o] = corners[0];
+      radii[o + 1] = corners[1];
+      radii[o + 2] = corners[2];
+      radii[o + 3] = corners[3];
+      shapeData[o] = Math.min(1, Math.max(0, shape.lift));
+      shapeData[o + 1] = shape.magnify > 0 ? shape.magnify : 1;
+      shapeData[o + 2] = Math.min(1, shape.alpha);
+      shapeData[o + 3] = set.merge[i] ?? 0;
+      const color = shape.tint;
+      tint[o] = color ? color[0] : 0;
+      tint[o + 1] = color ? color[1] : 0;
+      tint[o + 2] = color ? color[2] : 0;
+      tint[o + 3] = color ? color[3] : 0;
       this.light[i] = Math.min(1, Math.max(0, shape.light));
       this.smoothing[i] = Math.min(1, Math.max(0, shape.smoothing ?? 1));
-    });
+    }
     gl.uniform1i(u.uBodyEnd, set.bodyEnd);
     gl.uniform1i(u.uLensEnd, set.lensEnd);
-    gl.uniform1i(u.uPillEnd, set.shapes.length);
-    gl.uniform4fv(u.uBox, this.box);
-    gl.uniform4fv(u.uRadii, this.radii);
-    gl.uniform4fv(u.uShape, this.shape);
-    gl.uniform4fv(u.uShapeTint, this.tint);
-    gl.uniform1fv(u.uShapeLight, this.light);
-    gl.uniform1fv(u.uSmoothing, this.smoothing);
+    gl.uniform1i(u.uPillEnd, count);
+    if (count > 0) {
+      gl.uniform4fv(u.uBox, box, 0, count * 4);
+      gl.uniform4fv(u.uRadii, radii, 0, count * 4);
+      gl.uniform4fv(u.uShape, shapeData, 0, count * 4);
+      gl.uniform4fv(u.uShapeTint, tint, 0, count * 4);
+      gl.uniform1fv(u.uShapeLight, this.light, 0, count);
+      gl.uniform1fv(u.uSmoothing, this.smoothing, 0, count);
+    }
 
     gl.uniform1f(u.uDark, material.appearance === "dark" ? 1 : 0);
     gl.uniform1f(u.uBezel, Math.max(0, material.bezel));
@@ -314,8 +427,9 @@ export class GlassPass {
       material.hairline,
       material.hairlineCap,
     );
-    const tint = material.tint ?? [0, 0, 0, 0];
-    gl.uniform4f(u.uTint, tint[0], tint[1], tint[2], tint[3]);
+    const glassTint = material.tint;
+    if (glassTint) gl.uniform4f(u.uTint, glassTint[0], glassTint[1], glassTint[2], glassTint[3]);
+    else gl.uniform4f(u.uTint, 0, 0, 0, 0);
     gl.uniform1f(u.uDim, Math.min(1, Math.max(0, material.dim)));
     const shadow = material.shadow;
     gl.uniform4f(
@@ -329,7 +443,7 @@ export class GlassPass {
     gl.uniform1f(u.uOpacity, Math.min(1, Math.max(0, d.opacity)));
 
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-    gl.disable(gl.BLEND);
+    if (!this.batching) gl.disable(gl.BLEND);
   }
 
   dispose(): void {

@@ -5,8 +5,9 @@ precision highp int;
 
 uniform sampler2D uSource;
 uniform ivec2 uAxis;
-uniform float uSigma;
 uniform int uTaps;
+// exp(-0.5 tap² / sigma²) for taps 1..16, computed once per frost on the CPU
+uniform float uWeights[16];
 
 out vec4 outColor;
 
@@ -17,7 +18,7 @@ void main() {
   float total = 1.0;
   for (int tap = 1; tap <= 16; tap += 1) {
     if (tap > uTaps) break;
-    float weight = exp(-0.5 * float(tap * tap) / (uSigma * uSigma));
+    float weight = uWeights[tap - 1];
     ivec2 ahead = clamp(at + uAxis * tap, ivec2(0), size - 1);
     ivec2 behind = clamp(at - uAxis * tap, ivec2(0), size - 1);
     sum += (texelFetch(uSource, ahead, 0) + texelFetch(uSource, behind, 0)) * weight;

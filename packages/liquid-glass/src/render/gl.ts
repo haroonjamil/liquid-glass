@@ -126,7 +126,7 @@ export class DataTexture {
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
     const needed = rows * this.width * 4;
-    const padded = data.length >= needed ? data : grow(data, needed);
+    const padded = data.length >= needed ? data : pad(data, needed);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, this.width, rows, gl.RGBA, gl.FLOAT, padded, 0);
   }
 
@@ -135,8 +135,12 @@ export class DataTexture {
   }
 }
 
-function grow(data: Float32Array, length: number): Float32Array {
-  const out = new Float32Array(length);
-  out.set(data);
-  return out;
+/** Uploads are synchronous, so one zero-padded copy serves every table. */
+let padding = new Float32Array(0);
+
+function pad(data: Float32Array, length: number): Float32Array {
+  if (padding.length < length) padding = new Float32Array(length);
+  padding.set(data);
+  padding.fill(0, data.length, length);
+  return padding;
 }

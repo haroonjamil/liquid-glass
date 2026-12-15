@@ -63,6 +63,15 @@ export class ItemPainter {
   private readonly empty: WebGLTexture;
   private groups: ReadonlyMap<number, Group> = new Map();
   private clipVersion = -1;
+  /**
+   * This frame's tables, uploaded only once a paint reads them: the scroll offsets when their
+   * version moved, the owner table (built on demand) when items of a surface are painted.
+   */
+  private frameScroll: Float32Array = new Float32Array(4);
+  private frameScrollVersion = Number.NaN;
+  private uploadedScrollVersion = Number.NaN;
+  private frameOwners: (() => Float32Array) | null = null;
+  private ownersStale = false;
 
   constructor(private readonly gl: GL) {
     this.program = compileProgram(gl, "item", itemsVertex, itemsFragment);
@@ -110,10 +119,15 @@ export class ItemPainter {
     }
   }
 
-  /** Per-frame tables: scroll offsets per scroller, transform and base offset per owner slot. */
-  setFrame(scrollOffsets: Float32Array, ownerTable: Float32Array): void {
-    this.scroll.upload(scrollOffsets, Math.max(1, scrollOffsets.length / 4));
-    this.owners.upload(ownerTable, Math.max(2, ownerTable.length / 4));
+  /**
+   * Per-frame tables: scroll offsets per scroller (equal versions hold equal offsets), and the
+   * transform and base offset per owner slot, built by `owners` if a surface's items are painted.
+   */
+  setFrame(scrollOffsets: Float32Array, scrollVersion: number, owners: () => Float32Array): void {
+    this.frameScroll = scrollOffsets;
+    this.frameScrollVersion = scrollVersion;
+    this.frameOwners = owners;
+    this.ownersStale = true;
   }
 
   hasItems(owner: number): boolean {
@@ -127,6 +141,17 @@ export class ItemPainter {
     const gl = this.gl;
     const [x0, y0, x1, y1] = options.region;
     if (x1 <= x0 || y1 <= y0) return;
+    if (!options.only && this.uploadedScrollVersion !== this.frameScrollVersion) {
+      const scroll = this.frameScroll;
+      this.scroll.upload(scroll, Math.max(1, scroll.length / 4));
+      this.uploadedScrollVersion = this.frameScrollVersion;
+    }
+    // Only items of a surface read the owner table (slot 0, the page's, is never read).
+    if (owner !== 0 && this.ownersStale && this.frameOwners) {
+      const table = this.frameOwners();
+      this.owners.upload(table, Math.max(2, table.length / 4));
+      this.ownersStale = false;
+    }
     gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
     gl.viewport(0, 0, target.width, target.height);
     gl.enable(gl.SCISSOR_TEST);

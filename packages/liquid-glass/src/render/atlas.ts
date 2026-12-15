@@ -88,7 +88,6 @@ export class Atlas {
   private premultiplier: {
     program: WebGLProgram;
     origin: WebGLUniformLocation | null;
-    image: WebGLUniformLocation | null;
     scratch: WebGLTexture;
     framebuffer: WebGLFramebuffer;
   } | null = null;
@@ -340,7 +339,11 @@ export class Atlas {
     return straight;
   }
 
-  /** Upload `image` to a scratch texture and draw it, premultiplied, into its place on a page. */
+  /**
+   * Upload `image` to a scratch texture and draw it, premultiplied, into its place on a page.
+   * Runs between frames (display patches, a restore), and every render pass sets the target,
+   * program, viewport, scissor and blending it uses, so none of it is put back.
+   */
   private premultiplied(target: WebGLTexture, place: Placement, image: ImageBitmap): void {
     const gl = this.gl;
     if (!this.premultiplier) {
@@ -348,27 +351,24 @@ export class Atlas {
       const scratch = gl.createTexture();
       const framebuffer = gl.createFramebuffer();
       if (!scratch || !framebuffer) return;
+      gl.bindTexture(gl.TEXTURE_2D, scratch);
+      // No mipmaps: without this the texture is incomplete and reads as transparent.
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      const sampler = gl.getUniformLocation(program, "uImage");
+      gl.useProgram(program);
+      gl.uniform1i(sampler, 0);
       this.premultiplier = {
         program,
         origin: gl.getUniformLocation(program, "uOrigin"),
-        image: gl.getUniformLocation(program, "uImage"),
         scratch,
         framebuffer,
       };
     }
-    const { program, origin, image: sampler, scratch, framebuffer } = this.premultiplier;
-    const previousFramebuffer = gl.getParameter(gl.FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
-    const previousProgram = gl.getParameter(gl.CURRENT_PROGRAM) as WebGLProgram | null;
-    const previousArray = gl.getParameter(gl.VERTEX_ARRAY_BINDING) as WebGLVertexArrayObject | null;
-    const viewport = gl.getParameter(gl.VIEWPORT) as Int32Array;
-    const scissor = gl.isEnabled(gl.SCISSOR_TEST);
-    const blend = gl.isEnabled(gl.BLEND);
+    const { program, origin, scratch, framebuffer } = this.premultiplier;
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, scratch);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
-    // No mipmaps: without this the texture is incomplete and reads as transparent.
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, target, 0);
     gl.viewport(place.x, place.y, place.width, place.height);
@@ -376,15 +376,9 @@ export class Atlas {
     gl.disable(gl.BLEND);
     gl.useProgram(program);
     gl.bindVertexArray(null);
-    gl.uniform1i(sampler, 0);
     gl.uniform2f(origin, place.x, place.y);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, previousFramebuffer);
-    gl.useProgram(previousProgram);
-    gl.bindVertexArray(previousArray);
-    gl.viewport(viewport[0] ?? 0, viewport[1] ?? 0, viewport[2] ?? 0, viewport[3] ?? 0);
-    if (scissor) gl.enable(gl.SCISSOR_TEST);
-    if (blend) gl.enable(gl.BLEND);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 }
 

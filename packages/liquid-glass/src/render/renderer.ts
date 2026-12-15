@@ -3,6 +3,7 @@ import type {
   BoxShadow,
   DisplayListPatch,
   FrameMessage,
+  FrameUpdate,
   Material,
   Shape,
   SurfaceFrame,
@@ -179,6 +180,11 @@ export class Renderer {
   readonly atlas: Atlas;
   private gpu: Gpu | null;
   private readonly slots = new Map<number, Slot>();
+  /**
+   * Each attached surface's material and shapes as last posted: frames leave them out while they
+   * stay the same (see `SurfaceUpdate`). Kept through a lost context.
+   */
+  private readonly kept = new Map<number, { material: Material; shapes: readonly Shape[] }>();
   private page: Layer = { target: null, signature: "", valid: [], usedAt: 0 };
   private layers: Layer[] = [];
   private sceneWidth = 0;
@@ -228,10 +234,44 @@ export class Renderer {
   }
 
   detach(id: number): void {
+    this.kept.delete(id);
     const slot = this.slots.get(id);
     if (!slot) return;
     deleteTarget(this.gl, slot.labels);
     this.slots.delete(id);
+  }
+
+  /**
+   * The frame `update` describes, with every surface's material and shapes filled in from the
+   * last ones posted for it. Fills `update` in place: it is the caller's own copy.
+   */
+  complete(update: FrameUpdate): FrameMessage {
+    const surfaces = update.surfaces as readonly {
+      readonly id: number;
+      material?: Material;
+      shapes?: readonly Shape[];
+    }[];
+    let missing = 0;
+    for (const surface of surfaces) {
+      const last = this.kept.get(surface.id);
+      const material = surface.material ?? last?.material;
+      const shapes = surface.shapes ?? last?.shapes;
+      if (!material || !shapes) {
+        missing += 1;
+        continue;
+      }
+      if (last) {
+        last.material = material;
+        last.shapes = shapes;
+      } else this.kept.set(surface.id, { material, shapes });
+      surface.material = material;
+      surface.shapes = shapes;
+    }
+    // A surface never posted whole has nothing to draw with.
+    const whole = missing
+      ? update.surfaces.filter((surface) => surface.material && surface.shapes)
+      : update.surfaces;
+    return { ...update, surfaces: whole as readonly SurfaceFrame[] };
   }
 
   display(patch: DisplayListPatch): void {
@@ -495,43 +535,36 @@ export class Renderer {
       return timings;
     }
     gpu.painter.sync(this.list, this.atlas, this.list.clipVersion);
-    const byId = new Map(frame.surfaces.map((surface) => [surface.id, surface]));
-    gpu.painter.setFrame(offsets, this.ownerTable(byId, offsets));
+    gpu.painter.setFrame(offsets, this.scrollVersion, () =>
+      this.ownerTable(frame.surfaces, offsets),
+    );
     const spots = this.place(drawn, regions);
     // Used only when the dirty surfaces don't all fit the GL canvas at once (then spots is empty).
     const overflow = new Packer(this.canvas.width, this.canvas.height);
 
     // 2-4, level by level.
     const frosts = new Map<string, Frost>();
-    const frostAt = (plan: Plan, level: Level, sigma: number): Frost | null => {
-      const shared = frostNeed.get(frostId(level, sigma, plan.gamma)) ?? [plan.read];
-      const cluster = Math.max(
-        0,
-        shared.findIndex((box) => contains(box, plan.read)),
-      );
-      const need = shared[cluster] ?? plan.read;
-      const id = `${frostId(level, sigma, plan.gamma)}#${cluster}`;
+    const frostFor = (plan: Plan, level: Level): Frost | null => {
+      if (plan.sigma <= 0) return null;
+      // One frost per backdrop, sigma and gamma, made at once for every surface reading it.
+      const id = frostId(level, plan.sigma, plan.gamma);
       let frost = frosts.get(id);
       if (!frost) {
         const at = performance.now();
         const target = level.layer.target;
         if (!target) return null;
         frost = gpu.frost.ensure(
-          `${level.key}#${cluster}`,
-          { target, signature: level.signature, valid: holding(level.layer.valid, need) },
-          sigma,
+          level.key,
+          { target, signature: level.signature, valid: level.layer.valid },
+          plan.sigma,
           plan.gamma,
-          need,
+          frostNeed.get(id) ?? [plan.read],
           { width: vw, height: vh },
         );
         frosts.set(id, frost);
         timings.frost += performance.now() - at;
       }
       return frost;
-    };
-    const frostFor = (plan: Plan, level: Level): Frost | null => {
-      if (plan.sigma <= 0) return null;
-      return frostAt(plan, level, plan.sigma);
     };
     const copies: Copy[] = [];
     // Every backdrop and frost is made first, then every surface is drawn into the GL canvas in
@@ -651,17 +684,28 @@ export class Renderer {
   }
 
   /** Per owner slot: where its surface is now and how far its base scroller has moved. */
-  private ownerTable(byId: Map<number, SurfaceFrame>, offsets: Float32Array): Float32Array {
+  private ownerTable(surfaces: readonly SurfaceFrame[], offsets: Float32Array): Float32Array {
     const slots = this.list.ownerSlots();
     const table = new Float32Array(Math.max(1, slots.size) * 8);
+    const byId = new Map<number, SurfaceFrame>();
+    for (const surface of surfaces) byId.set(surface.id, surface);
     for (const [owner, slot] of slots) {
       if (owner === 0) continue;
       const surface = byId.get(owner);
       const base = this.list.ownerBaseScroller(owner);
-      if (surface)
-        table.set([surface.screen.x, surface.screen.y, ...surfaceScale(surface)], slot * 8);
-      else table.set([0, 0, 1, 1], slot * 8);
-      table.set([offsets[base * 4] ?? 0, offsets[base * 4 + 1] ?? 0, 0, 0], slot * 8 + 4);
+      const o = slot * 8;
+      if (surface) {
+        const [sx, sy] = surfaceScale(surface);
+        table[o] = surface.screen.x;
+        table[o + 1] = surface.screen.y;
+        table[o + 2] = sx;
+        table[o + 3] = sy;
+      } else {
+        table[o + 2] = 1;
+        table[o + 3] = 1;
+      }
+      table[o + 4] = offsets[base * 4] ?? 0;
+      table[o + 5] = offsets[base * 4 + 1] ?? 0;
     }
     return table;
   }
@@ -956,6 +1000,8 @@ export class Renderer {
     gl.disable(gl.SCISSOR_TEST);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
+    // Nothing but glass draws between here and the end of the batch.
+    gpu.glass.beginBatch();
     for (const job of jobs)
       this.drawPlaceholder(
         gpu,
@@ -968,6 +1014,7 @@ export class Renderer {
         job.labels,
         view,
       );
+    gpu.glass.endBatch();
     for (const { plan, backdrop } of jobs) {
       const body = bodyScreenBox(plan);
       if (!isEmpty(body))

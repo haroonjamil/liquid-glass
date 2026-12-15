@@ -16,8 +16,8 @@ import type {
   Rect,
   Rgba,
   Shape,
-  SurfaceFrame,
   SurfacePlace,
+  SurfaceUpdate,
 } from "../protocol";
 import type { Capture, CaptureHost } from "../capture";
 import { parseColor, resolveColor } from "../core/color";
@@ -225,6 +225,8 @@ export interface GlassScene {
 const smoothingOf = (smoothing: number | undefined): number =>
   smoothing === undefined || !Number.isFinite(smoothing) ? 1 : Math.min(1, Math.max(0, smoothing));
 
+type Mutable<T> = { -readonly [K in keyof T]: T[K] };
+
 interface SurfaceRecord {
   readonly id: number;
   readonly element: HTMLElement;
@@ -248,6 +250,14 @@ interface SurfaceRecord {
   };
   /** The specular highlights' axis now, easing towards the light. */
   lightAngle: number;
+  /** The material with the highlights' axis, kept while neither it nor the axis changes. */
+  specular: { readonly base: Material; readonly material: Material } | null;
+  /**
+   * The material and shapes the worker holds for this surface (posted last). Both are replaced,
+   * never changed, so a frame leaves out the ones that are still the same objects.
+   */
+  sentMaterial: Material | null;
+  sentShapes: readonly Shape[] | null;
   /** The shadow has lifted towards a floating one at least once; its room is kept. */
   lifted?: boolean;
   /** Adapting to the backdrop: readings, the resolved tone and the flip in progress. */
@@ -1309,7 +1319,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     scrollUnchecked = false;
     lastScroll = scroll;
 
-    const frames: SurfaceFrame[] = [];
+    const frames: SurfaceUpdate[] = [];
     const offscreen: SurfacePlace[] = [];
     const viewport = {
       width: window.innerWidth,
@@ -1348,7 +1358,18 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
         );
         record.lightAngle = turn.angle;
         if (turn.moving) lightTurning = true;
-        surfaceMaterial = { ...surfaceMaterial, lightAngle: Math.round(turn.angle * 1000) / 1000 };
+        const angle = Math.round(turn.angle * 1000) / 1000;
+        let specular = record.specular;
+        if (
+          !specular ||
+          specular.base !== surfaceMaterial ||
+          specular.material.lightAngle !== angle
+        )
+          specular = record.specular = {
+            base: surfaceMaterial,
+            material: { ...surfaceMaterial, lightAngle: angle },
+          };
+        surfaceMaterial = specular.material;
       }
       const reach = record.reach;
       const scaleX = record.size.width > 0 ? record.screen.width / record.size.width : 1;
@@ -1392,17 +1413,21 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       if (Number.isNaN(record.opacity))
         record.opacity = opacityProduct(record.element, opacities);
       record.placedBleed = record.bleed;
-      frames.push({
+      const update: Mutable<SurfaceUpdate> = {
         id: record.id,
         rank: record.rank,
         screen: record.screen,
         size: record.size,
-        shapes: shapesOf(record),
-        material: surfaceMaterial,
         opacity: record.opacity,
         bleed: record.bleed,
         labelsInGlass: record.options.labelsInGlass,
-      });
+      };
+      // Only what changed crosses to the worker, which keeps the rest.
+      const shapes = shapesOf(record);
+      if (shapes !== record.sentShapes) update.shapes = record.sentShapes = shapes;
+      if (surfaceMaterial !== record.sentMaterial)
+        update.material = record.sentMaterial = surfaceMaterial;
+      frames.push(update);
       const { canvas, element, host } = record;
       const geometry = canvasGeometry(
         record.size,
@@ -1643,6 +1668,9 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
         specular: surfaceOptions.specular ?? null,
       },
       lightAngle: RESTING_ANGLE,
+      specular: null,
+      sentMaterial: null,
+      sentShapes: null,
       lifted: surfaceOptions.liftable ?? false,
       adapt: {
         ...initialAdapt(surfaceOptions.appearance ?? appearance()),

@@ -418,10 +418,13 @@ export class DisplayList {
       const at = index.get(clip.id);
       if (at === undefined) continue;
       const o = at * 12;
-      table.set([clip.rect.x, clip.rect.y, clip.rect.width, clip.rect.height], o);
-      table.set(clip.radii, o + 4);
-      const parent = clip.parent === clip.id ? -1 : (index.get(clip.parent) ?? -1);
-      table.set([this.scrollerIndex.get(clip.scroller) ?? 0, parent, 0, 0], o + 8);
+      table[o] = clip.rect.x;
+      table[o + 1] = clip.rect.y;
+      table[o + 2] = clip.rect.width;
+      table[o + 3] = clip.rect.height;
+      writeFour(table, o + 4, clip.radii);
+      table[o + 8] = this.scrollerIndex.get(clip.scroller) ?? 0;
+      table[o + 9] = clip.parent === clip.id ? -1 : (index.get(clip.parent) ?? -1);
     }
     this.clipIndex = index;
     this.clipTable = table;
@@ -494,14 +497,19 @@ export class DisplayList {
     data[o + 1] = item.rect.y;
     data[o + 2] = item.rect.width;
     data[o + 3] = item.rect.height;
-    data.set(item.radii, o + 4);
+    writeFour(data, o + 4, item.radii);
     data[o + 20] = kind;
     data[o + 21] = item.clip === 0 ? -1 : (this.clipIndex.get(item.clip) ?? -1);
     data[o + 22] = this.scrollerIndex.get(item.scroller) ?? 0;
     data[o + 23] = item.opacity;
     const anchor = this.anchors.get(item.key);
-    if (item.owner !== 0 && anchor) data.set(anchor, o + 24);
-    else data.set([0, 0, 1, 1], o + 24);
+    if (item.owner !== 0 && anchor) writeFour(data, o + 24, anchor);
+    else {
+      data[o + 24] = 0;
+      data[o + 25] = 0;
+      data[o + 26] = 1;
+      data[o + 27] = 1;
+    }
     // Owned items without an anchor yet are drawn as page-space items for this one frame.
     data[o + 28] = item.owner !== 0 && anchor ? (this.slots.get(item.owner) ?? 0) : 0;
     return o;
@@ -509,9 +517,9 @@ export class DisplayList {
 
   private writeBox(data: Float32Array, at: number, item: Item & { kind: "box" }): void {
     const o = this.writeCommon(data, at, item, KIND_BOX);
-    data.set(premultiply(item.fill), o + 8);
-    data.set(item.border, o + 12);
-    data.set(premultiply(item.borderColor), o + 16);
+    writePremultiplied(data, o + 8, item.fill);
+    writeFour(data, o + 12, item.border);
+    writePremultiplied(data, o + 16, item.borderColor);
   }
 
   private writeShadow(
@@ -524,8 +532,11 @@ export class DisplayList {
     if (!shadow) return;
     const o = this.writeCommon(data, at, item, KIND_SHADOW);
     // CSS blur radius is twice the Gaussian's standard deviation.
-    data.set([shadow.blur / 2, shadow.spread, shadow.x, shadow.y], o + 12);
-    data.set(premultiply(shadow.color), o + 16);
+    data[o + 12] = shadow.blur / 2;
+    data[o + 13] = shadow.spread;
+    data[o + 14] = shadow.x;
+    data[o + 15] = shadow.y;
+    writePremultiplied(data, o + 16, shadow.color);
   }
 
   private writeBitmap(
@@ -539,16 +550,12 @@ export class DisplayList {
   ): void {
     const o = this.writeCommon(data, at, item, KIND_BITMAP);
     const s = item.source;
-    data.set(
-      [
-        (x + s.x) / pageWidth,
-        (y + s.y) / pageHeight,
-        (x + s.x + s.width) / pageWidth,
-        (y + s.y + s.height) / pageHeight,
-      ],
-      o + 8,
-    );
-    data.set([1 / pageWidth, 1 / pageHeight, 0, 0], o + 12);
+    data[o + 8] = (x + s.x) / pageWidth;
+    data[o + 9] = (y + s.y) / pageHeight;
+    data[o + 10] = (x + s.x + s.width) / pageWidth;
+    data[o + 11] = (y + s.y + s.height) / pageHeight;
+    data[o + 12] = 1 / pageWidth;
+    data[o + 13] = 1 / pageHeight;
   }
 }
 
@@ -558,9 +565,19 @@ export function surfaceScale(surface: SurfacePlace): [number, number] {
   return [sx || 1, sy || 1];
 }
 
-function premultiply(color: Rgba): [number, number, number, number] {
+function writeFour(data: Float32Array, o: number, values: readonly number[]): void {
+  data[o] = values[0] ?? 0;
+  data[o + 1] = values[1] ?? 0;
+  data[o + 2] = values[2] ?? 0;
+  data[o + 3] = values[3] ?? 0;
+}
+
+function writePremultiplied(data: Float32Array, o: number, color: Rgba): void {
   const a = color[3];
-  return [color[0] * a, color[1] * a, color[2] * a, a];
+  data[o] = color[0] * a;
+  data[o + 1] = color[1] * a;
+  data[o + 2] = color[2] * a;
+  data[o + 3] = a;
 }
 
 function sameClip(a: Clip, b: Clip): boolean {

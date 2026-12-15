@@ -23,6 +23,10 @@ export interface Telemetry {
   merge(counters: TelemetryCounters): void; // the worker's, prefixed "worker."
   /** Listen to the renderer's existing batches independently of page reporting. */
   subscribeWorker(listener: (counters: TelemetryCounters) => void): () => void;
+  /** Whether anyone reads the worker's counters: telemetry is on or a worker listener is. */
+  readonly workerWanted: boolean;
+  /** Called whenever `workerWanted` changes, so the worker counts only while it is wanted. */
+  watchWorkerWanted(listener: (wanted: boolean) => void): () => void;
   subscribe(listener: (report: TelemetryReport) => void): () => void;
   setEnabled(enabled: boolean): void;
 }
@@ -86,10 +90,20 @@ export function createTelemetry(options: { enabled: boolean; reportEveryMs?: num
   const reportEveryMs = options.reportEveryMs ?? 1000;
   const listeners = new Set<(report: TelemetryReport) => void>();
   const workerListeners = new Set<(counters: TelemetryCounters) => void>();
+  const wantedListeners = new Set<(wanted: boolean) => void>();
   let counters = new Map<string, Counter>();
   let enabled = options.enabled;
   let timer: ReturnType<typeof setInterval> | undefined;
   let lastReport = 0;
+
+  const workerWanted = (): boolean => enabled || workerListeners.size > 0;
+  /** Run `change` and tell the watchers if it changed whether the worker's counters are wanted. */
+  const tellWanted = (change: () => void): void => {
+    const before = workerWanted();
+    change();
+    const after = workerWanted();
+    if (after !== before) for (const listener of wantedListeners) listener(after);
+  };
 
   const add = (name: string, count: number, ms: number): void => {
     const counter = counters.get(name);
@@ -161,8 +175,15 @@ export function createTelemetry(options: { enabled: boolean; reportEveryMs?: num
       }
     },
     subscribeWorker(listener) {
-      workerListeners.add(listener);
-      return () => workerListeners.delete(listener);
+      tellWanted(() => workerListeners.add(listener));
+      return () => tellWanted(() => workerListeners.delete(listener));
+    },
+    get workerWanted() {
+      return workerWanted();
+    },
+    watchWorkerWanted(listener) {
+      wantedListeners.add(listener);
+      return () => wantedListeners.delete(listener);
     },
     subscribe(listener) {
       listeners.add(listener);
@@ -174,7 +195,7 @@ export function createTelemetry(options: { enabled: boolean; reportEveryMs?: num
     },
     setEnabled(next) {
       if (next === enabled) return;
-      enabled = next;
+      tellWanted(() => (enabled = next));
       counters = new Map();
       schedule();
     },

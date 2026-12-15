@@ -1,7 +1,7 @@
 import type {
   BackdropReading,
   DisplayListPatch,
-  FrameMessage,
+  FrameUpdate,
   PageMessage,
   WorkerMessage,
 } from "../protocol";
@@ -57,8 +57,8 @@ export function warmRenderWorker(): void {
       event.preventDefault();
       started.failure = event.message || "The glass worker failed to start";
     });
-    // Telemetry is always collected (see createRenderClient).
-    const start: PageMessage = { type: "start", desynchronized, telemetry: true };
+    // Counting starts once a client that wants it adopts the worker (see createRenderClient).
+    const start: PageMessage = { type: "start", desynchronized, telemetry: false };
     worker.postMessage(start, []);
     warm = started;
   } catch {
@@ -70,7 +70,7 @@ export interface RenderClient {
   attach(surface: number, canvas: HTMLCanvasElement): void;
   detach(surface: number): void;
   display(patch: DisplayListPatch, transfer: Transferable[]): void;
-  frame(frame: Omit<FrameMessage, "type">): void;
+  frame(frame: Omit<FrameUpdate, "type">): void;
   /**
    * Frames posted and not yet presented; unbounded until the worker is ready. A frame posted
    * while it compiles would be drawn when it's done, showing the page as it was then.
@@ -105,6 +105,7 @@ export function createRenderClient(options: {
   let worker: Worker | null = null;
   let failed = false;
   let ready = false;
+  let unwatchTelemetry: (() => void) | null = null;
 
   const fail = (message: string) => {
     if (failed) return;
@@ -167,9 +168,18 @@ export function createRenderClient(options: {
         event.preventDefault();
         fail(event.message || "The glass worker failed to start");
       });
-      // The meter can listen to worker batches even when page reporting is off.
-      if (!adopted)
-        post({ type: "start", desynchronized: options.desynchronized, telemetry: true });
+      // The worker counts only while someone reads its counters: page reporting or a meter.
+      const telemetry = options.telemetry;
+      if (adopted) post({ type: "telemetry", enabled: telemetry.workerWanted });
+      else
+        post({
+          type: "start",
+          desynchronized: options.desynchronized,
+          telemetry: telemetry.workerWanted,
+        });
+      unwatchTelemetry = telemetry.watchWorkerWanted((enabled) =>
+        post({ type: "telemetry", enabled }),
+      );
     } catch (error) {
       queueMicrotask(() => fail(error instanceof Error ? error.message : String(error)));
     }
@@ -212,6 +222,8 @@ export function createRenderClient(options: {
     },
     dispose() {
       post({ type: "dispose" });
+      unwatchTelemetry?.();
+      unwatchTelemetry = null;
       worker = null;
       failed = true;
       pending.length = 0;

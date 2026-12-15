@@ -34,11 +34,20 @@ let lastDraw = -Infinity;
 /**
  * The browser presents placeholder canvases in tasks of its own after a frame's task (WebKit
  * copies each canvas there), invisible to the timings above. A message posted at the end of a
- * frame is handled once those are done: its delay is `worker.commit`.
+ * frame is handled once those are done: its delay is `worker.commit`. Made once counting starts.
  */
-const commitProbe = new MessageChannel();
-commitProbe.port1.onmessage = (event: MessageEvent<number>) =>
-  count("worker.commit", performance.now() - event.data);
+let commitProbe: MessageChannel | null = null;
+
+function probeCommit(): void {
+  if (!commitProbe) {
+    commitProbe = new MessageChannel();
+    commitProbe.port1.onmessage = (event: MessageEvent<number>) => {
+      if (telemetry) count("worker.commit", performance.now() - event.data);
+    };
+  }
+  commitProbe.port2.postMessage(performance.now());
+}
+
 const reported = new Set<string>();
 
 const counters = new Map<string, { count: number; ms: number }>();
@@ -168,7 +177,7 @@ function draw(): void {
     at: performance.timeOrigin + performance.now(),
   });
   if (telemetry) {
-    commitProbe.port2.postMessage(performance.now());
+    probeCommit();
     count("worker.present", performance.now() - started);
     if (timings) {
       count("worker.underlay", timings.underlay);
@@ -198,6 +207,16 @@ function report(): void {
   for (const [name, entry] of counters) out[name] = { count: entry.count, ms: entry.ms };
   counters.clear();
   post({ type: "telemetry", counters: out });
+}
+
+/** Count, or stop counting and drop what was counted, as someone starts or stops reading it. */
+function setTelemetry(enabled: boolean): void {
+  if (enabled === telemetry) return;
+  telemetry = enabled;
+  if (enabled) return;
+  counters.clear();
+  if (telemetryTimer) clearTimeout(telemetryTimer);
+  telemetryTimer = undefined;
 }
 
 function dispose(): void {
@@ -231,8 +250,14 @@ function handle(message: PageMessage): void {
       else for (const upload of message.patch.bitmaps) upload.image.close();
       return;
     case "frame":
-      latest = message;
+      // Filled in as frames arrive, not as they are drawn: a frame replaced before it is drawn
+      // may be the one that carried a change. Without a renderer the worker has failed.
+      if (!renderer) return;
+      latest = renderer.complete(message);
       schedule();
+      return;
+    case "telemetry":
+      setTelemetry(message.enabled);
       return;
     case "dispose":
       dispose();

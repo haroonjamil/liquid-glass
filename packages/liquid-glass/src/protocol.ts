@@ -265,6 +265,21 @@ export interface FrameMessage {
 /** Where a surface is, without what it shows. */
 export type SurfacePlace = Pick<SurfaceFrame, "id" | "screen" | "size">;
 
+/**
+ * A surface as the page posts it: `material` and `shapes` are left out while they are the ones
+ * last posted for that surface since it was attached. The worker fills them in from what it kept.
+ */
+export type SurfaceUpdate = Omit<SurfaceFrame, "material" | "shapes"> & {
+  readonly material?: Material;
+  readonly shapes?: readonly Shape[];
+};
+
+/** A frame as the page posts it (see `SurfaceUpdate`). */
+export interface FrameUpdate extends Omit<FrameMessage, "type" | "surfaces"> {
+  readonly type: "frame";
+  readonly surfaces: readonly SurfaceUpdate[];
+}
+
 export type PageMessage =
   | {
       readonly type: "start";
@@ -275,7 +290,9 @@ export type PageMessage =
   | { readonly type: "attach"; readonly surface: number; readonly canvas: OffscreenCanvas }
   | { readonly type: "detach"; readonly surface: number }
   | { readonly type: "display"; readonly patch: DisplayListPatch }
-  | FrameMessage
+  | FrameUpdate
+  /** Whether anyone reads the worker's counters; it counts nothing while nobody does. */
+  | { readonly type: "telemetry"; readonly enabled: boolean }
   | { readonly type: "dispose" };
 
 /**
