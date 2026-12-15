@@ -260,11 +260,9 @@ export class Renderer {
     this.sceneWidth = 0;
     this.sceneHeight = 0;
     for (const slot of this.slots.values()) {
-      slot.signatureLo = NaN;
-      slot.signatureHi = NaN;
+      forget(slot);
       slot.labels = null;
       slot.labelSignature = "";
-      slot.shown = null;
     }
     this.gpu = this.createGpu();
   }
@@ -314,19 +312,27 @@ export class Renderer {
     // Display list and per-frame tables.
     const offsets = this.list.scrollOffsets(frame.scroll);
     this.list.assignAnchors(frame.surfaces, offsets);
-    gpu.painter.sync(this.list, this.atlas, this.list.clipVersion);
+    this.list.assignAnchors(frame.offscreen, offsets);
     if (!sameFloats(offsets, this.lastOffsets)) {
       this.scrollVersion += 1;
       this.lastOffsets = offsets;
     }
-    const byId = new Map(frame.surfaces.map((surface) => [surface.id, surface]));
-    gpu.painter.setFrame(offsets, this.ownerTable(byId, offsets));
 
-    // 1. Plan.
-    const plans = frame.surfaces
-      .filter((surface) => this.slots.has(surface.id))
-      .map((surface) => planSurface(surface, view, dpr))
-      .sort((a, b) => a.surface.rank - b.surface.rank || a.surface.id - b.surface.id);
+    // 1. Plan. A surface that neither shows nor reads anything on screen is left out: it changes
+    // nothing anyone sees, and nothing else depends on it. Its placeholder (and any the page
+    // didn't send) forgets what it shows, so it is drawn whole once it is back on screen.
+    const plans: Plan[] = [];
+    const planned = new Set<number>();
+    for (const surface of frame.surfaces) {
+      const slot = this.slots.get(surface.id);
+      if (!slot) continue;
+      const plan = planSurface(surface, view, dpr);
+      if (isEmpty(plan.footprint) && isEmpty(plan.paint)) continue;
+      plans.push(plan);
+      planned.add(surface.id);
+    }
+    for (const [id, slot] of this.slots) if (!planned.has(id)) forget(slot);
+    plans.sort((a, b) => a.surface.rank - b.surface.rank || a.surface.id - b.surface.id);
     for (const plan of plans) {
       hash.begin();
       hashSurface(hash, plan.surface);
@@ -456,19 +462,41 @@ export class Renderer {
     }
     const dirty = plans.filter((plan) => {
       const slot = this.slots.get(plan.surface.id);
-      return slot && (slot.signatureLo !== plan.lo || slot.signatureHi !== plan.hi);
+      if (!slot) return false;
+      // Off screen but reading what is on it: it still shapes the plan, but has nothing to show.
+      if (isEmpty(plan.footprint)) {
+        forget(slot);
+        return false;
+      }
+      return slot.signatureLo !== plan.lo || slot.signatureHi !== plan.hi;
     });
     // The device px of each dirty placeholder that differ from what it shows: often much less
     // than all of it (a lens moving in a still bar; glass moving with its shadow unchanged), and
     // sometimes nothing (only its opacity changed, which CSS applies). Only that is drawn, sent
     // through the GL canvas and copied, which is what presenting costs in Gecko and WebKit.
     const regions = new Map<Plan, Box>();
+    const drawn: Plan[] = [];
     for (const plan of dirty) {
       const slot = this.slots.get(plan.surface.id);
-      if (slot) regions.set(plan, this.changedRegion(plan, slot));
+      if (!slot) continue;
+      const region = this.changedRegion(plan, slot);
+      if (isEmpty(region)) {
+        slot.signatureLo = plan.lo;
+        slot.signatureHi = plan.hi;
+        continue;
+      }
+      regions.set(plan, region);
+      drawn.push(plan);
     }
-    const drawn = dirty.filter((plan) => !isEmpty(regions.get(plan) ?? EMPTY));
     timings.surfaces = drawn.length;
+    // Nothing on screen changed: no GL work, no snapshot of the GL canvas, no placeholder commits.
+    if (!drawn.length) {
+      this.sweep(gpu, groups.length);
+      return timings;
+    }
+    gpu.painter.sync(this.list, this.atlas, this.list.clipVersion);
+    const byId = new Map(frame.surfaces.map((surface) => [surface.id, surface]));
+    gpu.painter.setFrame(offsets, this.ownerTable(byId, offsets));
     const spots = this.place(drawn, regions);
     // Used only when the dirty surfaces don't all fit the GL canvas at once (then spots is empty).
     const overflow = new Packer(this.canvas.width, this.canvas.height);
@@ -539,11 +567,6 @@ export class Renderer {
         const region = regions.get(plan);
         const slot = this.slots.get(plan.surface.id);
         if (!region || !slot) continue;
-        if (isEmpty(region)) {
-          slot.signatureLo = plan.lo;
-          slot.signatureHi = plan.hi;
-          continue;
-        }
         const target = level.layer.target;
         if (!target) continue;
         const width = region[2] - region[0];
@@ -1156,6 +1179,13 @@ function planSurface(surface: SurfaceFrame, view: Box, dpr: number): Plan {
     backdropLo: 0,
     backdropHi: 0,
   };
+}
+
+/** The placeholder shows nothing known: its next draw is whole. */
+function forget(slot: Slot): void {
+  slot.signatureLo = NaN;
+  slot.signatureHi = NaN;
+  slot.shown = null;
 }
 
 function rectBox(rect: { x: number; y: number; width: number; height: number }): Box {

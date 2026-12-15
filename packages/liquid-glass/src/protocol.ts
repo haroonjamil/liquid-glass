@@ -256,8 +256,14 @@ export interface FrameMessage {
   readonly viewport: { readonly width: number; readonly height: number; readonly dpr: number };
   /** Flat [scrollerId, dx, dy, ...]: how far each scroller has moved since capture. */
   readonly scroll: Float32Array;
+  /** The surfaces that can show or read something inside the viewport. */
   readonly surfaces: readonly SurfaceFrame[];
+  /** Where the other visible surfaces are, so items captured for them are anchored on time. */
+  readonly offscreen: readonly SurfacePlace[];
 }
+
+/** Where a surface is, without what it shows. */
+export type SurfacePlace = Pick<SurfaceFrame, "id" | "screen" | "size">;
 
 export type PageMessage =
   | {

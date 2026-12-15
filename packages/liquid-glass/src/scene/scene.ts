@@ -17,6 +17,7 @@ import type {
   Rgba,
   Shape,
   SurfaceFrame,
+  SurfacePlace,
 } from "../protocol";
 import type { Capture, CaptureHost } from "../capture";
 import { parseColor, resolveColor } from "../core/color";
@@ -53,6 +54,7 @@ import {
   isSurfaceVisible,
   opacityProduct,
   placeCanvas,
+  reachesViewport,
   resetSiblingStyles,
   siblingStyles,
 } from "./surface";
@@ -267,8 +269,11 @@ interface SurfaceRecord {
   size: { width: number; height: number };
   border: { left: number; top: number };
   screen: Rect;
+  /** NaN while unread: off screen it isn't needed (see `culled`). */
   opacity: number;
   visible: boolean;
+  /** Visible but off screen in the last frame: the worker wasn't told about it. */
+  culled: boolean;
   measured: boolean;
   material: Material | null;
   materialKey: string;
@@ -276,6 +281,8 @@ interface SurfaceRecord {
   reach: number;
   /** The reach per side, trimmed where it would make the page scroll further. */
   bleed: Bleed;
+  /** The bleed the canvas was last placed with: its box may reach the viewport with it. */
+  placedBleed: Bleed;
   host: CanvasHost;
   /** A sibling canvas's place in the containing block it shares with the surface. */
   offset: { left: number; top: number };
@@ -695,8 +702,10 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     if (!client || !capture || moving || activity.active || !capture.settled()) return false;
     // A canvas waiting to take a new size or place still changes on screen.
     for (const record of surfaces.values()) if (record.pendingGeometry) return false;
+    // Glass off screen hears nothing until it is back, and shows nothing meanwhile.
     for (const record of surfaces.values())
-      if (record.visible && adaptsOf(record) && record.adapt.shown === null) return false;
+      if (record.visible && !record.culled && adaptsOf(record) && record.adapt.shown === null)
+        return false;
     return true;
   };
 
@@ -837,7 +846,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       record.style = record.host === "sibling" ? style : null;
       record.offset = { left: element.offsetLeft, top: element.offsetTop };
     }
-    record.opacity = opacityProduct(element, opacities);
+    record.opacity = record.culled ? NaN : opacityProduct(element, opacities);
     const radii = resolvedRadii(record, style);
     if (sizeChanged || radii.some((r, i) => r !== record.radii[i])) {
       record.radii = radii;
@@ -999,8 +1008,8 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     // must sample where the surface is in this frame, not where it was when they started.
     const all = measureAll || stillMoving || activity.active;
     measureAll = false;
+    const opacities = new Map<Element, number>();
     telemetry.time(TelemetryCounter.measure, () => {
-      const opacities = new Map<Element, number>();
       for (const record of surfaces.values())
         if (all || !record.measured) measure(record, opacities);
     });
@@ -1075,6 +1084,12 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     lastScroll = scroll;
 
     const frames: SurfaceFrame[] = [];
+    const offscreen: SurfacePlace[] = [];
+    const viewport = {
+      width: window.innerWidth,
+      height: window.innerHeight,
+      dpr: window.devicePixelRatio || 1,
+    };
     const page = doc.documentElement;
     // Canvases reach past their surfaces; near the right or bottom edge of the page that would
     // make it scroll. When the page's overflow on an axis is no more than what canvases added
@@ -1123,6 +1138,32 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       }
       const bleed: Bleed = [reach, right, bottom, reach];
       if (bleed.some((value, index) => value !== record.bleed[index])) record.bleed = bleed;
+      // Off screen, the surface's canvas keeps its last picture and box, and the worker only
+      // hears where it is. Its enter, adapting and highlights above run on, so it is back on
+      // screen as it would have been. A canvas still taking a new box counts as on screen.
+      const canvasBleed = record.placedBleed;
+      record.culled =
+        record.pendingGeometry === null &&
+        !reachesViewport(
+          record.screen,
+          record.size,
+          [
+            Math.max(record.bleed[0], canvasBleed[0]),
+            Math.max(record.bleed[1], canvasBleed[1]),
+            Math.max(record.bleed[2], canvasBleed[2]),
+            Math.max(record.bleed[3], canvasBleed[3]),
+          ],
+          shapesOf(record),
+          surfaceMaterial.frost,
+          viewport,
+        );
+      if (record.culled) {
+        offscreen.push({ id: record.id, screen: record.screen, size: record.size });
+        continue;
+      }
+      if (Number.isNaN(record.opacity))
+        record.opacity = opacityProduct(record.element, opacities);
+      record.placedBleed = record.bleed;
       frames.push({
         id: record.id,
         rank: record.rank,
@@ -1196,13 +1237,10 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     client.frame({
       sequence,
       time: now,
-      viewport: {
-        width: window.innerWidth,
-        height: window.innerHeight,
-        dpr: window.devicePixelRatio || 1,
-      },
+      viewport,
       scroll,
       surfaces: frames,
+      offscreen,
     });
     // Layout writes only after everything was read and posted.
     for (const write of writes.splice(0)) write();
@@ -1391,11 +1429,13 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       screen: { x: 0, y: 0, width: 0, height: 0 },
       opacity: 1,
       visible: false,
+      culled: false,
       measured: false,
       material: null,
       materialKey: "",
       reach: 0,
       bleed: [0, 0, 0, 0],
+      placedBleed: [0, 0, 0, 0],
       host: "child",
       offset: { left: 0, top: 0 },
       style: null,

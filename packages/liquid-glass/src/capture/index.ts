@@ -509,25 +509,29 @@ export function createCapture(
   // Under glass
   // -------------------------------------------------------------------------------------------
 
-  let glass: { id: number; labelsInGlass: boolean; rect: Rect }[] | null = null;
-  function glassRects(): { id: number; labelsInGlass: boolean; rect: Rect }[] {
+  /** Every glass surface, and whether what it reaches meets the viewport, where it shows. */
+  let glass: { id: number; labelsInGlass: boolean; rect: Rect; onScreen: boolean }[] | null = null;
+  function glassRects(): { id: number; labelsInGlass: boolean; rect: Rect; onScreen: boolean }[] {
     if (glass) return glass;
     glass = [];
+    const viewport = { x: 0, y: 0, width: innerWidth, height: innerHeight };
     for (const surface of host.surfaces()) {
       if (!surface.isConnected) continue;
       const info = host.surfaceOf(surface);
       if (!info) continue;
       const r = surface.getBoundingClientRect();
-      if (r.width > 0 && r.height > 0)
-        glass.push({
-          id: info.id,
-          labelsInGlass: info.labelsInGlass,
-          rect: expand(
-            { x: r.left, y: r.top, width: r.width, height: r.height },
-            GLASS_MARGIN,
-            GLASS_MARGIN,
-          ),
-        });
+      if (r.width <= 0 || r.height <= 0) continue;
+      const rect = expand(
+        { x: r.left, y: r.top, width: r.width, height: r.height },
+        GLASS_MARGIN,
+        GLASS_MARGIN,
+      );
+      glass.push({
+        id: info.id,
+        labelsInGlass: info.labelsInGlass,
+        rect,
+        onScreen: intersects(rect, viewport),
+      });
     }
     return glass;
   }
@@ -554,9 +558,10 @@ export function createCapture(
     }
     const chain = frames.chain(scroller);
     const now = shift(rect, -chain.x, -chain.y);
+    // Glass off screen draws nothing: what is under it is captured once it is back, or when idle.
     return owner !== 0
-      ? list.some((g) => g.id !== owner && intersects(g.rect, now))
-      : list.some((g) => intersects(g.rect, now));
+      ? list.some((g) => g.onScreen && g.id !== owner && intersects(g.rect, now))
+      : list.some((g) => g.onScreen && intersects(g.rect, now));
   }
 
   // -------------------------------------------------------------------------------------------

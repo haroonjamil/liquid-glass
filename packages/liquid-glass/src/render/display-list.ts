@@ -1,5 +1,5 @@
 import type { Atlas } from "./atlas";
-import type { Clip, DisplayListPatch, Item, Rgba, Scroller, SurfaceFrame } from "../protocol";
+import type { Clip, DisplayListPatch, Item, Rgba, Scroller, SurfacePlace } from "../protocol";
 import { type Box, isEmpty } from "./rect";
 
 /** How many page changes are remembered by place; older ones count as touching everything. */
@@ -169,9 +169,9 @@ export class DisplayList {
    * capture coordinates less their base scroller's offset, so the anchor is taken in that space
    * too: where the surface is on screen, less how far its base scroller has moved by now.
    */
-  assignAnchors(surfaces: readonly SurfaceFrame[], offsets: Float32Array): void {
+  assignAnchors(surfaces: readonly SurfacePlace[], offsets: Float32Array): void {
     if (!this.waitingAnchor.size) return;
-    const bySurface = new Map<number, SurfaceFrame>();
+    const bySurface = new Map<number, SurfacePlace>();
     for (const surface of surfaces) bySurface.set(surface.id, surface);
     for (const key of this.waitingAnchor) {
       const item = this.items.get(key);
@@ -552,7 +552,7 @@ export class DisplayList {
   }
 }
 
-export function surfaceScale(surface: SurfaceFrame): [number, number] {
+export function surfaceScale(surface: SurfacePlace): [number, number] {
   const sx = surface.size.width > 0 ? surface.screen.width / surface.size.width : 1;
   const sy = surface.size.height > 0 ? surface.screen.height / surface.size.height : 1;
   return [sx || 1, sy || 1];

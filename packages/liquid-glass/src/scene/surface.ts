@@ -2,7 +2,7 @@
  * Reading a surface's box from the DOM, and the placeholder canvas it is drawn into.
  */
 
-import type { Radii } from "../protocol";
+import type { Radii, Rect, Shape } from "../protocol";
 import { fitRadii } from "../core/geometry";
 
 /** One CSS corner radius ("12px", "50%", "12px 8px") as a single circular radius. */
@@ -90,6 +90,48 @@ export function createSurfaceCanvas(element: HTMLElement): HTMLCanvasElement {
 }
 
 export type Bleed = readonly [top: number, right: number, bottom: number, left: number];
+
+/**
+ * Whether a surface can change anything inside the viewport: its canvas (border box and bleed)
+ * or what its shapes read, with the frost's reach, meets it. Never tighter than the renderer,
+ * which leaves out a surface only when both miss: this counts every shape, not only the ones
+ * drawn, the largest frost cell, and a pixel more.
+ */
+export function reachesViewport(
+  screen: Rect,
+  size: { readonly width: number; readonly height: number },
+  bleed: Bleed,
+  shapes: readonly Shape[],
+  frost: number,
+  viewport: { readonly width: number; readonly height: number },
+): boolean {
+  const kx = (size.width > 0 ? screen.width / size.width : 1) || 1;
+  const ky = (size.height > 0 ? screen.height / size.height : 1) || 1;
+  const [top, right, bottom, left] = bleed;
+  let x0 = -left;
+  let y0 = -top;
+  let x1 = size.width + right;
+  let y1 = size.height + bottom;
+  // The renderer rounds sigma to half a px and frosts 2.5 sigma, a cell and 2 px past the reads.
+  const sigma = frost >= 0.5 ? frost + 0.5 : 0;
+  const frostReach = sigma > 0 ? 2.5 * sigma + Math.max(4, sigma) + 2 : 0;
+  for (const { rect, magnify } of shapes) {
+    // Glass reads 4 px past a shape, and a lens that shrinks what it shows reads further.
+    const shrink = Math.max(magnify, 0.05);
+    const overshoot = shrink < 1 ? (1 / shrink - 1) * Math.max(rect.width, rect.height) * 0.5 : 0;
+    const margin = 4 + overshoot + frostReach;
+    x0 = Math.min(x0, rect.x - margin);
+    y0 = Math.min(y0, rect.y - margin);
+    x1 = Math.max(x1, rect.x + rect.width + margin);
+    y1 = Math.max(y1, rect.y + rect.height + margin);
+  }
+  return (
+    screen.x + x0 * kx - 1 < viewport.width &&
+    screen.x + x1 * kx + 1 > 0 &&
+    screen.y + y0 * ky - 1 < viewport.height &&
+    screen.y + y1 * ky + 1 > 0
+  );
+}
 
 /**
  * Where a surface's canvas lives.
