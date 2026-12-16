@@ -80,6 +80,13 @@ export interface CaptureHost {
    * null to read it from the DOM.
    */
   surfaceRect?(element: Element): Rect | null;
+  /**
+   * Running non-CSS animations from the host's shared `document.getAnimations()` scan, or null to
+   * scan `root` directly (for shadow-root or standalone captures).
+   */
+  scriptedAnimations?(): readonly Animation[] | null;
+  /** A scroller moved (including inside an open shadow root where window capture doesn't reach). */
+  onScrolled?(): void;
   /** A patch to post to the worker, with its ImageBitmaps in `transfer`. */
   send(patch: DisplayListPatch, transfer: Transferable[]): void;
   /** Something changed under glass: the scene should draw a frame. */
@@ -186,6 +193,7 @@ export function createCapture(
       if (observedShadows.has(shadowRoot)) return;
       observedShadows.add(shadowRoot);
       mutations.observe(shadowRoot, MUTATION_OPTIONS);
+      listen(shadowRoot, "scroll", onElementScroll);
     },
     watch: (element) => {
       if (watched.has(element)) return;
@@ -460,13 +468,16 @@ export function createCapture(
   // flush they need keeps the frames coming until they end.
   const scripted = new WeakSet<Animation>();
   function findScripted(): void {
-    if (typeof root.getAnimations !== "function") return;
-    for (const animation of root.getAnimations({ subtree: true })) {
+    const shared = host.scriptedAnimations ? host.scriptedAnimations() : null;
+    if (shared === null && typeof root.getAnimations !== "function") return;
+    const animations = shared ?? root.getAnimations({ subtree: true });
+    for (const animation of animations) {
       // CSS animations and transitions are tracked by their events.
       if ("animationName" in animation || "transitionProperty" in animation) continue;
       if (scripted.has(animation) || animation.playState !== "running") continue;
-      scripted.add(animation);
       const target = animation.effect instanceof KeyframeEffect ? animation.effect.target : null;
+      if (shared !== null && target && root !== document.body && !root.contains(target)) continue;
+      scripted.add(animation);
       if (!target || ignored(target)) continue;
       began(target);
       const done = () => ended(target);
@@ -503,9 +514,10 @@ export function createCapture(
   const scrolled = (state: ScrollerState) => {
     state.moved = true;
     for (const record of state.sticky) stickies.add(record);
-    host.requestFrame();
+    if (host.onScrolled) host.onScrolled();
+    else host.requestFrame();
   };
-  listen(root, "scroll", (event) => {
+  const onElementScroll = (event: Event) => {
     const target = event.target;
     if (target === document || target === document.documentElement || target === document.body)
       return;
@@ -515,9 +527,11 @@ export function createCapture(
     else if (walker.records.has(target) && mark(target, "deep")) {
       // Something that was not known to scroll did: capture it again as a scroller.
       forced.add(target);
-      host.requestFrame();
+      if (host.onScrolled) host.onScrolled();
+      else host.requestFrame();
     }
-  });
+  };
+  listen(root, "scroll", onElementScroll);
   const viewportScrolled = () => {
     const state = frames.scrollers.get(VIEWPORT);
     if (state) scrolled(state);

@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "vite-plus/test";
-import { createPacer } from "../src/scene/pacer";
+import { createPacer, loop } from "../src/scene/pacer";
 import { createTelemetry } from "../src/scene/telemetry";
 
 const saved = {
@@ -11,8 +11,8 @@ const saved = {
 
 afterEach(() => Object.assign(globalThis, saved));
 
-/** A display that runs at 60 Hz when told to. */
-function display() {
+/** A display that runs at `hz` (default 60 Hz) when told to. */
+function display(hz = 60) {
   let queued: FrameRequestCallback[] = [];
   // The pacer keeps time from performance.now() until a frame tells it otherwise.
   let now = performance.now();
@@ -30,7 +30,7 @@ function display() {
   });
   return (frames: number) => {
     for (let i = 0; i < frames; i++) {
-      now += 1000 / 60;
+      now += 1000 / hz;
       const due = queued;
       queued = [];
       for (const callback of due) callback(now);
@@ -99,5 +99,93 @@ test("drawNow posts immediately even within minFrameMs of the previous draw", ()
   owed = true;
   pacer.drawNow();
   expect(drawn).toBe(2);
+  pacer.destroy();
+});
+
+test("high-Hz display skips sub-minFrameMs wants() polls while active", () => {
+  const run = display(480);
+  let samples = 0;
+  let polls = 0;
+  let drawn = 0;
+  const pacer = createPacer({
+    gesture: false,
+    boost: null,
+    telemetry: createTelemetry({ enabled: false }),
+    sample() {
+      samples++;
+    },
+    wants() {
+      polls++;
+      return { draw: true, awake: true };
+    },
+    inFlight: () => 0,
+    draw() {
+      drawn++;
+      return true;
+    },
+    step() {},
+    park() {},
+  });
+  pacer.wake();
+
+  // 30 ticks at 480 Hz (~62.5 ms): every tick samples, but wants() only runs when a frame is due.
+  run(30);
+  expect(samples).toBe(30);
+  expect(polls).toBe(drawn);
+  expect(polls).toBeLessThanOrEqual(10);
+  expect(drawn).toBeGreaterThanOrEqual(8);
+  pacer.destroy();
+});
+
+test("high-Hz display skips sub-minFrameMs idle wants() polls, wakes immediately on wake(), and still parks", () => {
+  const run = display(480);
+  let owed = false;
+  let polls = 0;
+  let drawn = 0;
+  let parked = 0;
+  const pacer = createPacer({
+    gesture: false,
+    boost: null,
+    telemetry: createTelemetry({ enabled: false }),
+    sample() {},
+    wants() {
+      polls++;
+      return { draw: owed, awake: owed };
+    },
+    inFlight: () => 0,
+    draw() {
+      drawn++;
+      owed = false;
+      return true;
+    },
+    step() {},
+    park() {
+      parked++;
+    },
+  });
+  pacer.wake();
+
+  // First tick polls because wake() ran; the next two ticks (< minFrameMs) skip wants().
+  run(1);
+  expect(polls).toBe(1);
+  expect(drawn).toBe(0);
+
+  run(2);
+  expect(polls).toBe(1);
+
+  // Calling wake() during idle forces the very next tick to poll even within minFrameMs.
+  owed = true;
+  pacer.wake();
+  run(1);
+  expect(polls).toBe(2);
+  expect(drawn).toBe(1);
+
+  // Coast past parkAfterMs at 480 Hz: idle ticks stay throttled and the loop still parks on time.
+  const ticksToPark = Math.ceil(((loop.parkAfterMs + 40) / 1000) * 480);
+  const pollsBeforeIdle = polls;
+  run(ticksToPark);
+  expect(pacer.running).toBe(false);
+  expect(parked).toBe(1);
+  expect(polls - pollsBeforeIdle).toBeLessThan(ticksToPark / 2);
   pacer.destroy();
 });

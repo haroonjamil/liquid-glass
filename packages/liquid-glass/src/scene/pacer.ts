@@ -82,7 +82,9 @@ export function createPacer(options: PacerOptions): Pacer {
   let activeAt = 0;
   let lastDrawAt = -Infinity;
   let lastStepAt = performance.now();
+  let lastPollAt = -Infinity;
   let wanted = false;
+  let woken = false;
   // The empty rAF loop on iOS: vsync phase and boost pacing.
   const vsync = { active: false, pinned: false, frame: 0, at: 0, hold: 0 };
 
@@ -136,6 +138,24 @@ export function createPacer(options: PacerOptions): Pacer {
     // than 6.25 ms and skip a frame. The timestamps are a whole display frame apart.
     const now = vsyncAt ?? performance.now();
     options.sample(now);
+    if (!immediate) {
+      if (wanted && now - lastDrawAt < minFrameMs && now - lastStepAt < minFrameMs) {
+        schedule();
+        return;
+      }
+      if (
+        !wanted &&
+        !woken &&
+        now - lastPollAt < minFrameMs &&
+        now - activeAt <= loop.parkAfterMs
+      ) {
+        lastStepAt = now;
+        schedule();
+        return;
+      }
+    }
+    woken = false;
+    lastPollAt = now;
     const { draw: wants, awake } = options.wants(now);
     const dt = Math.min(Math.max(0, now - lastStepAt) / 1000, loop.stepCapFrames / loop.displayHz);
     if (
@@ -209,6 +229,7 @@ export function createPacer(options: PacerOptions): Pacer {
       if (frame) cancelAnimationFrame(frame);
       frame = 0;
       activeAt = performance.now();
+      woken = true;
       startVsync();
       running = true;
       tick(undefined, true);
@@ -216,6 +237,7 @@ export function createPacer(options: PacerOptions): Pacer {
     wake() {
       if (destroyed || document.visibilityState === "hidden") return;
       activeAt = performance.now();
+      woken = true;
       startVsync();
       if (running) return;
       // Parked time is not motion time, and no gap spans it.

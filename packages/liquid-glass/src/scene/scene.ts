@@ -584,6 +584,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
   let lastViewportHeight = window.innerHeight;
   let touching = false;
   let lastScrollAt = -Infinity;
+  let lastScrollPollAt = -Infinity;
   let lastScroll: Float32Array = new Float32Array(0);
   /** `wants` skipped comparing scroll offsets because a full frame was coming anyway. */
   let scrollUnchecked = false;
@@ -636,6 +637,12 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       if (!rectsLive) return null;
       const record = element instanceof HTMLElement ? surfaces.get(element) : undefined;
       return record?.visible && record.screenToken === measureToken ? record.screen : null;
+    },
+    scriptedAnimations: () => (root.getRootNode() === doc ? activity.scriptedAnimations() : null),
+    onScrolled() {
+      lastScrollAt = performance.now();
+      measureAll = true;
+      scene.requestFrame();
     },
     send(patch, transfer) {
       if (client) client.display(patch, transfer);
@@ -758,16 +765,29 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       for (const read of samplers) read();
     },
     wants(now) {
-      // The scroll offsets are read every tick: on iOS scroll events arrive late in a fling.
-      // A frame that is coming anyway and measures everything learns nothing from them here;
-      // `draw` notes the scroll itself.
-      if ((dirty || moving) && measureAll) scrollUnchecked = true;
-      else if (capture?.scrolledFrom(lastScroll)) {
-        dirty = true;
-        measureAll = true;
-        lastScrollAt = now;
+      // The scroll offsets are read every tick on iOS (scroll events arrive late in a fling) and
+      // during a scroll coast, and periodically while idle as a fallback. A frame that is coming
+      // anyway and measures everything learns nothing from them here; `draw` notes the scroll itself.
+      const knownActive = activity.peek();
+      if ((dirty || moving || knownActive) && (measureAll || moving || knownActive)) {
+        scrollUnchecked = true;
+      } else if (
+        gesture ||
+        touching ||
+        now - lastScrollAt < coastMs ||
+        now - lastScrollPollAt >= 80
+      ) {
+        lastScrollPollAt = now;
+        scrollUnchecked = false;
+        if (capture?.scrolledFrom(lastScroll)) {
+          dirty = true;
+          measureAll = true;
+          lastScrollAt = now;
+        }
+      } else {
+        scrollUnchecked = true;
       }
-      const draw = dirty || moving || activity.active;
+      const draw = dirty || moving || knownActive || activity.check(true);
       return { draw, awake: draw || touching || now - lastScrollAt < coastMs };
     },
     inFlight: () => client?.inFlight() ?? 0,
@@ -892,6 +912,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       }
     }
     if (!relevant) return;
+    activity.hint();
     if (restyled) for (const surface of surfaces.values()) surface.styleDirty = true;
     measureAll = true;
     scene.requestFrame();
@@ -1200,6 +1221,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
         if (!record.measured) measure(record, initialOpacities);
     }
     // Motion first: callbacks may write styles that the measurement then reads.
+    const wasMoving = moving;
     const stillMoving = stepMotion(now, dt);
     dirty = false;
     // Before the engine has loaded, motion still runs; there is just nothing to draw with yet.
@@ -1222,7 +1244,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     // Motion moves elements too, so a frame with motion measures everything.
     // So do CSS animations and transitions that move surfaces (a popup scaling in): the glass
     // must sample where the surface is in this frame, not where it was when they started.
-    const all = measureAll || stillMoving || activity.active;
+    const all = measureAll || wasMoving || stillMoving || activity.peek() || activity.active;
     measureAll = false;
     const opacities = new Map<Element, number>();
     measureToken += 1;
@@ -1320,8 +1342,15 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     }
     telemetry.mark("liquid-glass:first-capture");
     const scroll = capture.scrollDeltas();
+    lastScrollPollAt = now;
     // `wants` may have left the check to this frame (see there).
-    if (scrollUnchecked && !sameFloats(scroll, lastScroll)) lastScrollAt = now;
+    if (scrollUnchecked && !sameFloats(scroll, lastScroll)) {
+      lastScrollAt = now;
+      if (!all) {
+        measureAll = true;
+        scene.requestFrame();
+      }
+    }
     scrollUnchecked = false;
     lastScroll = scroll;
 
@@ -1808,7 +1837,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       pacer.wake();
     },
     get layoutChanged() {
-      return measureAll || moving || activity.active;
+      return measureAll || moving || activity.peek();
     },
     drawn() {
       if (destroyed || error) return Promise.resolve();
