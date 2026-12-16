@@ -42,12 +42,10 @@ interface Member {
   readonly layers: Map<string, readonly Shape[]>;
   /** The element's size as last read, replaced only when it changes. */
   size: { readonly width: number; readonly height: number };
-  /**
-   * Its corners at `size`, kept until the size, its options or its own attributes change, as
-   * the scene keeps a surface's CSS corners.
-   */
+  /** Live computed style so ancestor/theme/media-query corner changes are always noticed. */
+  style: CSSStyleDeclaration | null;
+  radiiKey: string;
   radii: Radii | null;
-  readonly attributes: MutationObserver;
 }
 
 /** A member's size now: the same object while it doesn't change. */
@@ -140,10 +138,16 @@ export function GlassGroup({
     (member: Member): Radii => {
       const size = sizeOf(member);
       if (!engine) return [0, 0, 0, 0];
-      member.radii ??=
-        member.options.radius !== undefined && member.options.radius !== null
-          ? engine.resolveRadii(member.options.radius, size)
-          : engine.computedRadii(getComputedStyle(member.element), size.width, size.height);
+      if (member.options.radius !== undefined && member.options.radius !== null) {
+        member.radii ??= engine.resolveRadii(member.options.radius, size);
+        return member.radii;
+      }
+      const style = (member.style ??= getComputedStyle(member.element));
+      const key = `${style.borderTopLeftRadius}|${style.borderTopRightRadius}|${style.borderBottomRightRadius}|${style.borderBottomLeftRadius}`;
+      if (!member.radii || member.radiiKey !== key) {
+        member.radiiKey = key;
+        member.radii = engine.computedRadii(style, size.width, size.height);
+      }
       return member.radii;
     },
     [engine],
@@ -238,14 +242,10 @@ export function GlassGroup({
           options,
           layers: new Map(),
           size: { width: 0, height: 0 },
+          style: null,
+          radiiKey: "",
           radii: null,
-          // A class or style change may change its corners (the library's own attributes don't).
-          attributes: new MutationObserver((records) => {
-            if (records.some((record) => !record.attributeName?.startsWith("data-lg-")))
-              member.radii = null;
-          }),
         };
-        member.attributes.observe(memberElement, { attributes: true });
         members.current.set(member.id, member);
         const handle: GlassSurfaceHandle = {
           id: -member.id,
@@ -276,7 +276,6 @@ export function GlassGroup({
             push();
           },
           remove() {
-            member.attributes.disconnect();
             members.current.delete(member.id);
             push();
           },

@@ -1376,7 +1376,6 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
         }
         continue;
       }
-      if (record.enterFrom === 0) record.enterFrom = sequence + 1;
       let surfaceMaterial = materialOf(record);
       if (specularOf(record)) {
         const s = record.screen;
@@ -1416,9 +1415,10 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       }
       const bleed: Bleed = [reach, right, bottom, reach];
       if (bleed.some((value, index) => value !== record.bleed[index])) record.bleed = bleed;
-      // Off screen, the surface's canvas keeps its last picture and box, and the worker only
-      // hears where it is. Its enter, adapting and highlights above run on, so it is back on
-      // screen as it would have been. A canvas still taking a new box counts as on screen.
+      // Off screen, child canvases keep their last picture and box while sibling canvases hide so
+      // a jumped off-screen surface never leaves stale glass at its old box. The worker only hears
+      // where the surface is; enter and label handoff wait until it first reaches the viewport. A
+      // canvas still taking a new box counts as on screen.
       const canvasBleed = record.placedBleed;
       record.culled =
         record.pendingGeometry === null &&
@@ -1436,9 +1436,16 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
           viewport,
         );
       if (record.culled) {
+        // A sibling canvas copies its surface's transform explicitly; hiding it while culled
+        // prevents a jumped off-screen surface from leaving stale glass behind at its old box.
+        if (record.host === "sibling" && record.canvas.style.display !== "none") {
+          writes.push(() => (record.canvas.style.display = "none"));
+          record.placed = null;
+        }
         offscreen.push({ id: record.id, screen: record.screen, size: record.size });
         continue;
       }
+      if (record.enterFrom === 0) record.enterFrom = sequence + 1;
       if (Number.isNaN(record.opacity))
         record.opacity = opacityProduct(record.element, opacities);
       record.placedBleed = record.bleed;
@@ -1517,7 +1524,12 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
 
     sequence += 1;
     for (const record of surfaces.values())
-      if (record.visible && record.options.labelsInGlass && record.labelsFrom === 0)
+      if (
+        record.visible &&
+        !record.culled &&
+        record.options.labelsInGlass &&
+        record.labelsFrom === 0
+      )
         record.labelsFrom = sequence;
     client.frame({
       sequence,

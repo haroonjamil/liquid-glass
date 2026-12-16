@@ -196,12 +196,8 @@ test("check(true) throttles to IDLE_SCAN_MS until hint() or input bypasses it", 
   expect(activity.check(true)).toBe(false);
   expect(env.scanCount).toBe(1);
 
-  // Within IDLE_SCAN_MS (even past SCAN_EVERY_MS), idle checks do not re-scan.
-  env.advance(SCAN_EVERY_MS + 4);
-  expect(activity.check(true)).toBe(false);
-  expect(env.scanCount).toBe(1);
-
-  env.advance(IDLE_SCAN_MS - SCAN_EVERY_MS - 5);
+  // Within IDLE_SCAN_MS, idle checks do not re-scan.
+  env.advance(IDLE_SCAN_MS - 1);
   expect(activity.check(true)).toBe(false);
   expect(env.scanCount).toBe(1);
 

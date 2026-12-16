@@ -5,9 +5,9 @@
  *
  * CSS transitions and animations announce themselves with events. Animations started from
  * script (`element.animate()`, and libraries built on it) don't, so they are looked up with
- * `document.getAnimations()`: at most once per 16 ms while active (or 64 ms while idle without
- * input or DOM mutations), and immediately on the next frame after press, click, key, or DOM
- * mutation. The same scan also feeds the page capture so `getAnimations()` runs at most once.
+ * `document.getAnimations()`: at most once per 16 ms while the loop runs, and immediately on the
+ * next frame after press, click, key, or DOM mutation. The same scan also feeds the page capture
+ * so `getAnimations()` runs at most once.
  *
  * Animations inside a surface don't move it; the capture handles what they repaint.
  */
@@ -32,7 +32,7 @@ export interface Activity {
 /** Script animations are looked up at most this often (ms) while active. */
 export const SCAN_EVERY_MS = 16;
 /** Script animations are looked up at most this often (ms) while idle without input or mutations. */
-export const IDLE_SCAN_MS = 64;
+export const IDLE_SCAN_MS = 16;
 
 export function createActivity(doc: Document, onChange: () => void): Activity {
   const running = new Map<Element, Set<string>>();
