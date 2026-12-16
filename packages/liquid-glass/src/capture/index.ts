@@ -76,8 +76,8 @@ export interface CaptureHost {
    */
   surfaces(): Iterable<Element>;
   /**
-   * A surface's border box on screen as the host measured it with nothing written since, or
-   * null to read it from the DOM.
+   * A surface's border box on screen as the host measured it with nothing written since (a
+   * zero-size rect when the surface is hidden), or null to read it from the DOM.
    */
   surfaceRect?(element: Element): Rect | null;
   /**
@@ -173,6 +173,8 @@ export function createCapture(
   const dirty = new Map<Element, Mode>();
   /** Dirty elements that must be captured before the next frame whatever they are under. */
   const forced = new Set<Element>();
+  /** Dirty elements whose animation just ended, checked under glass at the next flush. */
+  const endedPending = new Set<Element>();
   /** Elements with a CSS transition or animation running. */
   const animating = new Set<Element>();
   const stickies = new Set<ElementRecord>();
@@ -452,8 +454,7 @@ export function createCapture(
     if (!target || !animating.delete(target)) return;
     const marked = mark(target, "deep");
     if (marked) {
-      glass = null;
-      if (underGlass(marked)) forced.add(marked);
+      endedPending.add(marked);
       schedule();
       host.requestFrame();
     }
@@ -791,6 +792,7 @@ export function createCapture(
     const entries = [...dirty];
     dirty.clear();
     forced.clear();
+    endedPending.clear();
     const reculls: ScrollerState[] = [];
     for (const state of frames.scrollers.values()) {
       if (!state.moved) continue;
@@ -852,6 +854,7 @@ export function createCapture(
       dirty.delete(element);
       forced.delete(element);
     }
+    endedPending.clear();
     const reculls: ScrollerState[] = [];
     let later = false;
     for (const state of frames.scrollers.values()) {
@@ -894,7 +897,8 @@ export function createCapture(
     flush,
     addSource: (element) => sources.add(element),
     scrollerOf: (element) => frames.scrollerFor(element)?.id ?? null,
-    settled: () => walker.records.has(root) && forced.size === 0 && !store.busy,
+    settled: () =>
+      walker.records.has(root) && forced.size === 0 && endedPending.size === 0 && !store.busy,
     destroy() {
       if (destroyed) return;
       destroyed = true;
@@ -907,6 +911,7 @@ export function createCapture(
       store.dispose();
       dirty.clear();
       forced.clear();
+      endedPending.clear();
       animating.clear();
       stickies.clear();
       movedCulled.clear();

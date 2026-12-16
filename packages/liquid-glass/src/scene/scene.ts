@@ -288,8 +288,6 @@ interface SurfaceRecord {
   styleDirty: boolean;
   /** The nearest surface element above it, as of the last ranking (see `ranksDirty`). */
   surfaceParent: SurfaceRecord | null;
-  /** The frame (see `measureToken`) whose read pass measured `screen`, if any. */
-  screenToken: number;
   radii: Radii;
   size: { width: number; height: number };
   border: { left: number; top: number };
@@ -378,6 +376,9 @@ const sameMirror = (
     a.transformOrigin === b.transformOrigin &&
     a.opacity === b.opacity &&
     a.visibility === b.visibility);
+
+/** Zero-size rect handed to capture for hidden surfaces so it skips them without reading DOM. */
+const HIDDEN_RECT: Rect = { x: 0, y: 0, width: 0, height: 0 };
 
 /** Opacity is read before the capture's flush unless the surface is this far off screen (px). */
 const OPACITY_DEFER_PX = 300;
@@ -575,8 +576,6 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
   /** Something adaptive grouping reads changed other than a measurement (options, appearance). */
   let groupsDirty = true;
   let moving = false;
-  /** Counts read passes; a surface measured in the current one has it as `screenToken`. */
-  let measureToken = 0;
   /** From the read pass to the end of the capture's flush: measured rects are still current. */
   let rectsLive = false;
   /** The viewport as of the last frame, for the cheap off-screen test in `measure`. */
@@ -636,7 +635,9 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     surfaceRect(element) {
       if (!rectsLive) return null;
       const record = element instanceof HTMLElement ? surfaces.get(element) : undefined;
-      return record?.visible && record.screenToken === measureToken ? record.screen : null;
+      if (!record) return null;
+      if (!record.visible) return HIDDEN_RECT;
+      return record.measured ? record.screen : null;
     },
     scriptedAnimations: () => (root.getRootNode() === doc ? activity.scriptedAnimations() : null),
     onScrolled() {
@@ -766,17 +767,12 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     },
     wants(now) {
       // The scroll offsets are read every tick on iOS (scroll events arrive late in a fling) and
-      // during a scroll coast, and periodically while idle as a fallback. A frame that is coming
+      // while touching, and periodically while idle as a fallback. A frame that is coming
       // anyway and measures everything learns nothing from them here; `draw` notes the scroll itself.
       const knownActive = activity.peek();
       if ((dirty || moving || knownActive) && (measureAll || moving || knownActive)) {
         scrollUnchecked = true;
-      } else if (
-        gesture ||
-        touching ||
-        now - lastScrollAt < coastMs ||
-        now - lastScrollPollAt >= 80
-      ) {
+      } else if (gesture || touching || now - lastScrollPollAt >= 80) {
         lastScrollPollAt = now;
         scrollUnchecked = false;
         if (capture?.scrolledFrom(lastScroll)) {
@@ -1014,7 +1010,6 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     if (border.left !== element.clientLeft || border.top !== element.clientTop)
       record.border = { left: element.clientLeft, top: element.clientTop };
     record.screen = fromDomRect(element.getBoundingClientRect());
-    record.screenToken = measureToken;
     // Where the canvas lives follows the surface's position and overflow.
     if (record.styleDirty || record.host === "sibling") {
       record.styleDirty = false;
@@ -1247,7 +1242,6 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     const all = measureAll || wasMoving || stillMoving || activity.peek() || activity.active;
     measureAll = false;
     const opacities = new Map<Element, number>();
-    measureToken += 1;
     let measuredAny = false;
     telemetry.time(TelemetryCounter.measure, () => {
       for (const record of surfaces.values()) {
@@ -1725,7 +1719,6 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       cssRadii: null,
       styleDirty: true,
       surfaceParent: null,
-      screenToken: 0,
       radii: capsuleRadii({ width: 0, height: 0 }),
       size: { width: 0, height: 0 },
       border: { left: 0, top: 0 },
