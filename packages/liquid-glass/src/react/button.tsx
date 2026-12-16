@@ -9,7 +9,6 @@ import {
   pointIn,
   prefersReducedMotion,
   useGlassEngine,
-  useGlassScene,
   useGlassSurface,
   useMergedRef,
   useSurfaceMotion,
@@ -62,7 +61,6 @@ export function GlassButton({
   onBlur,
   ...props
 }: GlassButtonProps) {
-  const scene = useGlassScene();
   const engine = useGlassEngine();
   const {
     ref: surfaceRef,
@@ -93,24 +91,30 @@ export function GlassButton({
   );
   const pointer = useRef<number | null>(null);
 
-  useSurfaceMotion(surface, "press", (_now, dt, s) => {
-    if (!machine || !engine) return { shapes: [], moving: false };
-    machine.size(s.size.width, s.size.height);
-    const frame = machine.advance(dt);
-    pressGrowth.set(s.element, frame.scale);
-    const resting = !frame.moving && !machine.pressed && frame.light === 0 && frame.scale === 1;
-    return { shapes: resting ? [] : engine.pressShapes(frame, s.radii), moving: frame.moving };
-  });
+  // Still, the button sleeps until a press, a pointer move or a new size wakes it.
+  const wake = useSurfaceMotion(
+    surface,
+    "press",
+    (_now, dt, s) => {
+      if (!machine || !engine) return { shapes: [], moving: false };
+      machine.size(s.size.width, s.size.height);
+      const frame = machine.advance(dt);
+      pressGrowth.set(s.element, frame.scale);
+      const resting = !frame.moving && !machine.pressed && frame.light === 0 && frame.scale === 1;
+      return { shapes: resting ? [] : engine.pressShapes(frame, s.radii), moving: frame.moving };
+    },
+    "still",
+  );
 
   const start = () => {
     if (props.disabled || !machine) return;
     machine.press();
-    scene?.requestFrame();
+    wake();
   };
   const end = () => {
     pointer.current = null;
     machine?.release();
-    scene?.requestFrame();
+    wake();
   };
 
   return (
@@ -128,7 +132,7 @@ export function GlassButton({
       onPointerMove={chain((event: PointerEvent<HTMLButtonElement>) => {
         if (event.pointerId !== pointer.current || !element || !machine) return;
         machine.move(pointIn(event, element));
-        scene?.requestFrame();
+        wake();
       }, onPointerMove)}
       onPointerUp={chain((event: PointerEvent<HTMLButtonElement>) => {
         if (event.pointerId === pointer.current) end();

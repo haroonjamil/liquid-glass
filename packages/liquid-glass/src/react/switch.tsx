@@ -6,10 +6,11 @@ import type {
   MouseEvent,
   PointerEvent,
 } from "react";
-import type { Appearance, MaterialKind, Shape } from "../protocol";
+import type { Appearance, MaterialKind } from "../protocol";
 import type { SwitchMachine } from "../motion/switch";
 import {
   chain,
+  fitFace,
   pointIn,
   prefersReducedMotion,
   useControllable,
@@ -108,6 +109,40 @@ export function GlassSwitch({
   const clickHandled = useRef(false);
   const applied = useRef({ offset: NaN, face: NaN, on: checked, lit: 0 });
 
+  // At rest the thumb sleeps; input, layout and new props wake it.
+  const wake = useSurfaceMotion(
+    surface,
+    "thumb",
+    (now, dt, s) => {
+      if (!machine || !engine) return { shapes: [], moving: false };
+      const frame = machine.advance(dt, now);
+      // The thumb and its face are real DOM: move them here, before the scene measures.
+      if (thumb && frame.offset !== applied.current.offset) {
+        applied.current.offset = frame.offset;
+        thumb.style.translate = `${frame.offset}px 0`;
+      }
+      const faceOpacity = 1 - frame.progress;
+      if (face.current && faceOpacity !== applied.current.face) {
+        applied.current.face = faceOpacity;
+        face.current.style.opacity = String(faceOpacity);
+      }
+      // The track brightens by a tenth while the thumb is held.
+      const lit = Math.round(frame.progress * 100) / 100;
+      if (root && lit !== applied.current.lit) {
+        applied.current.lit = lit;
+        root.style.setProperty("--lg-switch-held", String(lit));
+      }
+      if (root && frame.on !== applied.current.on) {
+        applied.current.on = frame.on;
+        root.toggleAttribute("data-lg-on", frame.on);
+      }
+      const shapes = engine.thumbShapes(s.size, frame);
+      fitFace(face.current, s.size, shapes);
+      return { shapes, moving: frame.moving };
+    },
+    "still",
+  );
+
   // Thumb travel from the switch's own layout (its CSS sizes), in either writing direction.
   const measure = () => {
     if (!root || !thumb) return null;
@@ -132,13 +167,13 @@ export function GlassSwitch({
     layout();
     const resize = new ResizeObserver(() => {
       layout();
-      scene?.requestFrame();
+      wake();
     });
     resize.observe(root);
     return () => resize.disconnect();
     // `layout` reads only refs and stable values.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [root, thumb, scene, machine]);
+  }, [root, thumb, wake, machine]);
 
   // Until the engine (and the machine) arrives, the thumb still sits on its side.
   useLayoutEffect(() => {
@@ -153,47 +188,19 @@ export function GlassSwitch({
   useLayoutEffect(() => {
     if (!machine) return;
     machine.setChecked(checked);
-    scene?.requestFrame();
-  }, [checked, machine, scene]);
-
-  useSurfaceMotion(surface, "thumb", (now, dt, s) => {
-    if (!machine || !engine) return { shapes: [], moving: false };
-    const frame = machine.advance(dt, now);
-    // The thumb and its face are real DOM: move them here, before the scene measures.
-    if (thumb && frame.offset !== applied.current.offset) {
-      applied.current.offset = frame.offset;
-      thumb.style.translate = `${frame.offset}px 0`;
-    }
-    const faceOpacity = 1 - frame.progress;
-    if (face.current && faceOpacity !== applied.current.face) {
-      applied.current.face = faceOpacity;
-      face.current.style.opacity = String(faceOpacity);
-    }
-    // The track brightens by a tenth while the thumb is held.
-    const lit = Math.round(frame.progress * 100) / 100;
-    if (root && lit !== applied.current.lit) {
-      applied.current.lit = lit;
-      root.style.setProperty("--lg-switch-held", String(lit));
-    }
-    if (root && frame.on !== applied.current.on) {
-      applied.current.on = frame.on;
-      root.toggleAttribute("data-lg-on", frame.on);
-    }
-    const shapes = engine.thumbShapes(s.size, frame);
-    fitFace(face.current, s.size, shapes);
-    return { shapes, moving: frame.moving };
-  });
+    wake();
+  }, [checked, machine, wake]);
 
   const press = (x: number) => {
     if (disabled || !machine) return false;
     layout();
     machine.press(x, performance.now());
-    scene?.requestFrame();
+    wake();
     return true;
   };
   const drag = (x: number) => {
     machine?.drag(x);
-    scene?.requestFrame();
+    wake();
   };
   const release = (commit: boolean) => {
     if (!machine) return;
@@ -203,7 +210,7 @@ export function GlassSwitch({
     setTimeout(() => {
       clickHandled.current = false;
     }, 0);
-    scene?.requestFrame();
+    wake();
   };
 
   const padded = useDragPad(
@@ -269,7 +276,7 @@ export function GlassSwitch({
           ) {
             layout();
             machine.press(0, performance.now());
-            scene?.requestFrame();
+            wake();
           }
         }, onKeyDown)}
         onKeyUp={chain((event: KeyboardEvent<HTMLButtonElement>) => {
@@ -279,13 +286,13 @@ export function GlassSwitch({
             pointer.current === null
           ) {
             machine.release(false, performance.now());
-            scene?.requestFrame();
+            wake();
           }
         }, onKeyUp)}
         onBlur={chain(() => {
           if (machine?.pressed && pointer.current === null) {
             machine.release(false, performance.now());
-            scene?.requestFrame();
+            wake();
           }
         }, onBlur)}
       >
@@ -296,21 +303,4 @@ export function GlassSwitch({
       {name !== undefined && checked && <input type="hidden" name={name} value={value} />}
     </>
   );
-}
-
-/**
- * The knob grows with the lens while it fades, as the library's thumbs always did, so a small
- * knob never shows inside a bigger lens.
- */
-function fitFace(
-  face: HTMLElement | null,
-  size: { width: number; height: number },
-  shapes: Shape[],
-) {
-  if (!face) return;
-  const rect = shapes[0]?.rect;
-  const inset = rect
-    ? `${rect.y}px ${size.width - rect.x - rect.width}px ${size.height - rect.y - rect.height}px ${rect.x}px`
-    : "0px";
-  if (face.style.inset !== inset) face.style.inset = inset;
 }

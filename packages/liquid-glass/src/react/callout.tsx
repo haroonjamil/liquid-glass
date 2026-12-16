@@ -79,26 +79,32 @@ export function GlassCallout({
   const scene = useGlassScene();
   useLayoutEffect(() => scene?.requestFrame(), [scene, pointAt]);
 
-  // Both parts share a field so the rim runs continuously around the tip. The tip is placed each
-  // frame the glass draws, so it follows the panel as it moves, flips and scales in.
-  useSurfaceMotion(surface, "callout", (_now, _dt, s) => {
-    const { width: w, height: h } = s.size;
-    const body: Shape = {
-      role: "body",
-      rect: { x: 0, y: 0, width: w, height: h },
-      radii: s.radii,
-      lift: 0,
-      magnify: 1,
-      alpha: 1,
-      merge: 18,
-      tint: null,
-      light: 0,
-    };
-    const tip =
-      pointAt?.isConnected && element ? tipRect(s.size, radius, rectIn(pointAt, element)) : null;
-    if (!tip) return { shapes: [body], moving: false };
-    return { shapes: [body, { ...body, rect: tip, radii: [5, 5, 5, 5] }], moving: false };
-  });
+  // Both parts share a field so the rim runs continuously around the tip. The tip is placed again
+  // each frame the layout may have moved, so it follows the panel as it moves, flips and scales
+  // in; otherwise it stays where it is.
+  useSurfaceMotion(
+    surface,
+    "callout",
+    (_now, _dt, s) => {
+      const { width: w, height: h } = s.size;
+      const body: Shape = {
+        role: "body",
+        rect: { x: 0, y: 0, width: w, height: h },
+        radii: s.radii,
+        lift: 0,
+        magnify: 1,
+        alpha: 1,
+        merge: 18,
+        tint: null,
+        light: 0,
+      };
+      const tip =
+        pointAt?.isConnected && element ? tipRect(s.size, radius, rectIn(pointAt, element)) : null;
+      if (!tip) return { shapes: [body], moving: false };
+      return { shapes: [body, { ...body, rect: tip, radii: [5, 5, 5, 5] }], moving: false };
+    },
+    "layout",
+  );
 
   return (
     <div {...rest} ref={merged}>

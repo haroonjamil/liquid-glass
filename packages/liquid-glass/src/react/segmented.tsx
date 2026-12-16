@@ -145,6 +145,27 @@ export function GlassSegmented({
     valueRef.current = value;
   }, [value]);
 
+  // Still, the lens sleeps until input, a new layout or new props wake it.
+  const wake = useSurfaceMotion(
+    surface,
+    "lens",
+    (now, dt) => {
+      const machine = machineRef.current;
+      const layout = layoutRef.current?.layout;
+      if (!machine || !layout || !engine) return { shapes: [], moving: false };
+      const frame = machine.advance(dt, now);
+      return {
+        shapes: engine.lensShapes(frame, {
+          bar: radius,
+          segment: segmentRadius ?? null,
+          restBar: layout.bar,
+        }),
+        moving: frame.moving,
+      };
+    },
+    "still",
+  );
+
   const measure = useCallback((): { layout: LensLayout; values: string[] } | null => {
     if (!bar) return null;
     const items = [...bar.querySelectorAll<HTMLButtonElement>(segmentSelector)].filter(
@@ -188,9 +209,9 @@ export function GlassSegmented({
       setLensHeight(Math.ceil(lens));
       setOverhang(Math.ceil(Math.max(0, (lens * 1.072 - barHeight) / 2, pill / 3) + 2));
     }
-    scene?.requestFrame();
+    wake();
     return machineRef.current;
-  }, [measure, scene, engine, floating]);
+  }, [measure, wake, engine, floating]);
 
   // Layout: on mount, on resize of the bar or any segment, and when segments come and go.
   useLayoutEffect(() => {
@@ -227,24 +248,9 @@ export function GlassSegmented({
     const index = values.indexOf(value ?? "");
     if (index >= 0 && index !== machine.selected) {
       machine.select(index);
-      scene?.requestFrame();
+      wake();
     }
-  }, [value, scene]);
-
-  useSurfaceMotion(surface, "lens", (now, dt) => {
-    const machine = machineRef.current;
-    const layout = layoutRef.current?.layout;
-    if (!machine || !layout || !engine) return { shapes: [], moving: false };
-    const frame = machine.advance(dt, now);
-    return {
-      shapes: engine.lensShapes(frame, {
-        bar: radius,
-        segment: segmentRadius ?? null,
-        restBar: layout.bar,
-      }),
-      moving: frame.moving,
-    };
-  });
+  }, [value, wake]);
 
   const commitIndex = (index: number) => {
     const next = layoutRef.current?.values[index];
@@ -277,12 +283,12 @@ export function GlassSegmented({
     const index = segmentAt(point);
     if (!machine || index === null) return false;
     machine.press(index, point);
-    scene?.requestFrame();
+    wake();
     return true;
   };
   const move = (point: { x: number; y: number }) => {
     machineRef.current?.move(point);
-    scene?.requestFrame();
+    wake();
   };
   const release = (commit: boolean) => {
     const machine = machineRef.current;
@@ -296,7 +302,7 @@ export function GlassSegmented({
         clickHandled.current = false;
       }, 0);
     }
-    scene?.requestFrame();
+    wake();
   };
 
   const padded = useDragPad(scene, bar, { down: press, move, up: release }, !disabled);

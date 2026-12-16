@@ -79,6 +79,21 @@ export const preloadGlassEngine = (): void => {
     });
 };
 
+type SceneOptions = Parameters<Scene["configure"]>[0];
+
+/** Whether configuring a scene made with `a` to `b` would change nothing. */
+export function sameSceneOptions(a: SceneOptions, b: SceneOptions): boolean {
+  return (
+    Object.is(a.material, b.material) &&
+    Object.is(a.appearance, b.appearance) &&
+    Object.is(a.tintAmount, b.tintAmount) &&
+    Object.is(a.backdrop, b.backdrop) &&
+    Object.is(a.telemetry, b.telemetry) &&
+    Object.is(a.adaptive, b.adaptive) &&
+    Object.is(a.specular, b.specular)
+  );
+}
+
 /**
  * The root of an app with glass. Its children are the content glass refracts; glass surfaces
  * anywhere inside it are drawn by one renderer. The engine (scene, capture, renderer, motion)
@@ -108,6 +123,9 @@ export function GlassScene({
   useLayoutEffect(() => {
     latest.current = options;
   });
+  // The scene just made, with the options it was made with: the configure that follows its
+  // first render is skipped when nothing changed in between.
+  const fresh = useRef<{ scene: Scene; options: typeof options } | null>(null);
 
   // The components' CSS goes in before anything is laid out, so they have their size and look
   // on the first paint, long before the engine arrives.
@@ -120,10 +138,9 @@ export function GlassScene({
     // Created with the options of the latest render; later changes go through `configure`.
     const create = (engine: Engine) => {
       const closest = captureClosest ? root.closest<HTMLElement>(captureClosest) : null;
-      created = engine.createGlassScene({
-        root: captureRoot ?? closest ?? root,
-        ...latest.current,
-      });
+      const options = latest.current;
+      created = engine.createGlassScene({ root: captureRoot ?? closest ?? root, ...options });
+      fresh.current = { scene: created, options };
       setLoaded({ scene: created, engine });
     };
     // Loaded already: the scene and its surfaces come in this commit, before the first paint.
@@ -149,15 +166,12 @@ export function GlassScene({
 
   const scene = loaded?.scene ?? null;
   useLayoutEffect(() => {
-    scene?.configure({
-      material,
-      appearance,
-      tintAmount,
-      backdrop,
-      telemetry,
-      adaptive,
-      specular,
-    });
+    if (!scene) return;
+    const made = fresh.current;
+    fresh.current = null;
+    const next = { material, appearance, tintAmount, backdrop, telemetry, adaptive, specular };
+    if (made?.scene === scene && sameSceneOptions(made.options, next)) return;
+    scene.configure(next);
   }, [scene, material, appearance, tintAmount, backdrop, telemetry, adaptive, specular]);
 
   const failedAppearance: Appearance | null = !failed

@@ -35,22 +35,22 @@ export function sameShapes(a: readonly Shape[], b: readonly Shape[], epsilon = 1
     const q = b[i];
     if (!p || !q) return false;
     if (p.role !== q.role || p.tint !== q.tint || p.smoothing !== q.smoothing) return false;
-    const numbers = [
-      p.rect.x - q.rect.x,
-      p.rect.y - q.rect.y,
-      p.rect.width - q.rect.width,
-      p.rect.height - q.rect.height,
-      p.radii[0] - q.radii[0],
-      p.radii[1] - q.radii[1],
-      p.radii[2] - q.radii[2],
-      p.radii[3] - q.radii[3],
-      p.lift - q.lift,
-      p.magnify - q.magnify,
-      p.alpha - q.alpha,
-      p.merge - q.merge,
-      p.light - q.light,
-    ];
-    for (const d of numbers) if (Math.abs(d) > epsilon) return false;
+    if (
+      Math.abs(p.rect.x - q.rect.x) > epsilon ||
+      Math.abs(p.rect.y - q.rect.y) > epsilon ||
+      Math.abs(p.rect.width - q.rect.width) > epsilon ||
+      Math.abs(p.rect.height - q.rect.height) > epsilon ||
+      Math.abs(p.radii[0] - q.radii[0]) > epsilon ||
+      Math.abs(p.radii[1] - q.radii[1]) > epsilon ||
+      Math.abs(p.radii[2] - q.radii[2]) > epsilon ||
+      Math.abs(p.radii[3] - q.radii[3]) > epsilon ||
+      Math.abs(p.lift - q.lift) > epsilon ||
+      Math.abs(p.magnify - q.magnify) > epsilon ||
+      Math.abs(p.alpha - q.alpha) > epsilon ||
+      Math.abs(p.merge - q.merge) > epsilon ||
+      Math.abs(p.light - q.light) > epsilon
+    )
+      return false;
   }
   return true;
 }

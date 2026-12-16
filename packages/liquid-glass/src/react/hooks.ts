@@ -8,7 +8,7 @@ import {
   useState,
 } from "react";
 import type { Ref, RefCallback } from "react";
-import type { Appearance, Rect, Shape } from "../protocol";
+import type { Appearance, Radii, Rect, Shape } from "../protocol";
 import type { GlassScene, GlassSurfaceHandle, GlassTone, SurfaceOptions } from "../scene/scene";
 import type { DragPadHandlers } from "../scene/ios/drag-pad";
 import type { TelemetryReport } from "../scene/telemetry";
@@ -96,6 +96,9 @@ export function useGlassSurface(options: SurfaceOptions): {
   useLayoutEffect(() => {
     latest.current = options;
   });
+  // The scene surface just made, with the options it was made with: the update that follows
+  // its first render is skipped when nothing changed in between.
+  const created = useRef<{ handle: GlassSurfaceHandle; options: SurfaceOptions } | null>(null);
 
   useLayoutEffect(() => {
     if (!element) return;
@@ -103,6 +106,8 @@ export function useGlassSurface(options: SurfaceOptions): {
     const handle = group
       ? group.join(element, latest.current)
       : (scene as GlassScene).addSurface(element, latest.current);
+    // A group's member is still updated: that is how the group learns its options.
+    created.current = group ? null : { handle, options: latest.current };
     setSurface(handle);
     return () => {
       handle.remove();
@@ -138,9 +143,13 @@ export function useGlassSurface(options: SurfaceOptions): {
     };
   }, [failed, element, appearance]);
 
-  const radiusKey = Array.isArray(radius) ? radius.join(",") : radius;
+  const radiusKey = radiusKeyOf(radius);
   useLayoutEffect(() => {
-    surface?.update(latest.current);
+    if (!surface) return;
+    const fresh = created.current;
+    created.current = null;
+    if (fresh?.handle === surface && sameSurfaceOptions(fresh.options, latest.current)) return;
+    surface.update(latest.current);
     // `radiusKey` stands in for `radius`, which may be a fresh array every render.
   }, [
     surface,
@@ -162,6 +171,33 @@ export function useGlassSurface(options: SurfaceOptions): {
 
   const ref = useCallback((node: HTMLElement | null) => setElement(node), []);
   return { ref, element, surface };
+}
+
+const radiusKeyOf = (radius: SurfaceOptions["radius"]) =>
+  Array.isArray(radius) ? radius.join(",") : radius;
+
+/** The options `GlassSurfaceHandle.update` reads, besides `radius`. */
+const optionKeys = [
+  "smoothing",
+  "material",
+  "tint",
+  "labelsInGlass",
+  "bleed",
+  "body",
+  "overhang",
+  "lensHeight",
+  "floating",
+  "shadowLift",
+  "appearance",
+  "adaptive",
+  "specular",
+] as const;
+
+/** Whether updating a surface made with `a` to `b` would change nothing. */
+export function sameSurfaceOptions(a: SurfaceOptions, b: SurfaceOptions): boolean {
+  if (radiusKeyOf(a.radius) !== radiusKeyOf(b.radius)) return false;
+  for (const key of optionKeys) if (!Object.is(a[key], b[key])) return false;
+  return true;
 }
 
 /**
@@ -233,19 +269,79 @@ export function useControllable<T>(
   return [current, set];
 }
 
+/** One frame of a surface's motion: its shapes and whether it is still moving. */
+export type MotionStep = (
+  now: number,
+  dt: number,
+  surface: GlassSurfaceHandle,
+) => { shapes: Shape[]; moving: boolean };
+
+/**
+ * When a motion step may be skipped. "still": after a frame that isn't moving, until `wake()`,
+ * a re-render (a new step), or a change to the surface's size or corners. "layout": the same,
+ * and also every frame something may have moved the layout the step reads.
+ */
+export type MotionSkip = "still" | "layout";
+
+/**
+ * A surface's motion as a scene `animate` callback. Shapes are only re-sent when they change.
+ * While asleep (see `MotionSkip`) a frame costs a few comparisons: no step, no shapes.
+ */
+export function createSurfaceMotion(
+  surface: GlassSurfaceHandle,
+  layer: string,
+  current: () => MotionStep,
+  sameShapes: (a: readonly Shape[], b: readonly Shape[]) => boolean,
+  sleep: ((now: number) => boolean) | null,
+): { frame(now: number, dt: number): boolean; wake(): void } {
+  let last: readonly Shape[] = [];
+  let asleep = false;
+  let sleptStep: MotionStep | null = null;
+  let sleptSize: GlassSurfaceHandle["size"] | null = null;
+  let sleptRadii: Radii | null = null;
+  return {
+    frame(now, dt) {
+      const step = current();
+      if (asleep) {
+        if (
+          step === sleptStep &&
+          surface.size === sleptSize &&
+          surface.radii === sleptRadii &&
+          !sleep?.(now)
+        )
+          return false;
+        asleep = false;
+      }
+      const result = step(now, dt, surface);
+      if (!sameShapes(result.shapes, last)) {
+        last = result.shapes;
+        surface.setShapes(result.shapes, layer);
+      }
+      if (sleep && !result.moving) {
+        asleep = true;
+        sleptStep = step;
+        sleptSize = surface.size;
+        sleptRadii = surface.radii;
+      }
+      return result.moving;
+    },
+    wake() {
+      asleep = false;
+    },
+  };
+}
+
 /**
  * Drive a surface's shapes from a motion machine every frame. `step` returns the shapes for this
- * frame and whether it is still moving; shapes are only re-sent when they change.
+ * frame and whether it is still moving; shapes are only re-sent when they change. With `skip`,
+ * call the returned `wake` (instead of `scene.requestFrame`) whenever input changes the motion.
  */
 export function useSurfaceMotion(
   surface: GlassSurfaceHandle | null,
   layer: string,
-  step: (
-    now: number,
-    dt: number,
-    surface: GlassSurfaceHandle,
-  ) => { shapes: Shape[]; moving: boolean },
-): void {
+  step: MotionStep,
+  skip?: MotionSkip,
+): () => void {
   const context = useContext(SceneContext);
   const scene = context?.scene ?? null;
   const engine = context?.engine ?? null;
@@ -253,23 +349,74 @@ export function useSurfaceMotion(
   useLayoutEffect(() => {
     latest.current = step;
   });
+  const motion = useRef<{ wake(): void } | null>(null);
   useLayoutEffect(() => {
     if (!scene || !engine || !surface) return;
-    const { sameShapes } = engine;
-    let last: Shape[] = [];
-    const stop = scene.animate((now, dt) => {
-      const { shapes, moving } = latest.current(now, dt, surface);
-      if (!sameShapes(shapes, last)) {
-        last = shapes;
-        surface.setShapes(shapes, layer);
-      }
-      return moving;
-    });
+    const doc = surface.element.ownerDocument;
+    const sleep =
+      skip === "layout"
+        ? (now: number) => scene.layoutChanged || animationsRunningAt(now, doc)
+        : skip === "still"
+          ? () => false
+          : null;
+    const run = createSurfaceMotion(surface, layer, () => latest.current, engine.sameShapes, sleep);
+    motion.current = run;
+    const stop = scene.animate(run.frame);
     return () => {
       stop();
+      motion.current = null;
       surface.setShapes([], layer);
     };
-  }, [scene, engine, surface, layer]);
+  }, [scene, engine, surface, layer, skip]);
+  return useCallback(() => {
+    motion.current?.wake();
+    scene?.requestFrame();
+  }, [scene]);
+}
+
+let animationsDoc: Document | null = null;
+let animationsAt = Number.NaN;
+let animationsRunning = false;
+
+/**
+ * Whether any animation or transition runs in `doc`, looked up once per frame (`now`): one may
+ * be moving what glass is placed against, where the scene doesn't look (inside a surface).
+ */
+export function animationsRunningAt(now: number, doc: Document): boolean {
+  if (now !== animationsAt || doc !== animationsDoc) {
+    animationsAt = now;
+    animationsDoc = doc;
+    animationsRunning =
+      typeof doc.getAnimations === "function" &&
+      doc.getAnimations().some((animation) => animation.playState === "running");
+  }
+  return animationsRunning;
+}
+
+const faceInsets = new Map<HTMLElement, string>();
+const flushFaces = () => {
+  for (const [face, inset] of faceInsets) if (face.style.inset !== inset) face.style.inset = inset;
+  faceInsets.clear();
+};
+
+/**
+ * The knob grows with the lens while it fades, as the library's thumbs always did, so a small
+ * knob never shows inside a bigger lens. Written once the frame's callbacks are done, after the
+ * scene has measured: the face is never measured, and its new box is laid out with the paint
+ * instead of being forced in the middle of the frame.
+ */
+export function fitFace(
+  face: HTMLElement | null,
+  size: { width: number; height: number },
+  shapes: readonly Shape[],
+): void {
+  if (!face) return;
+  const rect = shapes[0]?.rect;
+  const inset = rect
+    ? `${rect.y}px ${size.width - rect.x - rect.width}px ${size.height - rect.y - rect.height}px ${rect.x}px`
+    : "0px";
+  if (faceInsets.size === 0) queueMicrotask(flushFaces);
+  faceInsets.set(face, inset);
 }
 
 /** An element's border box in another element's px (before either's transforms). */

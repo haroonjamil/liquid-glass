@@ -94,12 +94,13 @@ export function createThumbMachine(options: { reducedMotion?: () => boolean } = 
         speed += ((position - lastPosition) / dt - speed) * Math.min(1, dt * 18);
       lastPosition = position;
       if (reduced()) speed = 0;
-      springTo(
-        stretch,
-        Math.min(config.stretchMax, Math.abs(speed) * config.stretchPerSpeed) * progress,
-        config.stretchSpring,
-      );
-      stepSpring(stretch, dt);
+      const target =
+        Math.min(config.stretchMax, Math.abs(speed) * config.stretchPerSpeed) * progress;
+      // A stretch at rest on zero stays there: no spring to solve.
+      if (target !== 0 || stretch.active || stretch.value !== 0) {
+        springTo(stretch, target, config.stretchSpring);
+        stepSpring(stretch, dt);
+      }
       // Once settled, the speed estimate decays to zero instead of keeping the loop awake.
       if (Math.abs(speed) <= 1) speed = 0;
 

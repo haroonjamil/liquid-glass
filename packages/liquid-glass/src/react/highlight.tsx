@@ -64,16 +64,22 @@ export function GlassHighlight({
   }, [radiusKey, target, engine]);
 
   const layer = `highlight${useId()}`;
-  useSurfaceMotion(surface, layer, (_now, dt, s) => {
-    if (!machine || !engine) return { shapes: [], moving: false };
-    // Re-read every frame the scene draws, so the pill follows rows that scroll or move.
-    machine.target(target && target.isConnected ? rectIn(target, s.element) : null, target);
-    const frame = machine.advance(dt);
-    return {
-      shapes: engine.highlightShapes(frame, corners, color, concentric ? s : null),
-      moving: frame.moving,
-    };
-  });
+  useSurfaceMotion(
+    surface,
+    layer,
+    (_now, dt, s) => {
+      if (!machine || !engine) return { shapes: [], moving: false };
+      // Re-read every frame the layout may have moved, so the pill follows rows that scroll or
+      // move.
+      machine.target(target && target.isConnected ? rectIn(target, s.element) : null, target);
+      const frame = machine.advance(dt);
+      return {
+        shapes: engine.highlightShapes(frame, corners, color, concentric ? s : null),
+        moving: frame.moving,
+      };
+    },
+    "layout",
+  );
 
   useEffect(() => {
     scene?.requestFrame();

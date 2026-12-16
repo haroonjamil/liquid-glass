@@ -665,6 +665,7 @@ function MenuPanel({
     let frame = 0;
     let last = performance.now();
     let reach = -1;
+    let lift = Number.NaN;
     const apply = () => {
       const width = node.offsetWidth;
       const height = node.offsetHeight;
@@ -720,7 +721,10 @@ function MenuPanel({
       if (glassTrigger) shapes.push(body(view.button, Infinity));
       if (own) {
         own.setShapes(shapes, "morph");
-        own.update({ shadowLift: view.lift });
+        if (view.lift !== lift) {
+          lift = view.lift;
+          own.update({ shadowLift: lift });
+        }
         if (glassTrigger && !trigger.hasAttribute("data-lg-hidden"))
           trigger.setAttribute("data-lg-hidden", "");
       }
@@ -753,7 +757,8 @@ function MenuPanel({
       // The trigger's icon fades as the panel covers it; a glass button's shrinks with it too.
       trigger.style.setProperty("--lg-menu-icon", String(view.iconAlpha));
       if (glassTrigger) {
-        const rest = rectIn(trigger, node);
+        // The button's box, read before this frame's writes (none of which move it).
+        const rest = button;
         trigger.style.setProperty("--lg-menu-icon-scale", String(view.buttonScale));
         trigger.style.setProperty(
           "--lg-menu-icon-x",

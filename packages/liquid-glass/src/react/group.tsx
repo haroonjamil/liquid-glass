@@ -40,6 +40,25 @@ interface Member {
   readonly element: HTMLElement;
   options: SurfaceOptions;
   readonly layers: Map<string, readonly Shape[]>;
+  /** The element's size as last read, replaced only when it changes. */
+  size: { readonly width: number; readonly height: number };
+  /**
+   * Its corners at `size`, kept until the size, its options or its own attributes change, as
+   * the scene keeps a surface's CSS corners.
+   */
+  radii: Radii | null;
+  readonly attributes: MutationObserver;
+}
+
+/** A member's size now: the same object while it doesn't change. */
+function sizeOf(member: Member): Member["size"] {
+  const width = member.element.offsetWidth;
+  const height = member.element.offsetHeight;
+  if (width !== member.size.width || height !== member.size.height) {
+    member.size = { width, height };
+    member.radii = null;
+  }
+  return member.size;
 }
 
 let nextMember = 0;
@@ -119,11 +138,13 @@ export function GlassGroup({
 
   const radiiOf = useCallback(
     (member: Member): Radii => {
-      const size = { width: member.element.offsetWidth, height: member.element.offsetHeight };
+      const size = sizeOf(member);
       if (!engine) return [0, 0, 0, 0];
-      return member.options.radius !== undefined && member.options.radius !== null
-        ? engine.resolveRadii(member.options.radius, size)
-        : engine.computedRadii(getComputedStyle(member.element), size.width, size.height);
+      member.radii ??=
+        member.options.radius !== undefined && member.options.radius !== null
+          ? engine.resolveRadii(member.options.radius, size)
+          : engine.computedRadii(getComputedStyle(member.element), size.width, size.height);
+      return member.radii;
     },
     [engine],
   );
@@ -216,13 +237,21 @@ export function GlassGroup({
           element: memberElement,
           options,
           layers: new Map(),
+          size: { width: 0, height: 0 },
+          radii: null,
+          // A class or style change may change its corners (the library's own attributes don't).
+          attributes: new MutationObserver((records) => {
+            if (records.some((record) => !record.attributeName?.startsWith("data-lg-")))
+              member.radii = null;
+          }),
         };
+        member.attributes.observe(memberElement, { attributes: true });
         members.current.set(member.id, member);
         const handle: GlassSurfaceHandle = {
           id: -member.id,
           element: memberElement,
           get size() {
-            return { width: memberElement.offsetWidth, height: memberElement.offsetHeight };
+            return sizeOf(member);
           },
           get radii() {
             return radiiOf(member);
@@ -242,10 +271,12 @@ export function GlassGroup({
           },
           update(next) {
             member.options = { ...member.options, ...next };
+            member.radii = null;
             group.current.surface?.update({ ...reach(), ...look() });
             push();
           },
           remove() {
+            member.attributes.disconnect();
             members.current.delete(member.id);
             push();
           },

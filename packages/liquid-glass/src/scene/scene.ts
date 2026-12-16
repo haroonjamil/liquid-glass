@@ -204,6 +204,12 @@ export interface GlassScene {
   /** Draw a frame soon (something changed that the scene can't see). */
   requestFrame(): void;
   /**
+   * Whether surfaces may have moved since the last frame: a scroll, a resize, a change to the
+   * page, an animation that moves glass, or motion still running. Read it from `animate`
+   * callbacks: glass placed from the layout only needs to read the layout again then.
+   */
+  readonly layoutChanged: boolean;
+  /**
    * Resolves once every visible surface's glass is on screen and settled: the engine has loaded,
    * the capture holds everything under glass, adaptive glass has heard what is behind it, nothing
    * is moving, and the frame showing all of that has been presented. Resolves at once when glass
@@ -1542,9 +1548,13 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       return existing.handle;
     }
     const id = nextId++;
+    // Positioned, so the canvas is placed against it; undone on removal. The computed style is
+    // read before the canvas goes in, and not at all when the element is positioned inline:
+    // each read can restyle the page, once per surface when many mount together.
+    const madeRelative =
+      !positionedInline.has(element.style.position) &&
+      getComputedStyle(element).position === "static";
     const canvas = createSurfaceCanvas(element);
-    // Positioned, so the canvas is placed against it; undone on removal.
-    const madeRelative = getComputedStyle(element).position === "static";
     if (madeRelative) element.style.position = "relative";
     element.style.isolation = "isolate";
     element.setAttribute("data-lg-surface", "");
@@ -1797,6 +1807,9 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       dirty = true;
       pacer.wake();
     },
+    get layoutChanged() {
+      return measureAll || moving || activity.active;
+    },
     drawn() {
       if (destroyed || error) return Promise.resolve();
       return new Promise<void>((resolve) => {
@@ -1879,6 +1892,8 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
   }
   return scene;
 }
+
+const positionedInline = new Set(["relative", "absolute", "fixed", "sticky"]);
 
 function sameFloats(a: Float32Array, b: Float32Array): boolean {
   if (a.length !== b.length) return false;

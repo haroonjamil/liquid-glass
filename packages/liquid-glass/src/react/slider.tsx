@@ -1,11 +1,12 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ComponentPropsWithRef, CSSProperties, KeyboardEvent, PointerEvent } from "react";
-import type { Appearance, MaterialKind, Shape } from "../protocol";
+import type { Appearance, MaterialKind } from "../protocol";
 // Pure value math with no imports: the thumb and fill are placed before the engine loads.
 import { snapValue, valueAt, valueFraction } from "../motion/range";
 import type { SliderRange } from "../motion/range";
 import {
   chain,
+  fitFace,
   pointIn,
   prefersReducedMotion,
   rectIn,
@@ -139,6 +140,44 @@ export function GlassSlider({
     latest.current = shown;
   }, [shown]);
   const appliedFace = useRef(NaN);
+  // The rail's width, kept by a resize observer rather than read every frame.
+  const railWidth = useRef(0);
+
+  // At rest the thumb sleeps; input, layout and new props wake it.
+  const wake = useSurfaceMotion(
+    surface,
+    "thumb",
+    (now, dt, s) => {
+      if (!machine || !engine) return { shapes: [], moving: false };
+      const position = valueFraction(latest.current, range) * railWidth.current;
+      const frame = machine.advance(dt, now, position);
+      const opacity = 1 - frame.progress;
+      if (face.current && opacity !== appliedFace.current) {
+        appliedFace.current = opacity;
+        face.current.style.opacity = String(opacity);
+      }
+      // The scene measures the thumb (it is the surface): its size, without reading the layout.
+      if (s.size.height !== thumbSize.height || s.size.width !== thumbSize.width)
+        setThumbSize(s.size);
+      const shapes = engine.thumbShapes(s.size, frame, false, "slider");
+      fitFace(face.current, s.size, shapes);
+      return { shapes, moving: frame.moving };
+    },
+    "still",
+  );
+
+  useLayoutEffect(() => {
+    const node = rail.current;
+    if (!node) return;
+    railWidth.current = node.offsetWidth;
+    const resize = new ResizeObserver(() => {
+      if (node.offsetWidth === railWidth.current) return;
+      railWidth.current = node.offsetWidth;
+      wake();
+    });
+    resize.observe(node);
+    return () => resize.disconnect();
+  }, [wake]);
 
   /** The rail (where the thumb's centre can go) in the slider's px, and the writing direction. */
   const track = () => {
@@ -156,22 +195,6 @@ export function GlassSlider({
     setValue(next);
   };
 
-  useSurfaceMotion(surface, "thumb", (now, dt, s) => {
-    if (!machine || !engine) return { shapes: [], moving: false };
-    const width = rail.current?.offsetWidth ?? 0;
-    const frame = machine.advance(dt, now, valueFraction(latest.current, range) * width);
-    const opacity = 1 - frame.progress;
-    if (face.current && opacity !== appliedFace.current) {
-      appliedFace.current = opacity;
-      face.current.style.opacity = String(opacity);
-    }
-    if (thumb && (thumb.offsetHeight !== thumbSize.height || thumb.offsetWidth !== thumbSize.width))
-      setThumbSize({ width: thumb.offsetWidth, height: thumb.offsetHeight });
-    const shapes = engine.thumbShapes(s.size, frame, false, "slider");
-    fitFace(face.current, s.size, shapes);
-    return { shapes, moving: frame.moving };
-  });
-
   const press = (x: number): boolean => {
     if (disabled) return false;
     const next = valueFrom(x);
@@ -180,18 +203,18 @@ export function GlassSlider({
     thumb?.focus({ preventScroll: true, focusVisible: false });
     machine?.press(performance.now());
     change(next);
-    scene?.requestFrame();
+    wake();
     return true;
   };
   const drag = (x: number) => {
     const next = valueFrom(x);
     if (next !== null) change(next);
-    scene?.requestFrame();
+    wake();
   };
   const release = () => {
     machine?.release(performance.now());
     onValueCommit?.(latest.current);
-    scene?.requestFrame();
+    wake();
   };
 
   const padded = useDragPad(
@@ -318,21 +341,4 @@ export function GlassSlider({
       {name !== undefined && <input type="hidden" name={name} value={shown} disabled={disabled} />}
     </div>
   );
-}
-
-/**
- * The knob grows with the lens while it fades, as the library's thumbs always did, so a small
- * knob never shows inside a bigger lens.
- */
-function fitFace(
-  face: HTMLElement | null,
-  size: { width: number; height: number },
-  shapes: Shape[],
-) {
-  if (!face) return;
-  const rect = shapes[0]?.rect;
-  const inset = rect
-    ? `${rect.y}px ${size.width - rect.x - rect.width}px ${size.height - rect.y - rect.height}px ${rect.x}px`
-    : "0px";
-  if (face.style.inset !== inset) face.style.inset = inset;
 }

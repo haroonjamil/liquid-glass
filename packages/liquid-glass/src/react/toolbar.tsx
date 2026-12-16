@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { ComponentPropsWithRef, KeyboardEvent, PointerEvent } from "react";
 import type { Appearance, MaterialKind, Radii, Rect, Shape } from "../protocol";
 import type { RadiusSpec } from "../core/geometry";
@@ -7,7 +7,6 @@ import {
   SurfaceContext,
   chain,
   rectIn,
-  useGlassScene,
   useGlassSurface,
   useMergedRef,
   useSurfaceMotion,
@@ -31,18 +30,21 @@ export interface GlassToolbarProps extends ComponentPropsWithRef<"div"> {
 }
 
 const itemSelector = "[data-lg-toolbar-item]";
+const unsplit: { shapes: Shape[]; moving: boolean } = { shapes: [], moving: false };
 const partSelector = "[data-lg-toolbar-item],[data-lg-toolbar-separator],[data-lg-toolbar-spacer]";
+
+/** The bar's own tools, separators and spacers, in order (not those of a menu or a nested bar). */
+function partsOf(bar: HTMLElement): HTMLElement[] {
+  return [...bar.querySelectorAll<HTMLElement>(partSelector)].filter(
+    (part) => part.closest("[data-lg-toolbar]") === bar && !part.closest("[data-lg-menu-popup]"),
+  );
+}
 
 /**
  * The toolbar's pieces of glass: one per run of tools between spacers, each as tall as the bar
- * and reaching its padding past the first and last tool of the run. Null without spacers: the
- * whole bar is one piece.
+ * and reaching its padding past the first and last tool of the run.
  */
-function clusterRects(bar: HTMLElement, vertical: boolean): Rect[] | null {
-  const parts = [...bar.querySelectorAll<HTMLElement>(partSelector)].filter(
-    (part) => part.closest("[data-lg-toolbar]") === bar && !part.closest("[data-lg-menu-popup]"),
-  );
-  if (!parts.some((part) => part.hasAttribute("data-lg-toolbar-spacer"))) return null;
+function clusterRects(bar: HTMLElement, parts: readonly HTMLElement[], vertical: boolean): Rect[] {
   const style = getComputedStyle(bar);
   const start = Number.parseFloat(vertical ? style.paddingTop : style.paddingLeft) || 0;
   const end = Number.parseFloat(vertical ? style.paddingBottom : style.paddingRight) || 0;
@@ -122,27 +124,67 @@ export function GlassToolbar({
     lensHeight: undefined,
   });
   const mergedRef = useMergedRef<HTMLDivElement>(surfaceRef, ref);
-  const scene = useGlassScene();
   const vertical = orientation === "vertical";
-  // Spacers split the bar into separate pieces of glass, re-measured every frame it draws.
-  useSurfaceMotion(surface, "clusters", (_now, _dt, s) => {
-    const rects = clusterRects(s.element, vertical);
-    const shapes: Shape[] = (rects ?? []).map((rect) => ({
-      role: "body",
-      rect,
-      radii: radiiOf(radius, rect),
-      lift: 0,
-      magnify: 1,
-      alpha: 1,
-      merge: 0,
-      tint: null,
-      light: 0,
-    }));
-    return { shapes, moving: false };
-  });
+  // The bar's own parts when a spacer splits it, else null (one piece): found again only when
+  // its tools change, not every frame.
+  const split = useRef<HTMLElement[] | null>(null);
+  // Spacers split the bar into separate pieces of glass, re-measured whenever the layout may
+  // have moved them.
+  const wake = useSurfaceMotion(
+    surface,
+    "clusters",
+    (_now, _dt, s) => {
+      const parts = split.current;
+      if (!parts) return unsplit;
+      const shapes: Shape[] = clusterRects(s.element, parts, vertical).map((rect) => ({
+        role: "body",
+        rect,
+        radii: radiiOf(radius, rect),
+        lift: 0,
+        magnify: 1,
+        alpha: 1,
+        merge: 0,
+        tint: null,
+        light: 0,
+      }));
+      return { shapes, moving: false };
+    },
+    "layout",
+  );
   useLayoutEffect(() => {
-    scene?.requestFrame();
-  });
+    if (!element) return;
+    // A tool that changes size (a label that changes) moves the runs after it.
+    const resized = new ResizeObserver(() => wake());
+    const find = () => {
+      const all = partsOf(element);
+      split.current = all.some((part) => part.hasAttribute("data-lg-toolbar-spacer")) ? all : null;
+      resized.disconnect();
+      for (const part of split.current ?? []) resized.observe(part);
+    };
+    find();
+    const changed = new MutationObserver(() => {
+      find();
+      wake();
+    });
+    changed.observe(element, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: [
+        "data-lg-toolbar",
+        "data-lg-toolbar-item",
+        "data-lg-toolbar-separator",
+        "data-lg-toolbar-spacer",
+        "data-lg-menu-popup",
+      ],
+    });
+    wake();
+    return () => {
+      changed.disconnect();
+      resized.disconnect();
+      split.current = null;
+    };
+  }, [element, wake]);
   const [hovered, setHovered] = useState<HTMLElement | null>(null);
   const [focused, setFocused] = useState<HTMLElement | null>(null);
 
