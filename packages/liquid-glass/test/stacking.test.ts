@@ -84,6 +84,159 @@ test("the last of repeated transform declarations is the one compared", () => {
   ).toBe(false);
 });
 
+test("one value changing among tricky neighbours", () => {
+  const change = (rest: string, from: string, to: string) =>
+    transformOnlyChange(rest.replace("$", from), rest.replace("$", to));
+  expect(change("transform-origin: 0 0; transform: $", "scale(1)", "scale(2)")).toBe(true);
+  expect(change("transform: scale(1); transform-origin: $", "0 0", "1px 0")).toBe(false);
+  expect(change('background: url("a;b"); transform: $; color: red', "x(1px)", "x(2px)")).toBe(true);
+  expect(change("transform: $", "translateX(1px) !important", "translateX(2px) !important")).toBe(
+    true,
+  );
+  expect(change("transform: $", "x(1px)", "none !important")).toBe(false);
+  expect(change("transform: $", "x(1px)", " !important")).toBe(false);
+  expect(change("scale: $", "1", "var(--s)")).toBe(false);
+  expect(change("scale: $", "VAR(--s)", "2")).toBe(false);
+  expect(change("rotate: $", "1deg /* a */", "2deg")).toBe(false);
+  expect(change("rotate: $", "Revert-Layer", "2deg")).toBe(false);
+  expect(change("TRANSLATE : $ ;", "1px", "2px")).toBe(true);
+  expect(change("transform: none; transform: $", "x(1px)", "x(2px)")).toBe(true);
+  expect(change("transform: $; transform: x(9px)", "none", "x(2px)")).toBe(true);
+  expect(change("left: $; transform: x(1px)", "1px", "2px")).toBe(false);
+  expect(change("left: 1px$; transform: x(1px)", "", " ")).toBe(true);
+  expect(change("transform: x(1px)$", "", ";")).toBe(true);
+  expect(change("transform: x(1px)$", "", "; left: 0")).toBe(false);
+  expect(change("transform: rotate($deg)", "1", "1); left: (0")).toBe(false);
+  expect(change("transform: x(1px); content: '$'", "a", "b")).toBe(false);
+  expect(change("transform: x(1px$", "", "\\")).toBe(true);
+});
+
+/** `transformOnlyChange` as first written, parsing both texts in full: the reference. */
+function referenceTransformOnly(before: string | null, after: string | null): boolean {
+  const names = ["transform", "translate", "rotate", "scale"];
+  const parse = (text: string) => {
+    const rest: string[] = [];
+    const transforms: Record<string, string> = {};
+    const add = (declaration: string) => {
+      const colon = declaration.indexOf(":");
+      const name = (colon < 0 ? "" : declaration.slice(0, colon)).trim().toLowerCase();
+      if (names.includes(name)) transforms[name] = declaration.slice(colon + 1).trim();
+      else if (declaration.trim()) rest.push(declaration.trim());
+    };
+    let depth = 0;
+    let quote = 0;
+    let start = 0;
+    for (let i = 0; i < text.length; i += 1) {
+      const c = text.charCodeAt(i);
+      if (c === 92) i += 1;
+      else if (quote) {
+        if (c === quote) quote = 0;
+      } else if (c === 34 || c === 39) quote = c;
+      else if (c === 40) depth += 1;
+      else if (c === 41) depth = Math.max(0, depth - 1);
+      else if (c === 59 && depth === 0) {
+        add(text.slice(start, i));
+        start = i + 1;
+      }
+    }
+    add(text.slice(start));
+    return { rest, transforms };
+  };
+  const surely = (value: string | undefined) => {
+    if (value === undefined) return false;
+    const bare = value
+      .replace(/!\s*important\s*$/i, "")
+      .trim()
+      .toLowerCase();
+    return (
+      !["", "none", "initial", "inherit", "unset", "revert", "revert-layer"].includes(bare) &&
+      !bare.includes("var(") &&
+      !bare.includes("/*")
+    );
+  };
+  if (before === after) return true;
+  const a = parse(before ?? "");
+  const b = parse(after ?? "");
+  if (a.rest.length !== b.rest.length || a.rest.some((item, i) => item !== b.rest[i])) return false;
+  return names.every((name) => {
+    const from = a.transforms[name];
+    const to = b.transforms[name];
+    return from === to || (surely(from) && surely(to));
+  });
+}
+
+test("matches the full parse over random edits", () => {
+  let seed = 11;
+  const random = () => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return seed / 2147483648;
+  };
+  const pick = <T>(list: readonly T[]): T => list[Math.floor(random() * list.length)];
+  const declarations = [
+    "transform: translateX(1px)",
+    "transform: none",
+    " TRANSFORM : scale(2) ",
+    "translate: 1px 2px",
+    "rotate: var(--r)",
+    "scale: 1 !important",
+    "scale: 2!IMPORTANT",
+    "transform: ! important",
+    "transform-origin: 0 0",
+    'background: url("a;b")',
+    "content: 'x;y'",
+    "color: red",
+    "/* c */ transform: x(1)",
+    "transform: /* x */ none",
+    "left: 1px",
+    "a\\;b: 1",
+    "transform: rotate(1deg",
+    "transform: a)",
+    "transform:",
+    ":",
+    "",
+    "scale: initial",
+    "rotate: REVERT-layer",
+    "transform: translateX( 1px)　",
+    "translate: 1px\t",
+  ];
+  const alphabet = "0123456789;:()\"'\\ !  abcdefimnoprstxvTX-/*%,.".split("");
+  const text = () => {
+    const count = Math.floor(random() * 5);
+    const parts: string[] = [];
+    for (let i = 0; i < count; i += 1) parts.push(pick(declarations));
+    return parts.join(pick([";", "; ", " ;", ";;"]));
+  };
+  const edit = (value: string) => {
+    const at = Math.floor(random() * (value.length + 1));
+    const roll = random();
+    if (roll < 0.35) {
+      // A digit for another: the edit script writing a transform makes.
+      const digits = value.split("").flatMap((c, i) => (c >= "0" && c <= "9" ? [i] : []));
+      if (digits.length) {
+        const i = pick(digits);
+        return value.slice(0, i) + pick("0123456789".split("")) + value.slice(i + 1);
+      }
+    }
+    if (roll < 0.55) return value.slice(0, at) + pick(alphabet) + value.slice(at);
+    if (roll < 0.75) return value.slice(0, at) + value.slice(at + 1 + Math.floor(random() * 3));
+    if (roll < 0.9) return value.slice(0, at) + pick(alphabet) + value.slice(at + 1);
+    return value.slice(0, at) + pick(declarations) + pick([";", ""]) + value.slice(at);
+  };
+  let differing = 0;
+  for (let round = 0; round < 40000; round += 1) {
+    const before = text();
+    let after = edit(before);
+    if (random() < 0.3) after = edit(after);
+    const expected = referenceTransformOnly(before, after);
+    if (transformOnlyChange(before, after) !== expected)
+      throw new Error(`differs on ${JSON.stringify([before, after])}: expected ${expected}`);
+    if (!expected) differing += 1;
+  }
+  // Both verdicts are well represented.
+  expect(differing).toBeGreaterThan(5000);
+  expect(differing).toBeLessThan(35000);
+});
+
 // ---------------------------------------------------------------------------------------------
 // rankSurfaces
 // ---------------------------------------------------------------------------------------------
@@ -252,7 +405,7 @@ function referenceRanks(surfaces: FakeElement[]): FakeElement[] {
     const cb = chains.get(b) ?? [b];
     const inB = new Set(cb);
     let i = 0;
-    while (i < ca.length && !inB.has(ca[i]!)) i += 1;
+    while (i < ca.length && !inB.has(ca[i])) i += 1;
     const common = ca[i];
     const childA = ca[i - 1] ?? a;
     const childB = common ? (cb[cb.indexOf(common) - 1] ?? b) : (cb.at(-1) ?? b);
@@ -271,7 +424,7 @@ test("ranks match the reference ranking over random trees", () => {
     seed = (seed * 1103515245 + 12345) % 2147483648;
     return seed / 2147483648;
   };
-  const pick = <T>(list: readonly T[]): T => list[Math.floor(random() * list.length)]!;
+  const pick = <T>(list: readonly T[]): T => list[Math.floor(random() * list.length)];
   for (let round = 0; round < 300; round += 1) {
     const html = new FakeElement({}, null);
     const doc = html.ownerDocument;

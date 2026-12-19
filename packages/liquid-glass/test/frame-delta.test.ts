@@ -120,3 +120,15 @@ test("what was sent survives a lost context, and a detached surface forgets it",
   expect(renderer.complete(update(10)).surfaces).toHaveLength(0);
   expect(renderer.complete(update(10, { material, shapes })).surfaces).toHaveLength(1);
 });
+
+test("scrolling back where it was is a change, however the offsets are kept", () => {
+  const { renderer, update } = setup();
+  const scrolled = (y: number) => ({ ...update(10), scroll: Float32Array.of(0, 0, y) });
+  renderer.complete(update(10, { material, shapes }));
+  const drawn = (y: number) => renderer.render(renderer.complete(scrolled(y))).surfaces;
+  expect(drawn(10)).toBe(1);
+  expect(drawn(10)).toBe(0);
+  expect(drawn(20)).toBe(1);
+  expect(drawn(20)).toBe(0);
+  expect(drawn(10)).toBe(1);
+});

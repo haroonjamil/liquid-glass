@@ -1,4 +1,4 @@
-# @glass-sdk/liquid-glass
+# @moerat/liquid-glass
 
 Liquid Glass for the web: refraction, frost, rim light and springy motion, drawn by one WebGL2
 renderer in a worker. The same pixels in Chromium, Electron, WebKit and Gecko, and frames
@@ -11,11 +11,11 @@ over it. Everything a person reads or clicks stays real DOM; the glass is a canv
 ## Install
 
 ```sh
-npm install @glass-sdk/liquid-glass
+npm install @moerat/liquid-glass
 # or: bun add / pnpm add / yarn add
 ```
 
-React 19 is an optional peer dependency (only for `@glass-sdk/liquid-glass/react`). No bundler
+React 19 is an optional peer dependency (only for `@moerat/liquid-glass/react`). No bundler
 setup is needed: the worker ships inlined.
 
 Importing the React entry costs about 10 KB gzip. The engine (scene and motion, then the capture
@@ -27,7 +27,7 @@ three chunks.
 ### React
 
 ```tsx
-import { GlassButton, GlassScene, GlassSurface } from "@glass-sdk/liquid-glass/react";
+import { GlassButton, GlassScene, GlassSurface } from "@moerat/liquid-glass/react";
 
 export function App() {
   return (
@@ -57,7 +57,7 @@ trigger, and its glass draws without waiting for a renderer to start.
 ### Vanilla
 
 ```ts
-import { createGlassScene } from "@glass-sdk/liquid-glass";
+import { createGlassScene } from "@moerat/liquid-glass";
 
 const scene = createGlassScene({ root: document.body, appearance: "auto" });
 const surface = scene.addSurface(document.querySelector(".toolbar")!, {
@@ -76,26 +76,44 @@ has loaded are kept and drawn when it arrives.
 
 ## Components
 
-| Component                                                                                                                                                                            | What                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GlassScene`                                                                                                                                                                         | The root. Props: `material` (`"regular"`, `"clear"`), `appearance` (`"light"`, `"dark"`, `"auto"`), `tintAmount` (`"clear"`, `"default"`, `"tinted"` or 0..1, see Materials), `backdrop` (CSS color shown where the page is transparent), `adaptive` (default true, see Readability), `specular` (default false), `telemetry`.                                                                                                                                                                                                                                |
-| `GlassSurface`                                                                                                                                                                       | Glass behind its children. `as` or `render` makes any element glass. Props: `material`, `appearance`, `tint`, `radius` (`"capsule"`, a number or four), `smoothing` (see Corners), `floating` (menus, popovers, dialogs: panel look, deeper shadow), `labelsInGlass`, `bleed`, `adaptive`, `specular`.                                                                                                                                                                                                                                                        |
-| `GlassButton`                                                                                                                                                                        | A real `<button>` that is glass: it grows, lights up under the pointer and springs back.                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `GlassHighlight`                                                                                                                                                                     | Inside a surface: a pill that follows a target element (the hovered row), concentric with the surface's corners near them.                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `GlassToolbar`, `GlassToolbarButton`, `GlassToolbarSeparator`, `GlassToolbarSpacer`                                                                                                  | A row of tools on one piece of glass, with a pill under the tool being pointed at. A spacer (`sizing="fixed"` or `"flexible"`) splits the bar into separate pieces of glass. Arrow keys, Home and End move between tools.                                                                                                                                                                                                                                                                                                                                     |
-| `GlassTabBar`, `GlassTab`                                                                                                                                                            | A floating tab bar of tabs (`icon` over `label`), whose selection lifts into a lens that follows a drag and stretches the bar at its ends.                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `GlassSegmented`, `GlassSegmentedItem`                                                                                                                                               | Tabs or a choice: the selected segment sits on a pill concentric with the bar; pressing lifts a lens a third of its height past each end, which follows the pointer 1:1. Keyboard: arrows, Home, End.                                                                                                                                                                                                                                                                                                                                                         |
-| `GlassMenu`, `GlassMenuTrigger`, `GlassMenuPopup`, `GlassMenuItem`, `GlassMenuSeparator`, `GlassMenuHeading`, `GlassMenuSubmenu`, `GlassMenuSubmenuTrigger`, `GlassMenuSubmenuPopup` | A menu whose button morphs into its panel and back, with submenus beside their rows. The panel renders over the whole page (the scene's root, or `container`), so nothing the button sits in clips it; it moves to the other side and along when the window has no room, and scrolls when taller than the room it has. Items can be choices (`role="menuitemradio"` or `"menuitemcheckbox"` with `checked`), links (`render`), the current page (`current`) or tinted (`tint`). Keyboard: arrows, Home, End, Enter, Escape, and typing a row's first letters. |
-| `GlassContextMenu`, `GlassContextMenuTrigger`                                                                                                                                        | The same menu for a region: right-clicking, long-pressing or the menu key opens it at the pointer, growing out of that point. `ignore` leaves right-clicks on matching descendants (links, fields) to them.                                                                                                                                                                                                                                                                                                                                                   |
-| `GlassSwitch`                                                                                                                                                                        | A switch whose thumb lifts into a lens while held. `tint` colors the track while on.                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `GlassSlider`                                                                                                                                                                        | A slider whose thumb lifts into a lens while dragged, continuous or in `step`s with `ticks`. `tint` colors the fill.                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `GlassColorPicker`                                                                                                                                                                   | A hue and saturation wheel whose knob lifts into a clear lens while dragged.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `GlassCallout`                                                                                                                                                                       | A floating panel of glass with a tip that points at `pointAt` (a popover's trigger), from whichever edge faces it, kept clear of the corners. The tip is the same glass as the panel, so the rim runs on around it and it follows the panel as it moves and scales in. Put a scroller inside it rather than scrolling the callout itself. Props: `radius` (default 22), `material`, `appearance`.                                                                                                                                                             |
-| `GlassGroup`                                                                                                                                                                         | Draws the glass inside it as one piece, so neighbours melt into each other when they come within `spacing` (default 7.33 px), like a pressed button growing into the bar beside it.                                                                                                                                                                                                                                                                                                                                                                           |
-| `GlassProgressiveBlur`                                                                                                                                                               | Wrap a scroller in it: what scrolls blurs more and more towards the edges given (`top`, `right`, `bottom`, `left`), up to `max` (64 px). The browser draws it: five `backdrop-filter` layers, each twice as strong and masked to a shorter eased reach, so it stays in step with scrolling. It sees only what is inside it, so it looks right over see-through surfaces too: keep the surface's background on an ancestor. Needs no `GlassScene`. `page`, without children, blurs an opaque page at the window's edges.                                       |
+| Component                                                                                                                                                                            | What                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GlassScene`                                                                                                                                                                         | The root. Props: `material` (`"regular"`, `"clear"`), `appearance` (`"light"`, `"dark"`, `"auto"`), `tintAmount` (`"clear"`, `"default"`, `"tinted"` or 0..1, see Materials), `backdrop` (CSS color shown where the page is transparent), `adaptive` (default true, see Readability), `specular` (default false), `telemetry`.                                                                                                                                                                                                 |
+| `GlassSurface`                                                                                                                                                                       | Glass behind its children. `as` or `render` makes any element glass. Props: `material`, `appearance`, `tint`, `radius` (`"capsule"`, a number or four), `smoothing` (see Corners), `floating` (menus, popovers, dialogs: panel look, deeper shadow), `labelsInGlass`, `bleed`, `adaptive`, `specular`.                                                                                                                                                                                                                         |
+| `GlassButton`                                                                                                                                                                        | A real `<button>` that is glass: it grows, lights up under the pointer and springs back.                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `GlassHighlight`                                                                                                                                                                     | Inside a surface: a pill that follows a target element (the hovered row), concentric with the surface's corners near them.                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `GlassToolbar`, `GlassToolbarButton`, `GlassToolbarSeparator`, `GlassToolbarSpacer`                                                                                                  | A row of tools on one piece of glass, with a pill under the tool being pointed at. A spacer (`sizing="fixed"` or `"flexible"`) splits the bar into separate pieces of glass. Arrow keys, Home and End move between tools.                                                                                                                                                                                                                                                                                                      |
+| `GlassTabBar`, `GlassTab`                                                                                                                                                            | A floating tab bar of tabs (`icon` over `label`), whose selection lifts into a lens that follows a drag and stretches the bar at its ends.                                                                                                                                                                                                                                                                                                                                                                                     |
+| `GlassSegmented`, `GlassSegmentedItem`                                                                                                                                               | Tabs or a choice: the selected segment sits on a pill concentric with the bar; pressing lifts a lens a third of its height past each end, which follows the pointer and glides to a tapped segment; a hovering mouse shows a faint pill. Keyboard: arrows, Home, End.                                                                                                                                                                                                                                                          |
+| `GlassMenu`, `GlassMenuTrigger`, `GlassMenuPopup`, `GlassMenuItem`, `GlassMenuSeparator`, `GlassMenuHeading`, `GlassMenuSubmenu`, `GlassMenuSubmenuTrigger`, `GlassMenuSubmenuPopup` | The trigger morphs into a floating, scrollable panel. Set `width`, `maxHeight`, `radius`, `material` and `tint` on `GlassMenuPopup`. A submenu expands over its row by default. Use `presentation="side"` for a flyout. Items support `subtitle`, `destructive`, `checked` with `role="menuitemradio"` or `role="menuitemcheckbox"`, links via `render`, and `closeOnSelect={false}`. Navigate with arrows, Home, End or typeahead. Escape closes one level.                                                                   |
+| `GlassMenuActions`                                                                                                                                                                   | Groups related menu items into a row of icons and labels. Left and Right cycle through the actions.                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `GlassContextMenu`, `GlassContextMenuTrigger`                                                                                                                                        | The same menu for a region: right-clicking, long-pressing or the menu key opens it at the pointer, growing out of that point. `ignore` leaves matching descendants to handle right-clicks and long presses.                                                                                                                                                                                                                                                                                                                    |
+| `GlassSelect`, `GlassSelectTrigger`, `GlassSelectPopup`, `GlassSelectOption`, `GlassSelectGroup`, `GlassSelectLabel`, `GlassSelectSeparator`                                         | A select on the menu's glass: the trigger shows the chosen option (with its `icon`, or `placeholder`) and chevron, supports `size="sm"`, `invalid` (`aria-invalid`), `disabled`, `required` and `name` for forms. `GlassSelectPopup` supports `alignItemWithTrigger` (default true; false opens beside the trigger), scrollable long lists with edge cues, option `description`s, disabled options, groups, labels and separators. Arrows, Home, End, typeahead, Enter or Space to choose, Escape or a click outside to close. |
+| `GlassDialog`, `GlassDialogTrigger`, `GlassDialogPopup`, `GlassDialogTitle`, `GlassDialogDescription`, `GlassDialogActions`, `GlassDialogAction`, `GlassDialogClose`                 | A floating Liquid Glass dialog/alert with continuous corners concentric with its bottom capsule action buttons (`variant="secondary"`, `"primary"`, or `"destructive"`, in a row or stacked). Spring entrance and exit locked to the WebGL scene clock, modal focus trap, automatic `aria-labelledby`/`aria-describedby`, Escape and backdrop dismissal (`dismissible`).                                                                                                                                                       |
+| `GlassSwitch`                                                                                                                                                                        | A switch whose thumb lifts into a lens while held. `tint` colors the track while on.                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `GlassSlider`                                                                                                                                                                        | A slider whose thumb lifts into a lens while dragged, continuous or in `step`s with `ticks`. `tint` colors the fill.                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `GlassColorPicker`                                                                                                                                                                   | A hue and saturation wheel whose knob lifts into a clear lens while dragged.                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `GlassCallout`                                                                                                                                                                       | A floating panel of glass with a tip that points at `pointAt` (a popover's trigger), from whichever edge faces it, kept clear of the corners. The tip is the same glass as the panel, so the rim runs on around it and it follows the panel as it moves and scales in. Put a scroller inside it rather than scrolling the callout itself. Props: `radius` (default 22), `material`, `appearance`.                                                                                                                              |
+| `GlassGroup`                                                                                                                                                                         | Draws the glass inside it as one piece, so neighbours melt into each other when they come within `spacing` (default 7.33 px), like a pressed button growing into the bar beside it.                                                                                                                                                                                                                                                                                                                                            |
 
 Hooks: `useGlassScene`, `useGlassSurface` (make your own element glass), `useGlassSurfaceContext`,
 `useGlassTone` (the resolved tone of the enclosing surface), `useGlassTelemetry`.
+
+A select lists its options once; the trigger finds the chosen option's label among them even
+before the options first open:
+
+```tsx
+<GlassSelect placeholder="Select a fruit" value={fruit} onValueChange={setFruit} name="fruit">
+  <GlassSelectTrigger aria-label="Fruit" />
+  <GlassSelectPopup>
+    <GlassSelectGroup>
+      <GlassSelectLabel>Fruits</GlassSelectLabel>
+      <GlassSelectOption value="apple">Apple</GlassSelectOption>
+      <GlassSelectOption value="banana">Banana</GlassSelectOption>
+    </GlassSelectGroup>
+  </GlassSelectPopup>
+</GlassSelect>
+```
 
 Glass components take `material`, `tint`, `appearance` and `specular`. A `tint` is any CSS color,
 including `var(--accent)`: variables are resolved on the surface element every frame, so tints
@@ -113,13 +131,19 @@ are custom properties:
 | `--lg-toolbar-padding`, `--lg-toolbar-gap`, `--lg-toolbar-item-size`, `--lg-toolbar-space` | 3px, 4px, 22px, 8px                          |
 | `--lg-segmented-padding`, `--lg-segmented-radius`                                          | 3px, 999px                                   |
 | `--lg-segment-height`, `--lg-segment-padding`, `--lg-segment-gap`                          | 26px, 10px, 6px                              |
-| `--lg-tab-width`, `--lg-tab-icon-size`, `--lg-tab-selected-color`                          | 104px, 28px, inherit                         |
-| `--lg-menu-width`, `--lg-menu-padding`, `--lg-menu-row`                                    | 128px, 4px, 28px                             |
+| `--lg-segment-selected-color`                                                              | #0091ff                                      |
+| `--lg-tab-width`, `--lg-tab-icon-size`, `--lg-tab-selected-color`                          | 80px, 28px, #0091ff                          |
+| `--lg-menu-width`, `--lg-menu-padding`, `--lg-menu-row`, `--lg-menu-row-radius`            | 256px, 6px, 44px, 13px                       |
+| `--lg-select-width`, `--lg-select-height`, `--lg-select-height-sm`, `--lg-select-row`      | 180px, 36px, 30px, 36px                      |
+| `--lg-dialog-width`, `--lg-dialog-padding`, `--lg-dialog-action-height`                    | 300px, 20px 14px 14px, 42px                  |
+| `--lg-dialog-primary`, `--lg-dialog-destructive`, `--lg-dialog-backdrop`                   | #0088ff, #ff3b30/#ff453a, 18%/44% black      |
 | `--lg-switch-width`, `--lg-switch-height`                                                  | 54px, 24px                                   |
-| `--lg-switch-on`, `--lg-switch-off`                                                        | #8e8e93, rgb(120 120 128 / .32)              |
-| `--lg-slider-height`, `--lg-slider-thumb-width`, `--lg-slider-thumb-height`                | 28px, 20px, 16px                             |
-| `--lg-slider-fill`                                                                         | #8e8e93                                      |
-| `--lg-disabled-opacity`, `--lg-focus-ring`                                                 | .45, 2px solid Highlight                     |
+| `--lg-switch-on`, `--lg-switch-off`                                                        | #34c759, #e9e9ea (dark #30d158, #59595e)     |
+| `--lg-slider-height`, `--lg-slider-thumb-width`, `--lg-slider-thumb-height`                | 44px, 37px, 24px                             |
+| `--lg-slider-track-height`, `--lg-slider-thumb`                                            | 6px, #fff                                    |
+| `--lg-slider-track`                                                                        | 10% black (light), 10% white (dark)          |
+| `--lg-slider-fill`                                                                         | #0088ff (light), #0091ff (dark)              |
+| `--lg-disabled-opacity`, `--lg-focus-ring`                                                 | .45 (.5 for sliders), 2px solid Highlight    |
 | `--lg-label-light`, `--lg-label-dark`                                                      | #000, #fff: text on glass whose tone flipped |
 
 Give glass elements a transparent background: the glass is drawn behind the element's content,
@@ -127,15 +151,16 @@ above its own background.
 
 ### Text and icons
 
-`GlassTabBar`, `GlassSegmented` and `GlassGroup` leave text and icons in the DOM by default.
-This keeps small labels sharp at fractional zoom. The glass, selection pill and moving lens
-still render on the canvas. To include labels in the lens effect, set `labelsInGlass` on
-the control or, for grouped controls, on the enclosing `GlassGroup`.
+`GlassTabBar` and `GlassSegmented` draw their text and icons in the glass by default, so the
+lifted lens magnifies them and splits their colors at its rim. Set `labelsInGlass={false}` to
+keep them in the DOM, which keeps small labels sharpest at fractional zoom; the glass, pill and
+lens still render on the canvas. `GlassGroup` leaves labels in the DOM unless its
+`labelsInGlass` is set.
 
 ### Search, compose and show feedback
 
 Import `GlassSearchField`, `GlassComposer` and `GlassNotice` from
-`@glass-sdk/liquid-glass/react` and render them inside a `GlassScene`.
+`@moerat/liquid-glass/react` and render them inside a `GlassScene`.
 
 ```tsx
 <GlassSearchField expandable label="Search notes" value={query} onValueChange={setQuery} />
@@ -154,21 +179,17 @@ the composer. The parent controls when the notice disappears.
 With `expandable`, the field reserves its full layout width while the glass expands from
 the magnifier. This keeps the canvas size fixed. Escape clears a query, then closes the field.
 
-### Connection banner and entrance motion
+### Entrance motion and portals
 
 ```tsx
-<GlassConnectionBanner name="Studio Headphones" battery={85} />
-<GlassSurface enter radius="capsule">Saved</GlassSurface>
+<GlassSurface enter radius="capsule">
+  Saved
+</GlassSurface>
 ```
 
-The banner defaults to clear glass with a subtle dark tint. Supply `icon`, `status`, `material`
-or `tint` to customize it. The battery level is a percentage. Both examples use `enter` to
-start a short entrance after the first glass frame or on CSS fallback. Mount the surface
-when you want it to appear. A new React key replays the entrance. Reduced motion skips it.
-Use individual surfaces for this effect, as grouped members share a canvas.
-
-Omit `battery` for devices without a reported charge. Use `accessory` for a custom
-indicator and `render={<button type="button" />}` for an interactive banner.
+Set `enter` on `GlassSurface` to start a short entrance after the first glass frame or on CSS
+fallback. Mount the surface when you want it to appear; a new React key replays the entrance, and
+reduced motion skips it. Use individual surfaces for this effect, as grouped members share a canvas.
 For a portal, set `captureRoot={document.body}` on its `GlassScene` to include the
 page behind the overlay. Mount that scene only while the overlay is present.
 A scene inside the content it refracts can name it with `captureClosest=".scroller"`
@@ -304,27 +325,6 @@ Script-driven changes the scene can't see (a canvas you draw into without `addSo
   off the page's compositor, so the page itself keeps running).
 
 ## Telemetry
-
-### FPS meter
-
-```tsx
-import { GlassFpsMeter, GlassScene } from "@glass-sdk/liquid-glass/react";
-
-<GlassScene>
-  <GlassFpsMeter style={{ position: "fixed", top: 24, left: "50%", translate: "-50% 0" }} />
-</GlassScene>;
-```
-
-Press the counter to see 15 seconds of glass draws. Press it again, click outside or use Escape
-to dismiss. The meter takes `appearance`, `material`, `className` and `style`. Mount it where
-the panel has room to open outside the button's bounds.
-
-The meter counts page animation callbacks per second and samples the nearest scene's worker
-every half second, even with scene telemetry off. Each redrawn surface counts as one draw.
-The timing is the worker's average CPU time per presented frame, excluding GPU completion.
-The history clears when the tab is hidden.
-
-### Scene reports
 
 ```ts
 const scene = createGlassScene({ telemetry: true });

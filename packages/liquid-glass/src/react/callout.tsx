@@ -1,11 +1,12 @@
-import { useLayoutEffect } from "react";
 import type { ComponentPropsWithRef } from "react";
 import type { Appearance, MaterialKind, Rect, Shape } from "../protocol";
 import {
+  pressBodies,
   rectIn,
   SurfaceContext,
   useGlassScene,
   useGlassSurface,
+  useIsomorphicLayoutEffect,
   useMergedRef,
   useSurfaceMotion,
 } from "./hooks";
@@ -20,6 +21,8 @@ export interface GlassCalloutProps extends ComponentPropsWithRef<"div"> {
   radius?: number;
   /** Default: the scene's material. */
   material?: MaterialKind;
+  /** CSS color mixed into the panel and its tip. */
+  tint?: string | null;
   /** Light or dark glass whatever the scene's appearance. */
   appearance?: Appearance;
   /** Adapt to what is behind this callout. Default: the scene's. */
@@ -57,6 +60,7 @@ export function GlassCallout({
   pointAt,
   radius = 22,
   material,
+  tint,
   appearance,
   adaptive,
   ref,
@@ -72,12 +76,13 @@ export function GlassCallout({
     floating: true,
     appearance,
     material,
+    tint,
     adaptive,
     overhang: reach + 3,
   });
   const merged = useMergedRef<HTMLDivElement>(surfaceRef, ref);
   const scene = useGlassScene();
-  useLayoutEffect(() => scene?.requestFrame(), [scene, pointAt]);
+  useIsomorphicLayoutEffect(() => scene?.requestFrame(), [scene, pointAt]);
 
   // Both parts share a field so the rim runs continuously around the tip. The tip is placed again
   // each frame the layout may have moved, so it follows the panel as it moves, flips and scales
@@ -98,12 +103,19 @@ export function GlassCallout({
         tint: null,
         light: 0,
       };
-      const tip =
-        pointAt?.isConnected && element ? tipRect(s.size, radius, rectIn(pointAt, element)) : null;
+      if (!pointAt?.isConnected || !element) return { shapes: [body], moving: false };
+      const target = rectIn(pointAt, element);
+      const pressed = pressBodies.get(pointAt);
+      const tip = tipRect(
+        s.size,
+        radius,
+        pressed ? { ...pressed, x: target.x + pressed.x, y: target.y + pressed.y } : target,
+      );
       if (!tip) return { shapes: [body], moving: false };
       return { shapes: [body, { ...body, rect: tip, radii: [5, 5, 5, 5] }], moving: false };
     },
     "layout",
+    { anchor: pointAt },
   );
 
   return (

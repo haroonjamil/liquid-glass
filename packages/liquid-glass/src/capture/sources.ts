@@ -144,13 +144,16 @@ export class Sources {
         grab();
         frame = requestAnimationFrame(loop);
       };
-      const observer = new IntersectionObserver((entries) => {
-        visible = entries.some((entry) => entry.isIntersecting);
-        if (visible && !frame) frame = requestAnimationFrame(loop);
-      });
-      observer.observe(element);
+      const observer =
+        typeof IntersectionObserver !== "undefined"
+          ? new IntersectionObserver((entries) => {
+              visible = entries.some((entry) => entry.isIntersecting);
+              if (visible && !frame) frame = requestAnimationFrame(loop);
+            })
+          : null;
+      observer?.observe(element);
       cleanups.push(() => {
-        observer.disconnect();
+        observer?.disconnect();
         cancelAnimationFrame(frame);
       });
       frame = requestAnimationFrame(loop);

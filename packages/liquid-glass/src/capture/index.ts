@@ -200,7 +200,7 @@ export function createCapture(
     watch: (element) => {
       if (watched.has(element)) return;
       watched.add(element);
-      resizes.observe(element);
+      resizes?.observe(element);
     },
     tainted: () => telemetry.tick("page.capture.tainted"),
   });
@@ -414,20 +414,23 @@ export function createCapture(
     }
   }
 
-  const resizes = new ResizeObserver((entries) => {
-    let any = false;
-    for (const entry of entries) {
-      // Observing reports the current size once; only later reports are changes.
-      if (!sized.has(entry.target)) {
-        sized.add(entry.target);
-        continue;
-      }
-      any = mark(entry.target, entry.target === root ? "deep" : "shallow") !== null || any;
-    }
-    if (any) schedule();
-  });
+  const resizes =
+    typeof ResizeObserver !== "undefined"
+      ? new ResizeObserver((entries) => {
+          let any = false;
+          for (const entry of entries) {
+            // Observing reports the current size once; only later reports are changes.
+            if (!sized.has(entry.target)) {
+              sized.add(entry.target);
+              continue;
+            }
+            any = mark(entry.target, entry.target === root ? "deep" : "shallow") !== null || any;
+          }
+          if (any) schedule();
+        })
+      : null;
   watched.add(root);
-  resizes.observe(root);
+  resizes?.observe(root);
 
   const listen = (target: EventTarget, type: string, handler: (event: Event) => void) =>
     target.addEventListener(type, handler, { capture: true, passive: true, signal });
@@ -556,7 +559,9 @@ export function createCapture(
   );
 
   const watchResolution = () => {
-    matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener(
+    if (typeof matchMedia !== "function") return;
+    const mq = matchMedia(`(resolution: ${devicePixelRatio}dppx)`);
+    mq?.addEventListener?.(
       "change",
       () => {
         walker.epoch += 1;
@@ -752,6 +757,8 @@ export function createCapture(
 
   function send(): boolean {
     if (!walker.records.has(root)) return false;
+    // Fast path: skip allocating empty arrays/maps every animation frame when nothing changed.
+    if (!reset && !ledger.pending && !store.hasPending() && !frames.hasChanges()) return false;
     const { upsert, remove } = ledger.take();
     const { bitmaps, transfer, releases } = store.take();
     const { scrollers, clips } = frames.take(reset);
@@ -906,7 +913,7 @@ export function createCapture(
       abort.abort();
       mutations.disconnect();
       documentObserver.disconnect();
-      resizes.disconnect();
+      resizes?.disconnect();
       sources.dispose();
       store.dispose();
       dirty.clear();

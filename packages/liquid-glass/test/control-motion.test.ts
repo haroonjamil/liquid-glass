@@ -45,8 +45,8 @@ test("a held thumb still stretches as it moves, and settles back to rest", () =>
 function sameShapesByArray(a: readonly Shape[], b: readonly Shape[], epsilon = 1e-3): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i += 1) {
-    const p = a[i]!;
-    const q = b[i]!;
+    const p = a[i];
+    const q = b[i];
     if (p.role !== q.role || p.tint !== q.tint || p.smoothing !== q.smoothing) return false;
     const numbers = [
       p.rect.x - q.rect.x,
@@ -86,10 +86,10 @@ test("sameShapes answers as the array comparison did, field by field", () => {
     (s, d) => ({ ...s, rect: { ...s.rect, y: s.rect.y + d } }),
     (s, d) => ({ ...s, rect: { ...s.rect, width: s.rect.width + d } }),
     (s, d) => ({ ...s, rect: { ...s.rect, height: s.rect.height + d } }),
-    ...[0, 1, 2, 3].map(
-      (corner) => (s: Shape, d: number) =>
-        ({ ...s, radii: s.radii.map((r, i) => (i === corner ? r + d : r)) as unknown as Radii }),
-    ),
+    ...[0, 1, 2, 3].map((corner) => (s: Shape, d: number) => ({
+      ...s,
+      radii: s.radii.map((r, i) => (i === corner ? r + d : r)) as unknown as Radii,
+    })),
     (s, d) => ({ ...s, lift: s.lift + d }),
     (s, d) => ({ ...s, magnify: s.magnify + d }),
     (s, d) => ({ ...s, alpha: s.alpha + d }),
@@ -139,7 +139,13 @@ test("still motion sleeps: no step and no shapes until something wakes it", () =
   const { surface, handle, sent } = fakeSurface();
   let moving = true;
   let { step, calls } = countingStep(() => moving);
-  const motion = createSurfaceMotion(handle, "thumb", () => step, sameShapes, () => false);
+  const motion = createSurfaceMotion(
+    handle,
+    "thumb",
+    () => step,
+    sameShapes,
+    () => false,
+  );
 
   expect(motion.frame(frame, 0.016)).toBe(true);
   expect(motion.frame(2 * frame, 0.016)).toBe(true);
@@ -148,7 +154,7 @@ test("still motion sleeps: no step and no shapes until something wakes it", () =
   expect(calls.count).toBe(3);
   // Same shapes every frame: sent once.
   expect(sent.length).toBe(1);
-  expect(sent[0]!.layer).toBe("thumb");
+  expect(sent[0].layer).toBe("thumb");
 
   for (let i = 4; i < 20; i += 1) expect(motion.frame(i * frame, 0.016)).toBe(false);
   expect(calls.count).toBe(3);
@@ -170,7 +176,7 @@ test("still motion sleeps: no step and no shapes until something wakes it", () =
   surface.size = { width: 50, height: 20 };
   motion.frame(24 * frame, 0.016);
   expect(calls.count).toBe(2);
-  expect(sent.at(-1)!.shapes[0]!.rect.width).toBe(50);
+  expect(sent.at(-1)!.shapes[0].rect.width).toBe(50);
   surface.radii = [4, 4, 4, 4];
   motion.frame(25 * frame, 0.016);
   motion.frame(26 * frame, 0.016);
@@ -181,7 +187,13 @@ test("layout-following motion also wakes whenever the layout may have moved", ()
   const { handle } = fakeSurface();
   const { step, calls } = countingStep(() => false);
   let moved = false;
-  const motion = createSurfaceMotion(handle, "callout", () => step, sameShapes, () => moved);
+  const motion = createSurfaceMotion(
+    handle,
+    "callout",
+    () => step,
+    sameShapes,
+    () => moved,
+  );
   motion.frame(frame, 0.016);
   motion.frame(2 * frame, 0.016);
   expect(calls.count).toBe(1);

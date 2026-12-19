@@ -9,6 +9,7 @@ import type {
 } from "react";
 import type { Appearance, MaterialKind } from "../protocol";
 import type { RadiusSpec } from "../core/geometry";
+import { useActionPress } from "./button";
 import { GroupContext, SurfaceContext, useGlassSurface, useMergedRef } from "./hooks";
 
 export interface GlassSurfaceOwnProps {
@@ -111,6 +112,26 @@ export function GlassSurface<T extends ElementType = "div">(props: GlassSurfaceP
     lensHeight: undefined,
   });
   const element = render && isValidElement<AnyProps>(render) ? render : null;
+  const tag = element?.type ?? as;
+  const interactive =
+    tag === "button" ||
+    tag === "a" ||
+    rest.role === "button" ||
+    element?.props.role === "button" ||
+    !!rest.onClick ||
+    !!element?.props.onClick;
+  const press = useActionPress(
+    !interactive || !!element?.props.disabled || !!(rest as AnyProps).disabled,
+    "surface",
+  );
+  if (interactive) {
+    const down = rest.onPointerDown;
+    rest.onPointerDown = (event) => {
+      down?.(event);
+      press(event);
+    };
+    (rest as AnyProps)["data-lg-flex"] = "";
+  }
   if (enter && !group) (rest as AnyProps)["data-lg-enter"] = "";
   const mergedRef = useMergedRef<HTMLElement>(surfaceRef, ref, element?.props.ref);
   const content = <SurfaceContext value={surface}>{children}</SurfaceContext>;

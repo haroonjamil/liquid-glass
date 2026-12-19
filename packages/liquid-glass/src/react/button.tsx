@@ -1,18 +1,31 @@
-import { useMemo, useRef } from "react";
+import { useContext, useMemo, useRef } from "react";
 import type { ComponentPropsWithRef, KeyboardEvent, PointerEvent } from "react";
-import type { Appearance, MaterialKind } from "../protocol";
+import type { Appearance, MaterialKind, Rect } from "../protocol";
+import type { PressMachine } from "../motion/press";
 import type { RadiusSpec } from "../core/geometry";
 import {
-  pressGrowth,
+  GroupContext,
+  capturePointer,
+  pressBodies,
+  useIsomorphicLayoutEffect,
   SurfaceContext,
   chain,
   pointIn,
   prefersReducedMotion,
   useGlassEngine,
+  useGlassScene,
   useGlassSurface,
   useMergedRef,
   useSurfaceMotion,
 } from "./hooks";
+
+function faceTransform(body: Rect, width: number, height: number) {
+  if (!width || !height) return "";
+  const dx = body.x + (body.width - width) / 2;
+  const dy = body.y + (body.height - height) / 2;
+  if (!dx && !dy && width === body.width && height === body.height) return "";
+  return `translate3d(${dx}px,${dy}px,0) scale(${body.width / width},${body.height / height})`;
+}
 
 export interface GlassButtonProps extends ComponentPropsWithRef<"button"> {
   /**
@@ -31,8 +44,7 @@ export interface GlassButtonProps extends ComponentPropsWithRef<"button"> {
   /** Adapt to what is behind this button. Default: the scene's. */
   adaptive?: boolean;
   /**
-   * Scale at full press. Default: 1.164 for buttons up to 66 px wide (at least
-   * 2.5 px of growth); wider buttons grow by the same px as a 66 px one.
+   * Scale at full press. By default, growth is proportional and capped at 16 px across the button.
    */
   pressScale?: number;
 }
@@ -62,6 +74,7 @@ export function GlassButton({
   ...props
 }: GlassButtonProps) {
   const engine = useGlassEngine();
+  const group = useContext(GroupContext);
   const {
     ref: surfaceRef,
     surface,
@@ -77,7 +90,9 @@ export function GlassButton({
     adaptive,
     // Room for the full growth plus the rubber-band pull.
     overhang: engine
-      ? (engine.press.measuredSize * (engine.press.scale - 1)) / 2 + engine.press.pullLimit + 2
+      ? (engine.press.measuredSize * (engine.press.scale - 1)) / 2 +
+        engine.press.pullLimit * (engine.press.drift + 0.5) +
+        3
       : undefined,
     body: true,
     floating: undefined,
@@ -91,6 +106,8 @@ export function GlassButton({
   );
   const pointer = useRef<number | null>(null);
 
+  const face = useRef<HTMLSpanElement>(null);
+  const ring = useRef<HTMLSpanElement>(null);
   // Still, the button sleeps until a press, a pointer move or a new size wakes it.
   const wake = useSurfaceMotion(
     surface,
@@ -99,12 +116,23 @@ export function GlassButton({
       if (!machine || !engine) return { shapes: [], moving: false };
       machine.size(s.size.width, s.size.height);
       const frame = machine.advance(dt);
-      pressGrowth.set(s.element, frame.scale);
+      const transform = faceTransform(frame.body, s.size.width, s.size.height);
+      if (transform) pressBodies.set(s.element, frame.body);
+      else pressBodies.delete(s.element);
+      if (face.current) face.current.style.transform = labelsInGlass && !group ? "" : transform;
+      if (ring.current) ring.current.style.transform = transform;
       const resting = !frame.moving && !machine.pressed && frame.light === 0 && frame.scale === 1;
       return { shapes: resting ? [] : engine.pressShapes(frame, s.radii), moving: frame.moving };
     },
     "still",
   );
+
+  useIsomorphicLayoutEffect(() => {
+    if (!props.disabled || !machine?.pressed) return;
+    pointer.current = null;
+    machine.release();
+    wake();
+  }, [props.disabled, machine, wake]);
 
   const start = () => {
     if (props.disabled || !machine) return;
@@ -126,7 +154,7 @@ export function GlassButton({
       onPointerDown={chain((event: PointerEvent<HTMLButtonElement>) => {
         if (event.defaultPrevented || event.button !== 0 || pointer.current !== null) return;
         pointer.current = event.pointerId;
-        event.currentTarget.setPointerCapture(event.pointerId);
+        capturePointer(event.currentTarget, event.pointerId);
         start();
       }, onPointerDown)}
       onPointerMove={chain((event: PointerEvent<HTMLButtonElement>) => {
@@ -153,7 +181,134 @@ export function GlassButton({
         if (machine?.pressed) end();
       }, onBlur)}
     >
-      <SurfaceContext value={surface}>{children}</SurfaceContext>
+      <SurfaceContext value={surface}>
+        <span ref={face} data-lg-button-face="">
+          {children}
+        </span>
+        {"data-lg-select-trigger" in props && (
+          <span ref={ring} data-lg-select-ring="" data-lg-ignore="" aria-hidden="true" />
+        )}
+      </SurfaceContext>
     </button>
   );
+}
+
+/**
+ * A native action on an existing piece of glass. Deform its own face without
+ * creating a canvas or changing which button receives the click on release.
+ */
+export function ActionButton({
+  onPointerDown,
+  disabled,
+  ...props
+}: ComponentPropsWithRef<"button">) {
+  const press = useActionPress(disabled);
+  return (
+    <button
+      {...props}
+      disabled={disabled}
+      onPointerDown={(event) => {
+        onPointerDown?.(event);
+        press(event);
+      }}
+    />
+  );
+}
+
+/** Animate the entire element for native actions and custom pressable surfaces. */
+export function useActionPress(disabled = false, kind: "action" | "surface" | "row" = "action") {
+  const scene = useGlassScene();
+  const engine = useGlassEngine();
+  const current = useRef<PressMachine | null>(null);
+  const stop = useRef<(() => void) | null>(null);
+  const end = useRef<(() => void) | null>(null);
+  useIsomorphicLayoutEffect(
+    () => () => {
+      end.current?.();
+      stop.current?.();
+      current.current = null;
+    },
+    [scene, engine, kind],
+  );
+  useIsomorphicLayoutEffect(() => {
+    if (disabled) end.current?.();
+  }, [disabled]);
+
+  const press = (event: PointerEvent<HTMLElement>) => {
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      disabled ||
+      end.current ||
+      !scene ||
+      !engine ||
+      prefersReducedMotion()
+    )
+      return;
+    const { currentTarget: node, pointerId } = event;
+    if (node.matches(":disabled,[aria-disabled=true]")) return;
+    if (kind === "surface" && event.target instanceof Element) {
+      const inner = event.target.closest(
+        "button,a,input,select,textarea,[role=button],[data-lg-segmented],[data-lg-slider]",
+      );
+      if (inner && inner !== node && node.contains(inner)) return;
+    }
+    const machine = (current.current ??= engine.createPressMachine({
+      scale: kind === "surface" ? undefined : kind === "row" ? 0.98 : 0.945,
+      pullLimit: kind === "surface" ? engine.press.pullLimit : engine.press.actionLimit,
+      reducedMotion: prefersReducedMotion,
+    }));
+    const view = node.ownerDocument.defaultView;
+    if (!view) return;
+    stop.current?.();
+    const box = node.getBoundingClientRect();
+    const width = node.offsetWidth;
+    const height = node.offsetHeight;
+    if (!box.width || !box.height) return;
+    const move = (e: globalThis.PointerEvent) => {
+      if (e.pointerId !== pointerId) return;
+      machine.move({
+        x: ((e.clientX - box.left) * width) / box.width,
+        y: ((e.clientY - box.top) * height) / box.height,
+      });
+      scene.requestFrame();
+    };
+    const up = (e: globalThis.PointerEvent) => {
+      if (e.pointerId === pointerId) release();
+    };
+    const release = () => {
+      view.removeEventListener("pointermove", move, true);
+      view.removeEventListener("pointerup", up, true);
+      view.removeEventListener("pointercancel", up, true);
+      view.removeEventListener("blur", release);
+      end.current = null;
+      machine.release();
+      scene.requestFrame();
+    };
+    end.current = release;
+    view.addEventListener("pointermove", move, true);
+    view.addEventListener("pointerup", up, true);
+    view.addEventListener("pointercancel", up, true);
+    view.addEventListener("blur", release);
+    machine.size(width, height);
+    machine.press();
+    const cancel = scene.animate(
+      (_now, dt) => {
+        const frame = machine.advance(dt);
+        const transform = faceTransform(frame.body, width, height);
+        if (transform && node.style.getPropertyValue("--_lg-action-transform") !== transform)
+          node.style.setProperty("--_lg-action-transform", transform);
+        else if (!transform) node.style.removeProperty("--_lg-action-transform");
+        if (!machine.pressed && !frame.moving) stop.current?.();
+        return frame.moving;
+      },
+      { movesLayout: kind === "surface" || node.hasAttribute("data-lg-toolbar-item") },
+    );
+    stop.current = () => {
+      cancel();
+      node.style.removeProperty("--_lg-action-transform");
+      stop.current = null;
+    };
+  };
+  return press;
 }

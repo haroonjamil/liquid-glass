@@ -30,8 +30,9 @@ export const loop = {
   holdMs: 1000,
   parkAfterMs: 400,
   framesInFlight: 2,
-  /** A step never advances motion by more than this many 120 Hz frames. */
-  stepCapFrames: 3,
+  /** Keep real time at 30 Hz and across missed frames. Bound long stalls
+   * to the 100 ms window used by the substepped motion machines. */
+  stepCapFrames: 12,
 } as const;
 
 /** 1000 / 120 − (1000 / 120 / 2) / 2 = 6.25 ms. */
@@ -78,6 +79,12 @@ export function createPacer(options: PacerOptions): Pacer {
   let destroyed = false;
   let running = false;
   let frame = 0;
+  let portTimer = 0;
+  const clearPortTimer = () => {
+    if (!portTimer) return;
+    window.clearTimeout(portTimer);
+    portTimer = 0;
+  };
   let target = 0;
   let activeAt = 0;
   let lastDrawAt = -Infinity;
@@ -124,6 +131,9 @@ export function createPacer(options: PacerOptions): Pacer {
   // ------------------------------------------------------------------------------------------
 
   const park = () => {
+    if (frame) cancelAnimationFrame(frame);
+    frame = 0;
+    clearPortTimer();
     running = false;
     options.park();
     tripwire?.arm();
@@ -199,9 +209,17 @@ export function createPacer(options: PacerOptions): Pacer {
     const slot = (anchor: number, at: number) =>
       anchor + Math.ceil((at - anchor + loop.leadMs) / sampleMs) * sampleMs - loop.leadMs;
     channel.port1.addEventListener("message", () => {
+      if (destroyed || !running) return;
       const now = performance.now();
       target = slot(vsync.at, Math.max(now, target + sampleMs / 2));
-      window.setTimeout(() => tick(), Math.max(0, target - now));
+      clearPortTimer();
+      portTimer = window.setTimeout(
+        () => {
+          portTimer = 0;
+          tick();
+        },
+        Math.max(0, target - now),
+      );
     });
     channel.port1.start();
   }
@@ -214,6 +232,7 @@ export function createPacer(options: PacerOptions): Pacer {
     else if (running) {
       if (frame) cancelAnimationFrame(frame);
       frame = 0;
+      clearPortTimer();
       running = false;
       stopVsync();
     }
@@ -228,6 +247,7 @@ export function createPacer(options: PacerOptions): Pacer {
       if (destroyed || document.visibilityState === "hidden") return;
       if (frame) cancelAnimationFrame(frame);
       frame = 0;
+      clearPortTimer();
       activeAt = performance.now();
       woken = true;
       startVsync();
@@ -255,6 +275,8 @@ export function createPacer(options: PacerOptions): Pacer {
       destroyed = true;
       running = false;
       if (frame) cancelAnimationFrame(frame);
+      frame = 0;
+      clearPortTimer();
       stopVsync();
       channel?.port1.close();
       channel?.port2.close();

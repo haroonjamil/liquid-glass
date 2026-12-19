@@ -1,4 +1,5 @@
 import {
+  Children,
   cloneElement,
   createContext,
   isValidElement,
@@ -6,7 +7,6 @@ import {
   useContext,
   useEffect,
   useId,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -21,10 +21,11 @@ import type {
   Ref,
 } from "react";
 import { createPortal } from "react-dom";
-import type { Appearance, MaterialKind, Rect } from "../protocol";
-import { GlassButton } from "./button";
+import type { Appearance, MaterialKind, Rect, Rgba } from "../protocol";
+import { createSpring, springSet, springTo, stepSpring } from "../core/spring";
+import { createMorph, morphFrame, retarget, stepMorph, type Morph } from "../motion/menu";
+import { GlassButton, useActionPress } from "./button";
 import type { GlassButtonProps } from "./button";
-import { GlassHighlight } from "./highlight";
 import { mergeProps } from "./surface";
 import {
   GroupContext,
@@ -33,9 +34,10 @@ import {
   chain,
   prefersReducedMotion,
   useControllable,
-  pressGrowth,
-  rectIn,
+  pressBodies,
+  useGlassScene,
   useGlassSurface,
+  useIsomorphicLayoutEffect,
   useMergedRef,
 } from "./hooks";
 
@@ -48,26 +50,44 @@ const CLOSE = { dampingRatio: 0.8, response: 0.49 };
 /** Where a submenu starts growing from: this share of its size. */
 const SEED = 0.4;
 
-type FocusOnOpen = "first" | "last" | "panel" | "none";
+/** Where focus goes as a panel opens; "selected" is its chosen row, or else its first. */
+export type FocusOnOpen = "first" | "last" | "selected" | "panel" | "none";
 type Side = "top" | "bottom" | "left" | "right";
 type Align = "start" | "center" | "end";
 
+type Point = { readonly x: number; readonly y: number };
+
 interface MenuContext {
   readonly open: boolean;
-  readonly setOpen: (open: boolean, focus?: FocusOnOpen | "trigger") => void;
+  /**
+   * Open or close the menu. Opening at a `point` (viewport px) grows it from there, a context
+   * menu; opening without one grows it from its trigger.
+   */
+  readonly setOpen: (open: boolean, focus?: FocusOnOpen | "trigger", point?: Point) => void;
   /** Close this menu and every menu it opened from, focusing the first trigger. */
   readonly closeAll: () => void;
-  /** A submenu: it opens beside its row, on hover, and Left arrow closes it. */
+  /** A nested panel that opens from a menu row. */
   readonly sub: boolean;
+  readonly rootId: string;
+  readonly stacked?: boolean;
+  readonly dismissing?: boolean;
+  readonly back?: ReactNode;
   /** Open and close without animating: one submenu taking over from another. */
   readonly instant: boolean;
   readonly triggerId: string;
   readonly popupId: string;
   /** The button (or submenu row) the menu opens from; for a context menu, the region. */
   readonly trigger: React.RefObject<HTMLElement | null>;
-  /** Where a context menu was asked for, in viewport px; null for a menu opened from a button. */
-  readonly point: React.RefObject<{ x: number; y: number } | null>;
+  /**
+   * Where a context menu was last asked for, in viewport px; null for a menu opened from a
+   * button. A new object for every request, even at the same place, so the panel moves there
+   * and grows from it afresh.
+   */
+  readonly point: Point | null;
   readonly focusOnOpen: React.RefObject<FocusOnOpen | null>;
+  /** Proxy element inside the open/closing popup where the trigger's face animates above the glass canvas. */
+  readonly faceHost: HTMLDivElement | null;
+  readonly setFaceHost: (node: HTMLDivElement | null) => void;
 }
 
 const Context = createContext<MenuContext | null>(null);
@@ -79,17 +99,20 @@ const SubHost = createContext<{
   readonly swapped: boolean;
   /** The menu they open from is closing: they go at once, without animating. */
   readonly closing: boolean;
-  readonly setOpenSub: (id: string | null) => void;
+  readonly setOpenSub: (id: string | null, stacked?: boolean) => void;
 } | null>(null);
-const useMenu = (part: string) => {
+export const useMenu = (part: string) => {
   const context = useContext(Context);
   if (!context) throw new Error(`${part} must be inside a GlassMenu or a GlassContextMenu.`);
   return context;
 };
 
 export interface GlassMenuProps {
+  /** Controlled visibility. */
   open?: boolean;
+  /** Initial visibility when uncontrolled. Default: false. */
   defaultOpen?: boolean;
+  /** Called when the user requests a change in visibility. */
   onOpenChange?: (open: boolean) => void;
   children?: ReactNode;
 }
@@ -107,13 +130,17 @@ export function GlassMenu({
 }: GlassMenuProps) {
   const [open, setOpenState] = useControllable(openProp, defaultOpen, onOpenChange);
   const trigger = useRef<HTMLElement | null>(null);
-  const point = useRef<{ x: number; y: number } | null>(null);
+  const [point, setPoint] = useState<Point | null>(null);
+  const [faceHost, setFaceHost] = useState<HTMLDivElement | null>(null);
   const focusOnOpen = useRef<FocusOnOpen | null>(null);
   const id = useId();
   const setOpen = useCallback(
-    (next: boolean, focus?: FocusOnOpen | "trigger") => {
-      if (next) focusOnOpen.current = focus === "trigger" ? null : (focus ?? "panel");
-      else if (focus === "trigger") trigger.current?.focus();
+    (next: boolean, focus?: FocusOnOpen | "trigger", at?: Point) => {
+      if (next) {
+        focusOnOpen.current = focus === "trigger" ? null : (focus ?? "panel");
+        // Closing keeps the point, so a context menu shrinks back into where it opened.
+        setPoint(at ? { x: at.x, y: at.y } : null);
+      } else if (focus === "trigger") trigger.current?.focus({ preventScroll: true });
       setOpenState(next);
     },
     [setOpenState],
@@ -124,14 +151,17 @@ export function GlassMenu({
       setOpen,
       closeAll: () => setOpen(false, "trigger"),
       sub: false,
+      rootId: id,
       instant: false,
       triggerId: `${id}-trigger`,
       popupId: `${id}-popup`,
       trigger,
       point,
       focusOnOpen,
+      faceHost,
+      setFaceHost,
     }),
-    [open, setOpen, id],
+    [open, setOpen, id, point, faceHost],
   );
   return <Context value={context}>{children}</Context>;
 }
@@ -144,7 +174,7 @@ export function GlassMenu({
 export const GlassContextMenu = GlassMenu;
 export type GlassContextMenuProps = GlassMenuProps;
 
-export interface GlassMenuTriggerProps extends GlassButtonProps {
+export interface GlassMenuTriggerProps extends Omit<GlassButtonProps, "specular"> {
   /**
    * Render this element as the trigger instead of a `GlassButton` (a `GlassToolbarButton` in a
    * toolbar, or any button of your own), with the trigger's props merged into it. A glass
@@ -175,13 +205,11 @@ export function GlassMenuTrigger({
     "data-lg-menu-open": menu.open ? "" : undefined,
     onClick: chain((event: MouseEvent<HTMLButtonElement>) => {
       if (event.defaultPrevented) return;
-      menu.point.current = null;
       menu.setOpen(!menu.open, event.detail === 0 ? "first" : "panel");
     }, onClick),
     onKeyDown: chain((event: KeyboardEvent<HTMLButtonElement>) => {
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
-        menu.point.current = null;
         menu.setOpen(true, event.key === "ArrowDown" ? "first" : "last");
       }
     }, onKeyDown),
@@ -194,7 +222,19 @@ export function GlassMenuTrigger({
       children ?? (propsOf(render).children as ReactNode),
     );
   }
-  return <GlassButton {...props} {...own} ref={mergedRef} />;
+  const face = <span data-lg-menu-face="">{props.children}</span>;
+  return (
+    <GlassButton
+      {...props}
+      {...own}
+      ref={mergedRef}
+      specular={false}
+      data-lg-face-proxied={menu.faceHost ? "" : undefined}
+    >
+      {face}
+      {menu.faceHost && createPortal(face, menu.faceHost)}
+    </GlassButton>
+  );
 }
 
 export interface GlassContextMenuTriggerProps extends ComponentPropsWithRef<"div"> {
@@ -245,24 +285,31 @@ export function GlassContextMenuTrigger({
     },
     [],
   );
-  const openAt = (x: number, y: number, focus: FocusOnOpen) => {
-    menu.point.current = { x, y };
-    menu.setOpen(true, focus);
-  };
-  const own = {
-    "data-lg-context-trigger": "",
-    "data-lg-menu-open": menu.open ? "" : undefined,
-    onContextMenu: chain((event: MouseEvent<HTMLDivElement>) => {
-      if (disabled || event.defaultPrevented) return;
-      // Only right-clicks inside the region itself: not ones from a menu or dialog rendered
-      // elsewhere that reach it through the component tree, nor on what it leaves alone.
-      const target = event.target instanceof Element ? event.target : null;
-      if (!target || !event.currentTarget.contains(target)) return;
-      if (
+  const openAt = (x: number, y: number, focus: FocusOnOpen) => menu.setOpen(true, focus, { x, y });
+  const accepts = (event: MouseEvent<HTMLDivElement>) => {
+    const target = event.target instanceof Element ? event.target : null;
+    return (
+      !disabled &&
+      !event.defaultPrevented &&
+      !!target &&
+      event.currentTarget.contains(target) &&
+      !(
         ignore &&
         target.closest(ignore)?.closest("[data-lg-context-trigger]") === event.currentTarget
       )
-        return;
+    );
+  };
+  const own = {
+    id: menu.triggerId,
+    tabIndex: props.tabIndex ?? (disabled ? undefined : 0),
+    "aria-haspopup": disabled ? undefined : ("menu" as const),
+    "aria-controls": menu.open ? menu.popupId : undefined,
+    "data-lg-context-trigger": "",
+    "data-lg-menu-open": menu.open ? "" : undefined,
+    onContextMenu: chain((event: MouseEvent<HTMLDivElement>) => {
+      // Only right-clicks inside the region itself: not ones from a menu or dialog rendered
+      // elsewhere that reach it through the component tree, nor on what it leaves alone.
+      if (!accepts(event)) return;
       event.preventDefault();
       cancelPress();
       openAt(event.clientX, event.clientY, "panel");
@@ -280,7 +327,7 @@ export function GlassContextMenuTrigger({
       }
     }, onKeyDown),
     onPointerDown: chain((event: ReactPointerEvent<HTMLDivElement>) => {
-      if (disabled || event.pointerType !== "touch") return;
+      if (event.pointerType !== "touch" || !accepts(event)) return;
       cancelPress();
       const { clientX: x, clientY: y } = event;
       press.current = { x, y, timer: window.setTimeout(() => openAt(x, y, "panel"), LONG_PRESS) };
@@ -331,10 +378,12 @@ export interface GlassMenuPopupProps extends Omit<ComponentPropsWithRef<"div">, 
   material?: MaterialKind;
   tint?: string | null;
   appearance?: Appearance;
-  /** The panel's corners. Default: 28. */
+  /** The panel's corners. Default: 32. */
   radius?: number;
-  /** Highlights that follow the pointer (or device tilt). Default: the scene's. */
-  specular?: boolean;
+  /** Maximum height in pixels before the menu scrolls. Default: 532. */
+  maxHeight?: number;
+  /** Panel width in pixels. Defaults to the CSS variable --lg-menu-width or 256. */
+  width?: number;
 }
 
 /** A `render` element's props, whatever its component. */
@@ -352,6 +401,8 @@ const SWITCH_DELAY = 150;
 const TYPEAHEAD_MS = 600;
 /** The room a panel keeps from the window's edges, px. */
 const VIEWPORT_MARGIN = 8;
+// Mobile browsers can include the canvas's shadow overhang in innerHeight.
+const viewportHeight = () => document.documentElement.clientHeight || window.innerHeight;
 
 /**
  * Whether a pointer moving from `from` to `to` is heading into `box` (a submenu beside the
@@ -383,23 +434,7 @@ function headingInto(
 }
 
 /** The panel's inset around its rows, a row's height and its line of text, px (styles.ts). */
-const PANEL_INSET = 4;
-const ROW = 28;
-const LINE = 16;
-/** Room kept between a row's content and the panel's curve. */
-const CONTENT_PADDING = 8;
-
-/**
- * Every row of a menu keeps its content as far from the sides as the panel's corners need: the
- * first row's corners follow the panel's curve, which cuts into its line of text by this much,
- * and the other rows line up with it.
- */
-function contentInset(radius: number): number {
-  const curve = Math.max(0, radius - PANEL_INSET);
-  const into = (ROW - LINE) / 2;
-  const cut = curve > into ? curve - Math.sqrt(curve * curve - (curve - into) ** 2) : 0;
-  return Math.ceil(CONTENT_PADDING + cut);
-}
+const PANEL_INSET = 6;
 
 interface Placement {
   readonly left: number;
@@ -424,8 +459,8 @@ function placePanel(
   alignOffset: number,
   mode: "over" | "beside",
 ): Placement {
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
+  const vw = document.documentElement.clientWidth || window.innerWidth;
+  const vh = viewportHeight();
   const m = VIEWPORT_MARGIN;
   const vertical = side === "top" || side === "bottom";
   const start = vertical ? anchor.y : anchor.x;
@@ -441,8 +476,7 @@ function placePanel(
   let forwardChosen = towardsEnd;
   if (towardsEnd && want > roomForward && roomBackward > roomForward) forwardChosen = false;
   if (!towardsEnd && want > roomBackward && roomForward > roomBackward) forwardChosen = true;
-  const room = Math.max(0, forwardChosen ? roomForward : roomBackward);
-  const used = Math.min(want, Math.max(room, Math.min(want, extent - 2 * m)));
+  const used = Math.max(0, Math.min(want, extent - 2 * m));
   let main = forwardChosen ? forward : backward - used;
   main = Math.min(Math.max(main, m), extent - m - used);
   // Across: lined up with the anchor, then kept in the window.
@@ -471,14 +505,28 @@ function placePanel(
 
 /**
  * The menu's panel: floating glass that grows out of its trigger (or the pointer, for a context
- * menu), with a glass pill under the row the pointer or keyboard is on. It renders over the whole
+ * menu), highlighting the row the pointer or keyboard is on. It renders over the whole
  * page, stays inside the window, and scrolls when taller than the room it has. Closes on Escape,
  * a click outside, Tab or a chosen item. Typing a row's first letters moves to it.
  */
 export function GlassMenuPopup(props: GlassMenuPopupProps) {
+  return <MenuPopup {...props} />;
+}
+
+interface PanelProps extends Omit<GlassMenuPopupProps, "container"> {
+  /** A menu of commands, or the listbox of a select. Default: "menu". */
+  role?: "menu" | "listbox";
+  /** Align the selected option vertically over the trigger when opening. */
+  alignItem?: boolean;
+  /** Open beside the trigger and keep the trigger visible instead of morphing it away. */
+  keepTrigger?: boolean;
+}
+
+/** A menu's panel or a select's listbox, over the page (see `GlassMenuPopup`). */
+export function MenuPopup(props: PanelProps & { container?: HTMLElement | null }) {
   const menu = useMenu("GlassMenuPopup");
   const scene = useContext(SceneContext);
-  if (menu.sub) return <MenuPanel {...props} />;
+  if (menu.sub && !menu.stacked) return <MenuPanel {...props} />;
   const { container, ...rest } = props;
   const target =
     container ?? scene?.root ?? (typeof document === "undefined" ? null : document.body);
@@ -492,6 +540,53 @@ export function GlassMenuPopup(props: GlassMenuPopupProps) {
   );
 }
 
+/** Matches `GlassSelectTrigger`'s default invalid tint so the morphing trigger stays red-tinted. */
+const INVALID_SELECT_TINT: Rgba = [1, 59 / 255, 48 / 255, 0.1];
+
+function menuBody(rect: Rect, radius: number, merge: number, alpha = 1, tint: Rgba | null = null) {
+  const corner = Math.min(radius, rect.width / 2, rect.height / 2);
+  return {
+    role: "body" as const,
+    rect,
+    radii: [corner, corner, corner, corner] as const,
+    lift: 0,
+    magnify: 1,
+    alpha,
+    merge,
+    tint,
+    light: 0,
+  };
+}
+
+function resetTrigger(trigger: HTMLElement) {
+  trigger.removeAttribute("data-lg-hidden");
+  trigger.style.removeProperty("--lg-menu-icon");
+  trigger.style.removeProperty("--lg-menu-icon-transform");
+}
+
+function runMotion(
+  scene: ReturnType<typeof useGlassScene>,
+  tick: (now: number) => boolean,
+  movesLayout: boolean,
+) {
+  if (scene && !scene.error) {
+    const stop = scene.animate(
+      (now) => {
+        const moving = tick(now);
+        if (!moving) stop();
+        return moving;
+      },
+      { movesLayout },
+    );
+    return stop;
+  }
+  let frame = requestAnimationFrame(step);
+  function step(now: number) {
+    if (tick(now)) frame = requestAnimationFrame(step);
+  }
+  return () => cancelAnimationFrame(frame);
+}
+
 function MenuPanel({
   side = "bottom",
   align = "start",
@@ -500,23 +595,30 @@ function MenuPanel({
   material,
   tint,
   appearance,
-  radius = 28,
-  specular,
+  radius = 32,
+  maxHeight = 532,
+  width,
   style,
   children,
   onKeyDown,
   onPointerMove,
   onPointerLeave,
   ref,
+  role = "menu",
+  alignItem = false,
+  keepTrigger = false,
   ...props
-}: Omit<GlassMenuPopupProps, "container">) {
+}: PanelProps) {
   const menu = useMenu("GlassMenuPopup");
+  const scene = useGlassScene();
   const panel = useRef<HTMLDivElement | null>(null);
   const [shown, setShown] = useState(menu.open);
   const [active, setActive] = useState<HTMLElement | null>(null);
   /** Whether the menu is open now, for timers that outlive a render. */
   const openRef = useRef(menu.open);
-  openRef.current = menu.open;
+  useIsomorphicLayoutEffect(() => {
+    openRef.current = menu.open;
+  }, [menu.open]);
   /** The row a waiting switch is for, and the pointer's last position. */
   const pending = useRef<HTMLElement | null>(null);
   const lastPoint = useRef<{ x: number; y: number } | null>(null);
@@ -525,26 +627,20 @@ function MenuPanel({
   /** Letters typed so far, and when the search started over. */
   const typed = useRef({ text: "", at: 0 });
   useEffect(() => () => clearTimeout(switching.current), []);
-  const [sub, setSub] = useState<{ open: string | null; swapped: boolean }>({
+  const [sub, setSub] = useState<{ open: string | null; swapped: boolean; stacked: boolean }>({
     open: null,
     swapped: false,
+    stacked: false,
   });
   const openSub = sub.open;
-  /** Whether one of this panel's submenus is open, for the morph's frame loop. */
-  const subShown = useRef(false);
-  subShown.current = openSub !== null;
-  // A submenu opening before the panel has settled is never cut off, not even for a frame.
-  useLayoutEffect(() => {
-    if (openSub !== null && menu.open && panel.current) panel.current.style.clipPath = "";
-  }, [openSub, menu.open]);
   const setOpenSub = useCallback(
-    (id: string | null) =>
+    (id: string | null, stacked = false) =>
       setSub((current) =>
         current.open === id
           ? current
           : // Moving from one submenu's row to another's swaps them in place, without the
             // first shrinking away and the next growing in.
-            { open: id, swapped: current.open !== null && id !== null },
+            { open: id, swapped: current.open !== null && id !== null, stacked },
       ),
     [],
   );
@@ -558,30 +654,80 @@ function MenuPanel({
     }),
     [openSub, sub.swapped, setOpenSub, menu.open],
   );
-  // Rows carry the room their content keeps from the panel's curve (see below).
-  const rowPadding = useMemo(() => contentInset(radius), [radius]);
   /** This panel's own rows, not its submenus'. */
   const ownItems = (node: HTMLElement) =>
     [...node.querySelectorAll<HTMLElement>(itemSelector)].filter(
       (item) => item.closest("[data-lg-menu-popup]") === node,
     );
-  const progress = useRef({ value: menu.open ? 1 : 0, velocity: 0 });
+  const progress = useRef(createSpring());
 
   if (menu.open && !shown) setShown(true);
 
   const content = useRef<HTMLDivElement | null>(null);
+  const clip = useRef<HTMLDivElement | null>(null);
+  const proxy = useRef<HTMLDivElement | null>(null);
+  const [scrollCue, setScrollCue] = useState<{ readonly up: boolean; readonly down: boolean }>({
+    up: false,
+    down: false,
+  });
+  const syncScrollCue = useCallback(() => {
+    const inner = content.current;
+    if (!inner) return;
+    const up = inner.scrollTop > 2;
+    const down = inner.scrollTop + inner.clientHeight < inner.scrollHeight - 2;
+    setScrollCue((prev) => (prev.up === up && prev.down === down ? prev : { up, down }));
+  }, []);
+  const setFaceHost = menu.setFaceHost;
+  const faceHostRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      proxy.current = node;
+      setFaceHost(node);
+    },
+    [setFaceHost],
+  );
+  const geometry = useRef<{ panel: Rect; button: Rect; side: Side } | null>(null);
   const morph = useRef<Morph | null>(null);
+  /** The point the morph grows from (null: the trigger). */
+  const grownFrom = useRef<Point | null>(null);
+  /** Whether the panel has aligned scroll-to-selected for the current open cycle. */
+  const alignedScroll = useRef(false);
 
-  // The panel's glass. A root menu draws it as its morph (the panel and the button melting
-  // together), so it has no resting body; a submenu is a plain floating panel.
+  const syncProxy = useCallback((button: Rect, trigger: HTMLElement) => {
+    const host = proxy.current;
+    if (!host) return;
+    const cs = getComputedStyle(trigger);
+    host.style.left = `${button.x}px`;
+    host.style.top = `${button.y}px`;
+    host.style.width = `${button.width}px`;
+    host.style.height = `${button.height}px`;
+    host.style.padding = cs.padding;
+    host.style.borderRadius = cs.borderRadius;
+    host.style.color = cs.color;
+    host.style.font = cs.font;
+    host.style.letterSpacing = cs.letterSpacing;
+    host.style.justifyContent = cs.justifyContent;
+    host.style.gap = cs.gap;
+    host.style.textAlign = cs.textAlign;
+    for (const attr of ["data-lg-select-trigger", "data-placeholder", "data-invalid"]) {
+      if (trigger.hasAttribute(attr)) host.setAttribute(attr, "");
+      else host.removeAttribute(attr);
+    }
+    const sizeAttr = trigger.getAttribute("data-size");
+    if (sizeAttr !== null) host.setAttribute("data-size", sizeAttr);
+    else host.removeAttribute("data-size");
+  }, []);
+
+  // The morph temporarily replaces the regular body. At rest the surface
+  // follows layout on its own, including resizing and the CSS fallback.
   const { ref: surfaceRef, surface } = useGlassSurface({
-    body: menu.sub,
+    body: true,
     floating: true,
     liftable: !menu.sub,
+    shadowLift: 1,
     material,
     tint,
     appearance,
-    specular,
+    specular: false,
     radius,
     smoothing: undefined,
     labelsInGlass: false,
@@ -592,13 +738,12 @@ function MenuPanel({
   const mergedRef = useMergedRef<HTMLDivElement>(panel, surfaceRef, ref);
 
   /** Where the panel is, written to its style; also read by the morph. */
-  const placed = useRef<Placement | null>(null);
   const place = useCallback(() => {
     const node = panel.current;
     const inner = content.current;
     if (!node || !inner) return;
     const anchorElement = menu.trigger.current;
-    const point = menu.sub ? null : menu.point.current;
+    const point = menu.sub ? null : menu.point;
     let anchor: Rect | null = null;
     if (point) anchor = { x: point.x, y: point.y, width: 0, height: 0 };
     else if (anchorElement) {
@@ -606,276 +751,432 @@ function MenuPanel({
       anchor = { x: box.left, y: box.top, width: box.width, height: box.height };
     }
     if (!anchor) return;
-    // Its natural size, whatever room it was given last time.
-    const chrome = node.offsetHeight - inner.clientHeight;
-    const size = { width: node.offsetWidth, height: chrome + inner.scrollHeight };
+    const parent = menu.stacked
+      ? anchorElement?.closest<HTMLElement>("[data-lg-menu-popup]")
+      : null;
+    if (parent && anchorElement) {
+      // Use layout coordinates even when the parent is still expanding or receding.
+      const scroller = anchorElement.closest<HTMLElement>("[data-lg-menu-content]");
+      const rowTop =
+        scroller && anchorElement.offsetParent === scroller
+          ? parent.offsetTop + anchorElement.offsetTop - scroller.scrollTop
+          : anchor.y;
+      anchor = { ...anchor, x: parent.offsetLeft, width: parent.offsetWidth, y: rowTop - 10 };
+      node.style.width = `${anchor.width}px`;
+    }
+    // Before measuring: a panel may be at least as wide as its trigger.
+    node.style.setProperty("--lg-anchor-width", `${anchor.width}px`);
+    const size = { width: node.offsetWidth, height: Math.min(maxHeight, inner.scrollHeight) };
+    const rtl = getComputedStyle(node).direction === "rtl";
+    const logical =
+      rtl && (side === "bottom" || side === "top") && align !== "center"
+        ? align === "start"
+          ? "end"
+          : "start"
+        : align;
     const next = placePanel(
       anchor,
       size,
-      side,
-      point ? "start" : align,
-      menu.sub ? offset : point ? 0 : offset,
-      menu.sub ? alignOffset - PANEL_INSET : alignOffset,
-      menu.sub ? "beside" : "over",
+      parent ? "bottom" : side,
+      point || parent ? "start" : logical,
+      point || parent ? 0 : offset,
+      parent ? 0 : menu.sub ? alignOffset - PANEL_INSET : alignOffset,
+      (menu.sub && !parent) || keepTrigger ? "beside" : "over",
     );
-    placed.current = next;
-    node.style.left = `${Math.round(next.left)}px`;
-    node.style.top = `${Math.round(next.top)}px`;
+    if (menu.sub) node.style.transformOrigin = next.side === "left" ? "100% 0%" : "0% 0%";
+    const left = Math.round(next.left);
+    let placedTop = next.top;
+    if (parent) {
+      placedTop = Math.min(
+        Math.max(VIEWPORT_MARGIN, anchor.y),
+        viewportHeight() - VIEWPORT_MARGIN - next.maxHeight,
+      );
+    } else if (alignItem && !menu.sub && !point && !keepTrigger) {
+      const selected =
+        inner.querySelector<HTMLElement>('[role="option"][aria-selected="true"]') ??
+        inner.querySelector<HTMLElement>('[role="option"]:not([aria-disabled="true"])');
+      if (selected) {
+        if (!alignedScroll.current && inner.scrollHeight > next.maxHeight) {
+          alignedScroll.current = true;
+          inner.scrollTop = Math.max(
+            0,
+            Math.min(
+              inner.scrollHeight - next.maxHeight,
+              selected.offsetTop + selected.offsetHeight / 2 - next.maxHeight / 2,
+            ),
+          );
+        }
+        const rowCenter = selected.offsetTop + selected.offsetHeight / 2 - inner.scrollTop;
+        const desired = anchor.y + anchor.height / 2 - rowCenter;
+        placedTop = Math.min(
+          Math.max(VIEWPORT_MARGIN, desired),
+          viewportHeight() - VIEWPORT_MARGIN - next.maxHeight,
+        );
+      }
+    }
+    const top = Math.round(placedTop);
+    node.style.left = `${left}px`;
+    node.style.top = `${top}px`;
     node.style.maxHeight = `${Math.floor(next.maxHeight)}px`;
     node.dataset.side = next.side;
-    node.style.setProperty("--lg-anchor-width", `${anchor.width}px`);
-  }, [menu.sub, menu.trigger, menu.point, side, align, offset, alignOffset]);
+    const panelRect = { x: 0, y: 0, width: size.width, height: Math.floor(next.maxHeight) };
+    let buttonRect: Rect = { ...anchor, x: anchor.x - left, y: anchor.y - top };
+    if (keepTrigger) {
+      // Seed the drop from the panel's edge nearest the trigger so it blooms out without clipping.
+      const cx = Math.min(panelRect.width, Math.max(0, buttonRect.x + buttonRect.width / 2));
+      const cy = Math.min(panelRect.height, Math.max(0, buttonRect.y + buttonRect.height / 2));
+      buttonRect =
+        next.side === "bottom"
+          ? { x: cx, y: 0, width: 0, height: 0 }
+          : next.side === "top"
+            ? { x: cx, y: panelRect.height, width: 0, height: 0 }
+            : next.side === "right"
+              ? { x: 0, y: cy, width: 0, height: 0 }
+              : { x: panelRect.width, y: cy, width: 0, height: 0 };
+    }
+    geometry.current = {
+      panel: panelRect,
+      button: buttonRect,
+      side: next.side,
+    };
+    if (!menu.sub && !point && !keepTrigger && anchorElement)
+      syncProxy(geometry.current.button, anchorElement);
+    syncScrollCue();
+  }, [
+    menu.sub,
+    menu.stacked,
+    menu.trigger,
+    menu.point,
+    side,
+    align,
+    offset,
+    alignOffset,
+    maxHeight,
+    alignItem,
+    keepTrigger,
+    syncProxy,
+    syncScrollCue,
+  ]);
 
   // Placed before it paints, and again whenever the page under it moves or it changes size.
-  useLayoutEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (!shown) return;
     place();
     let frame = 0;
-    const again = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(place);
+    const again = (event?: Event) => {
+      if (event?.target === content.current || frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        place();
+      });
     };
     window.addEventListener("resize", again);
     window.addEventListener("scroll", again, { capture: true, passive: true });
-    const observer = new ResizeObserver(again);
-    if (content.current) observer.observe(content.current);
+    const observer =
+      typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => again()) : null;
+    if (observer) {
+      if (content.current) observer.observe(content.current);
+      if (menu.trigger.current) observer.observe(menu.trigger.current);
+    }
     return () => {
       cancelAnimationFrame(frame);
       window.removeEventListener("resize", again);
       window.removeEventListener("scroll", again, { capture: true });
-      observer.disconnect();
+      observer?.disconnect();
     };
-  }, [shown, place]);
+  }, [shown, place, menu.trigger]);
 
-  // The root menu: the button morphs into the panel.
-  useLayoutEffect(() => {
+  const popupTint = useRef(tint);
+  useIsomorphicLayoutEffect(() => {
+    popupTint.current = tint;
+  }, [tint]);
+
+  useIsomorphicLayoutEffect(() => {
     if (menu.sub || !shown) return;
     const node = panel.current;
+    const mask = clip.current;
+    const inner = content.current;
     const trigger = menu.trigger.current;
-    const own = surface;
-    if (!node || !trigger) return;
-    const state = (morph.current ??= createMorph());
+    if (!node || !trigger || !mask || !inner) return;
     const opening = menu.open;
-    const instant = prefersReducedMotion();
+    const point = menu.point;
+    // Asked for somewhere new (another right-click, even while it closes): it grows from there
+    // afresh rather than turning back where it was.
+    if (opening && point !== grownFrom.current) {
+      morph.current = null;
+      setActive(null);
+      setOpenSub(null);
+    }
+    grownFrom.current = point;
+    const state = (morph.current ??= createMorph());
+    const instant = prefersReducedMotion() || !!scene?.error;
     retarget(state, opening, instant);
-    const point = menu.point.current;
-    const glassTrigger = point === null && trigger.hasAttribute("data-lg-button");
-    // The trigger's own glass gives way to the morph's button only once the morph draws: a
-    // frame between them would show neither (the flash on opening).
-    let frame = 0;
-    let last = performance.now();
-    let reach = -1;
-    let lift = Number.NaN;
+    const glass = !point && !keepTrigger && trigger.hasAttribute("data-lg-button");
+    const start = geometry.current;
+    if (!start) return;
+    if (surface && glass) {
+      const b = start.button;
+      const p = start.panel;
+      const pull = pressBodies.get(trigger);
+      const reach = pull
+        ? Math.max(-pull.x, -pull.y, pull.x + pull.width - b.width, pull.y + pull.height - b.height)
+        : 0;
+      // Allocate once. Resizing the worker's canvas partway through the melt drops a frame.
+      surface.update({
+        overhang: Math.ceil(
+          Math.max(0, -b.x, -b.y, b.x + b.width - p.width, b.y + b.height - p.height) +
+            Math.min(b.width, b.height) * 0.43 +
+            Math.max(8, reach),
+        ),
+      });
+      trigger.setAttribute("data-lg-hidden", "");
+    }
+    if (glass) syncProxy(start.button, trigger);
     const apply = () => {
-      const width = node.offsetWidth;
-      const height = node.offsetHeight;
-      const box = node.getBoundingClientRect();
-      // What it grows out of, in the panel's px: the button, or the point a context menu is for.
-      const button = point
-        ? { x: point.x - box.left, y: point.y - box.top, width: 0, height: 0 }
-        : rectIn(trigger, node);
+      const at = geometry.current;
+      if (!at) return;
       const view = morphFrame(state, {
-        panel: { x: 0, y: 0, width, height },
-        button,
-        growth: glassTrigger ? (pressGrowth.get(trigger) ?? 1) : 1,
-        seedless: !glassTrigger,
-        side: placed.current?.side ?? side,
+        ...at,
+        pressed: glass ? pressBodies.get(trigger) : undefined,
+        seedless: !glass,
+        listbox: role === "listbox",
         radius,
       });
-      // The glass reaches as far as the button lies outside the panel, and the melt past it.
-      const needed = Math.ceil(
-        Math.max(
-          0,
-          -button.x,
-          -button.y,
-          button.x + button.width - width,
-          button.y + button.height - height,
-        ) +
-          view.merge +
-          8,
-      );
-      if (own && needed > reach) {
-        reach = needed;
-        own.update({ overhang: reach });
-      }
-      const body = (r: { x: number; y: number; width: number; height: number }, corner: number) => {
-        const c = Math.min(corner, r.width / 2, r.height / 2);
-        return {
-          role: "body" as const,
-          rect: r,
-          radii: [c, c, c, c] as const,
-          lift: 0,
-          magnify: 1,
-          alpha: 1,
-          merge: view.merge,
-          tint: null,
-          light: 0,
-        };
-      };
-      // Out of a glass button the panel grows from a seed hidden inside it; out of a plain one
-      // (a toolbar's) or a point there is nothing to hide it, so it grows from, and shrinks to,
-      // nothing.
-      const panelShape = body(view.panel, radius);
-      if (!glassTrigger) panelShape.alpha = Math.min(1, Math.max(0, view.grown / SEEDLESS_FADE));
-      const shapes = [panelShape];
-      if (glassTrigger) shapes.push(body(view.button, Infinity));
-      if (own) {
-        own.setShapes(shapes, "morph");
-        if (view.lift !== lift) {
-          lift = view.lift;
-          own.update({ shadowLift: lift });
-        }
-        if (glassTrigger && !trigger.hasAttribute("data-lg-hidden"))
-          trigger.setAttribute("data-lg-hidden", "");
-      }
-      // The panel's DOM is clipped to its glass; its content scales from the edge nearest the
-      // button, deblurs and fades in.
       const p = view.panel;
-      const corner = Math.min(radius, p.width / 2, p.height / 2);
-      // Open, the panel isn't clipped (a submenu beside it would be cut off); nor while a submenu
-      // shows during the last of the opening.
-      const settled =
-        opening && ((view.grown >= 0.97 && view.contentAlpha >= 1) || subShown.current);
-      node.style.clipPath = settled
-        ? ""
-        : `inset(${p.y}px ${width - p.x - p.width}px ${height - p.y - p.height}px ${p.x}px round ${corner}px)`;
-      const inner = content.current;
-      if (inner) {
-        const still =
-          Math.abs(view.contentScale - 1) < 1e-3 &&
-          Math.abs(view.shift.x) < 0.05 &&
-          Math.abs(view.shift.y) < 0.05;
-        // At rest the content has no transform: a submenu inside it is placed against the window.
-        inner.style.transformOrigin = still ? "" : view.anchorRest;
-        inner.style.transform = still
+      const buttonTint =
+        !popupTint.current && trigger.hasAttribute("data-invalid") ? INVALID_SELECT_TINT : null;
+      const shapes = [
+        menuBody(p, view.corner, view.merge, glass ? 1 : Math.min(1, view.grown / 0.35)),
+      ];
+      if (glass && view.buttonScale > 0.01)
+        shapes.push(menuBody(view.button, Infinity, view.merge, 1, buttonTint));
+      surface?.setShapes(shapes, "morph");
+      const { width: w, height: h } = at.panel;
+      mask.style.clipPath =
+        view.grown >= 0.998 && opening
           ? ""
-          : `translate(${view.shift.x}px, ${view.shift.y}px) scale(${view.contentScale})`;
-        inner.style.opacity = view.contentAlpha >= 1 ? "" : String(view.contentAlpha);
-        inner.style.filter = view.blur > 0.05 ? `blur(${(0.58 * view.blur).toFixed(2)}px)` : "";
+          : `inset(${p.y}px ${w - p.x - p.width}px ${h - p.y - p.height}px ${p.x}px round ${view.corner}px)`;
+      const still =
+        Math.abs(view.contentScale - 1) < 0.0005 &&
+        Math.abs(view.shift.x) < 0.05 &&
+        Math.abs(view.shift.y) < 0.05;
+      inner.style.transformOrigin = still ? "" : view.anchorRest;
+      inner.style.transform = still
+        ? ""
+        : `translate3d(${view.shift.x}px,${view.shift.y}px,0) scale(${view.contentScale})`;
+      inner.style.opacity = view.contentAlpha >= 0.999 ? "" : String(view.contentAlpha);
+      inner.style.filter = opening && view.blur > 0.05 ? `blur(${view.blur.toFixed(2)}px)` : "";
+      if (point || keepTrigger) return;
+      const iconTransform =
+        glass && view.buttonScale > 0.01
+          ? `translate3d(${view.tx}px,${view.ty}px,0) scale(${view.buttonScale},${view.buttonScaleY})`
+          : "";
+      const iconOpacity = view.iconAlpha < 0.01 ? "0" : String(view.iconAlpha);
+      const host = proxy.current;
+      if (host && glass) {
+        host.style.opacity = view.buttonScale > 0.01 ? iconOpacity : "0";
+        host.style.transform = iconTransform || "scale(0)";
+        // Dissolve the invalid ring before the droplet neck forms, and restore it once absorbed.
+        if (host.hasAttribute("data-invalid")) {
+          const ring = Math.max(0, Math.min(1, 1 - view.grown / 0.14));
+          host.style.setProperty("--_lg-ring", ring < 0.01 ? "0" : String(ring));
+        }
+        // While the face is proxied inside the ignored host, the trigger's own face is hidden:
+        // writing CSS vars onto the trigger would wake the scene's MutationObserver every frame.
+        if (trigger.hasAttribute("data-lg-face-proxied")) return;
       }
-      if (point) return;
-      // The trigger's icon fades as the panel covers it; a glass button's shrinks with it too.
-      trigger.style.setProperty("--lg-menu-icon", String(view.iconAlpha));
-      if (glassTrigger) {
-        // The button's box, read before this frame's writes (none of which move it).
-        const rest = button;
-        trigger.style.setProperty("--lg-menu-icon-scale", String(view.buttonScale));
-        trigger.style.setProperty(
-          "--lg-menu-icon-x",
-          `${view.button.x + view.button.width / 2 - (rest.x + rest.width / 2)}px`,
-        );
-        trigger.style.setProperty(
-          "--lg-menu-icon-y",
-          `${view.button.y + view.button.height / 2 - (rest.y + rest.height / 2)}px`,
-        );
-      }
+      if (iconTransform) trigger.style.setProperty("--lg-menu-icon-transform", iconTransform);
+      trigger.style.setProperty("--lg-menu-icon", iconOpacity);
     };
     const finish = () => {
-      if (opening) return;
-      own?.setShapes([], "morph");
-      trigger.removeAttribute("data-lg-hidden");
-      for (const name of [
-        "--lg-menu-icon",
-        "--lg-menu-icon-scale",
-        "--lg-menu-icon-x",
-        "--lg-menu-icon-y",
-      ])
-        trigger.style.removeProperty(name);
-      own?.update({ shadowLift: 0 });
-      setShown(false);
-    };
-    const tick = (now: number) => {
-      const dt = Math.min(0.025, Math.max(0, (now - last) / 1000));
-      last = now;
-      const moving = stepMorph(state, dt);
-      apply();
-      // A seedless panel is gone once the close reaches zero: its spring's last ripple would
-      // only redraw nothing.
-      // Closing, the menu is over once it has reached its button (or nothing): the spring's
-      // last ripples would only hold glass over the button before it shows again.
-      const gone = !opening && state.open.value <= (glassTrigger ? HOME_GONE : SEEDLESS_GONE);
-      if (!moving || gone) {
-        finish();
+      if (opening) {
+        surface?.setShapes([], "morph");
         return;
       }
-      frame = requestAnimationFrame(tick);
+      resetTrigger(trigger);
+      morph.current = null;
+      setShown(false);
     };
     apply();
-    if (instant) finish();
-    else frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [menu.open, shown, side, radius, surface]);
+    if (instant) {
+      finish();
+      return;
+    }
+    let last = performance.now();
+    const tick = (now: number) => {
+      const dt = Math.max(0, (now - last) / 1000);
+      last = Math.max(now, last);
+      const moving = stepMorph(state, dt);
+      apply();
+      if (
+        !moving ||
+        (!opening &&
+          state.open.value <= 0.006 &&
+          (!glass || Math.abs(1 - state.trigger.value) < 0.012))
+      ) {
+        finish();
+        return false;
+      }
+      return true;
+    };
+    // Update both the DOM and the two glass bodies on the renderer's clock.
+    // The root morph moves only WebGL shapes and data-lg-ignore inner content, never the surface box.
+    return runMotion(scene, tick, false);
+  }, [
+    menu.open,
+    menu.sub,
+    menu.trigger,
+    menu.point,
+    shown,
+    scene,
+    radius,
+    surface,
+    place,
+    role,
+    setOpenSub,
+    keepTrigger,
+    syncProxy,
+  ]);
 
-  // The trigger shows as it was if the panel goes away mid-morph (unmounted while open).
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (menu.sub) return;
     const trigger = menu.trigger.current;
     return () => {
-      if (!trigger) return;
-      trigger.removeAttribute("data-lg-hidden");
-      for (const name of [
-        "--lg-menu-icon",
-        "--lg-menu-icon-scale",
-        "--lg-menu-icon-x",
-        "--lg-menu-icon-y",
-      ])
-        trigger.style.removeProperty(name);
+      if (trigger) resetTrigger(trigger);
     };
-  }, [menu.sub, menu.trigger]);
+  }, [menu.sub, menu.trigger, shown]);
 
   // A submenu springs its panel open or closed, writing straight to its style each frame.
-  useLayoutEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (!menu.sub || !shown) return;
     const node = panel.current;
     if (!node) return;
     const target = menu.open ? 1 : 0;
-    const params = menu.open ? OPEN : CLOSE;
+    const params = menu.stacked
+      ? { dampingRatio: 0.86, response: menu.open ? 0.4 : 0.25 }
+      : menu.open
+        ? OPEN
+        : CLOSE;
     const state = progress.current;
-    let frame = 0;
+    const parent = menu.stacked
+      ? menu.trigger.current?.closest<HTMLElement>("[data-lg-menu-popup]")
+      : null;
+    const labels = parent?.querySelector<HTMLElement>(":scope > [data-lg-menu-clip]");
+    // On selection, keep the already rendered child above the dimmed parent
+    // through the first part of the return. Don't run a second glass morph.
+    if (menu.dismissing && parent && labels && !prefersReducedMotion() && !scene?.error) {
+      const duration = 84;
+      const depth = Math.max(0, Math.min(1, state.value));
+      const child = node.animate(
+        [
+          { opacity: Math.min(1, depth * 4), transform: "scale(1)", transformOrigin: "50% 30%" },
+          { opacity: 0, transform: "translateY(-10px) scale(.84)", transformOrigin: "50% 30%" },
+        ],
+        { duration, easing: "cubic-bezier(.22,.62,.34,1)", fill: "forwards" },
+      );
+      const dim = labels.animate([{ opacity: 1 - depth * 0.5 }, { opacity: 0 }], {
+        duration,
+        fill: "forwards",
+      });
+      const recede = parent.animate([{ scale: String(1 - depth * 0.03125) }, { scale: "1" }], {
+        duration,
+      });
+      child.onfinish = () => {
+        springSet(state, 0);
+        setShown(false);
+      };
+      return () => {
+        child.cancel();
+        dim.cancel();
+        recede.cancel();
+      };
+    }
+    const releaseParent = () => {
+      if (parent) parent.style.scale = "";
+      if (labels) labels.style.opacity = "";
+    };
     let last = performance.now();
     const apply = () => {
       const p = state.value;
+      const at = geometry.current;
+      if (menu.stacked && at && clip.current) {
+        // Drive the parent and child from one spring, including during a reversal.
+        // A separate CSS transition forces the scene to track a second animation.
+        if (parent) parent.style.scale = String(1 - 0.03125 * p);
+        if (labels) labels.style.opacity = String(1 - 0.5 * p);
+        const { width: w, height: h } = at.panel;
+        const start = Math.min(64, h);
+        const height = start + (h - start) * p;
+        const inset = (1 - p) * PANEL_INSET;
+        const box = { x: inset, y: 0, width: w - 2 * inset, height };
+        surface?.setShapes([menuBody(box, radius, 0, Math.min(1, p * 2.5))], "stack");
+        clip.current.style.clipPath =
+          p >= 1 ? "" : `inset(0 ${inset}px ${h - height}px round ${radius}px)`;
+        node.style.opacity = String(Math.min(1, Math.max(0, p * 4)));
+        return;
+      }
       const scale = SEED + (1 - SEED) * p;
       // At rest it has no scale: a submenu inside it is placed against the window.
       node.style.scale = Math.abs(scale - 1) < 1e-3 ? "" : `${scale}`;
       node.style.opacity = p >= 1 ? "" : `${Math.min(1, Math.max(0, p * 2.2))}`;
       node.style.setProperty("--lg-menu-content", `${Math.min(1, Math.max(0, (p - 0.45) / 0.45))}`);
     };
-    if (prefersReducedMotion() || menu.instant) {
-      state.value = target;
-      state.velocity = 0;
+    if (prefersReducedMotion() || menu.instant || scene?.error) {
+      springSet(state, target);
       apply();
+      releaseParent();
+      if (menu.open && menu.stacked) surface?.setShapes([], "stack");
       if (!menu.open) setShown(false);
       return;
     }
+    springTo(state, target, params);
     const tick = (now: number) => {
-      const dt = Math.min(0.05, (now - last) / 1000);
-      last = now;
-      const omega = (2 * Math.PI) / params.response;
-      // Small fixed steps keep the spring stable at any frame rate.
-      for (let t = 0; t < dt; t += 1 / 480) {
-        const h = Math.min(1 / 480, dt - t);
-        const accel =
-          omega * omega * (target - state.value) - 2 * params.dampingRatio * omega * state.velocity;
-        state.velocity += accel * h;
-        state.value += state.velocity * h;
-      }
+      const moving = stepSpring(state, Math.max(0, (now - last) / 1000));
+      last = Math.max(last, now);
       apply();
-      const settled = Math.abs(target - state.value) < 0.001 && Math.abs(state.velocity) < 0.01;
-      if (settled) {
-        state.value = target;
-        state.velocity = 0;
-        apply();
+      if (!moving) {
+        releaseParent();
+        if (menu.open && menu.stacked) surface?.setShapes([], "stack");
         if (!menu.open) setShown(false);
-        return;
+        return false;
       }
-      frame = requestAnimationFrame(tick);
+      return true;
     };
     apply();
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
-  }, [menu.open, menu.instant, shown]);
+    const stop = runMotion(scene, tick, true);
+    return () => {
+      stop();
+      releaseParent();
+    };
+  }, [
+    menu.open,
+    menu.instant,
+    menu.dismissing,
+    menu.sub,
+    menu.stacked,
+    menu.trigger,
+    shown,
+    scene,
+    surface,
+    radius,
+    syncProxy,
+  ]);
+
+  const covered = menu.open && sub.stacked;
+  const moveTo = useCallback((target: HTMLElement | undefined) => {
+    if (!target) return;
+    panel.current?.removeAttribute("data-lg-pointer");
+    target.focus({ preventScroll: true });
+    const scroller = content.current;
+    if (scroller) {
+      const top = target.offsetTop - PANEL_INSET;
+      const bottom = target.offsetTop + target.offsetHeight + PANEL_INSET;
+      if (top < scroller.scrollTop) scroller.scrollTop = top;
+      else if (bottom > scroller.scrollTop + scroller.clientHeight)
+        scroller.scrollTop = bottom - scroller.clientHeight;
+    }
+    setActive(target);
+  }, []);
 
   // Focus on open, and close on a press outside.
   useEffect(() => {
@@ -885,22 +1186,34 @@ function MenuPanel({
     const items = () => ownItems(node);
     const focus = menu.focusOnOpen.current;
     menu.focusOnOpen.current = null;
-    if (focus === "first") {
-      const first = items()[0];
-      first?.focus({ preventScroll: true });
-      if (first) setActive(first);
-    } else if (focus === "last") items().at(-1)?.focus({ preventScroll: true });
-    else if (focus !== "none") node.focus({ preventScroll: true });
-    if (menu.sub) return;
+    if (focus === "first" || focus === "last" || focus === "selected") {
+      const rows = items().filter((item) => !item.hasAttribute("data-lg-menu-back"));
+      const target =
+        (focus === "selected" &&
+          rows.find((row) => row.getAttribute("aria-selected") === "true")) ||
+        rows.at(focus === "last" ? -1 : 0);
+      if (target) moveTo(target);
+      else node.focus({ preventScroll: true });
+    } else if (focus !== "none") node.focus({ preventScroll: true });
+  }, [menu.open, menu.focusOnOpen, moveTo]);
+
+  useEffect(() => {
+    if (!menu.open || (menu.sub && !menu.stacked)) return;
+    const node = panel.current;
+    if (!node) return;
     const outside = (event: PointerEvent) => {
-      const target = event.target as Node;
-      if (node.contains(target)) return;
-      // A press on a menu's button toggles it there; on a context menu's region it opens anew.
-      if (menu.point.current === null && menu.trigger.current?.contains(target)) return;
+      const target = event.target;
+      if (!(target instanceof Element) || node.contains(target)) return;
+      const popup = target.closest<HTMLElement>("[data-lg-menu-popup]");
+      if (popup?.dataset.lgMenuTree === menu.rootId) {
+        if (menu.stacked && popup.contains(menu.trigger.current)) menu.setOpen(false, "trigger");
+        return;
+      }
+      if (menu.sub || (menu.point === null && menu.trigger.current?.contains(target))) return;
       menu.setOpen(false);
     };
     const away = () => {
-      if (!document.hasFocus()) menu.setOpen(false);
+      if (!menu.sub && !document.hasFocus()) menu.setOpen(false);
     };
     document.addEventListener("pointerdown", outside, true);
     window.addEventListener("blur", away);
@@ -912,20 +1225,17 @@ function MenuPanel({
 
   useEffect(() => {
     if (menu.open) return;
+    alignedScroll.current = false;
     clearTimeout(switching.current);
     switching.current = undefined;
+    pending.current = null;
+    lastPoint.current = null;
+    typed.current = { text: "", at: 0 };
     setActive(null);
     setOpenSub(null);
   }, [menu.open, setOpenSub]);
 
   if (!shown) return null;
-
-  const moveTo = (target: HTMLElement | undefined) => {
-    if (!target) return;
-    target.focus({ preventScroll: true });
-    target.scrollIntoView({ block: "nearest" });
-    setActive(target);
-  };
 
   const keyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const node = panel.current;
@@ -935,6 +1245,15 @@ function MenuPanel({
     const items = ownItems(node);
     const current = items.findIndex((item) => item === document.activeElement);
     let next: number | null = null;
+    const rtl = getComputedStyle(node).direction === "rtl";
+    const horizontal = items[current]?.closest("[data-lg-menu-actions]");
+    if (horizontal && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+      event.preventDefault();
+      const group = items.filter((item) => horizontal.contains(item));
+      const delta = (event.key === "ArrowRight") !== rtl ? 1 : -1;
+      moveTo(group[(group.indexOf(items[current]!) + delta + group.length) % group.length]);
+      return;
+    }
     switch (event.key) {
       case "ArrowDown":
         next = current < 0 ? 0 : current + 1;
@@ -954,7 +1273,8 @@ function MenuPanel({
         menu.setOpen(false, "trigger");
         return;
       case "ArrowLeft":
-        if (!menu.sub) return;
+      case "ArrowRight":
+        if (!menu.sub || (event.key === "ArrowRight") !== rtl) return;
         event.preventDefault();
         menu.setOpen(false, "trigger");
         return;
@@ -966,12 +1286,14 @@ function MenuPanel({
         if (event.key.length !== 1 || event.metaKey || event.ctrlKey || event.altKey) return;
         const now = performance.now();
         const search = typed.current;
-        search.text = (now - search.at > TYPEAHEAD_MS ? "" : search.text) + event.key.toLowerCase();
+        const letter = event.key.toLocaleLowerCase();
+        search.text =
+          now - search.at > TYPEAHEAD_MS || search.text === letter ? letter : search.text + letter;
         search.at = now;
         if (search.text === " ") return;
         const label = (item: HTMLElement) =>
           (item.dataset.lgLabel ?? item.textContent ?? "").trim().toLowerCase();
-        const from = Math.max(0, current);
+        const from = current;
         const order = [...items.slice(from + (search.text.length === 1 ? 1 : 0)), ...items];
         const found = order.find((item) => label(item).startsWith(search.text));
         if (found) {
@@ -985,16 +1307,19 @@ function MenuPanel({
     moveTo(items[(next + items.length) % items.length]);
   };
 
-  // A submenu grows out of the corner nearest its row; a root menu's morph draws its own growth.
-  const origin = (placed.current?.side ?? side) === "left" ? "100% 0%" : "0% 0%";
-
   return (
     <div
       {...props}
       ref={mergedRef}
       id={menu.popupId}
-      role="menu"
-      aria-labelledby={menu.triggerId}
+      role={role}
+      aria-labelledby={
+        props["aria-label"] ? undefined : (props["aria-labelledby"] ?? menu.triggerId)
+      }
+      inert={!menu.open}
+      data-lg-menu-tree={menu.rootId}
+      data-lg-menu-covered={covered ? "" : undefined}
+      data-lg-menu-stacked={menu.stacked ? "" : undefined}
       tabIndex={-1}
       data-lg-menu-popup=""
       data-side={side}
@@ -1005,14 +1330,22 @@ function MenuPanel({
         zIndex: 50,
         // While it closes, the panel lets the pointer through to what is beneath.
         pointerEvents: menu.open ? undefined : "none",
-        transformOrigin: origin,
-        ["--lg-menu-row-padding" as string]: `${rowPadding}px`,
+        transformOrigin: menu.sub
+          ? undefined
+          : align === "end"
+            ? "100% 0%"
+            : align === "center"
+              ? "50% 0%"
+              : "0% 0%",
+        width,
+        borderRadius: radius,
+        ["--lg-menu-radius" as string]: `${radius}px`,
         ...style,
       }}
       onKeyDown={chain(keyDown, onKeyDown)}
       onPointerMove={chain((event: ReactPointerEvent<HTMLDivElement>) => {
         // A closing menu's rows don't answer the pointer: crossing them must not open anything.
-        if (!menu.open) return;
+        if (!menu.open || covered || event.pointerType === "touch") return;
         const point = { x: event.clientX, y: event.clientY };
         const previous = lastPoint.current;
         lastPoint.current = point;
@@ -1025,6 +1358,7 @@ function MenuPanel({
           return;
         }
         const item = target?.closest<HTMLElement>(itemSelector) ?? null;
+        if (!item && !openSub) setActive(null);
         if (!item || item === active) {
           // Back on the active row: a switch that was waiting is dropped.
           if (item === active) {
@@ -1040,10 +1374,14 @@ function MenuPanel({
           switching.current = undefined;
           pending.current = null;
           if (!openRef.current) return;
+          panel.current?.setAttribute("data-lg-pointer", "");
           setActive(item);
           item.focus({ preventScroll: true });
           // Moving onto another row closes an open submenu; its own row opens it again.
-          if (item.dataset.lgSubmenu !== openSub) setOpenSub(item.dataset.lgSubmenu ?? null);
+          const id = item.hasAttribute("data-lg-menu-stack")
+            ? null
+            : (item.dataset.lgSubmenu ?? null);
+          if (id !== openSub) setOpenSub(id);
         };
         clearTimeout(switching.current);
         switching.current = undefined;
@@ -1067,17 +1405,80 @@ function MenuPanel({
         switching.current = undefined;
         pending.current = null;
         // The row of an open submenu stays lit while the pointer is in the submenu.
-        if (openSub !== null) return;
+        if (openSub !== null || !menu.open || panel.current?.matches(":focus-within") === false)
+          return;
         setActive(null);
         panel.current?.focus({ preventScroll: true });
       }, onPointerLeave)}
     >
       <SurfaceContext value={surface}>
-        <GlassHighlight target={active} tint={active?.dataset.lgTint ?? null} />
-        <CurrentRows panel={panel} active={active} />
         <SubHost value={subHost}>
-          <div ref={content} data-lg-menu-content="">
-            {children}
+          {!menu.sub && !menu.point && !keepTrigger && Boolean(scene && !scene.error) && (
+            <div
+              ref={faceHostRef}
+              data-lg-menu-face-proxy=""
+              data-lg-ignore=""
+              aria-hidden="true"
+            />
+          )}
+          {/* Labels are composited by the browser. Recapturing them while they move
+              wastes work and makes the submenu refract a second copy of the text. */}
+          <div ref={clip} inert={covered} data-lg-menu-clip="" data-lg-ignore="">
+            {scrollCue.up && (
+              <div
+                data-lg-scroll-cue="up"
+                aria-hidden="true"
+                onClick={() => content.current?.scrollBy({ top: -140, behavior: "smooth" })}
+              >
+                <svg viewBox="0 0 16 16">
+                  <path d="M4.5 9.75 8 6.25l3.5 3.5" />
+                </svg>
+              </div>
+            )}
+            <div
+              ref={content}
+              data-lg-menu-content=""
+              data-scroll-top={scrollCue.up ? "" : undefined}
+              data-scroll-bottom={scrollCue.down ? "" : undefined}
+              onScroll={syncScrollCue}
+            >
+              <RowHighlight target={covered || !menu.open ? null : active} />
+              {menu.stacked && (
+                <>
+                  <div
+                    data-lg-menu-back=""
+                    data-lg-menu-item=""
+                    role="menuitem"
+                    tabIndex={-1}
+                    onClick={() => menu.setOpen(false, "trigger")}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        menu.setOpen(false, "trigger");
+                      }
+                    }}
+                  >
+                    {menu.back}
+                    <svg data-lg-menu-chevron="" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M5 9L12 16L19 9" />
+                    </svg>
+                  </div>
+                  <GlassMenuSeparator />
+                </>
+              )}
+              {children}
+            </div>
+            {scrollCue.down && (
+              <div
+                data-lg-scroll-cue="down"
+                aria-hidden="true"
+                onClick={() => content.current?.scrollBy({ top: 140, behavior: "smooth" })}
+              >
+                <svg viewBox="0 0 16 16">
+                  <path d="M4.5 6.25 8 9.75l3.5-3.5" />
+                </svg>
+              </div>
+            )}
           </div>
         </SubHost>
       </SurfaceContext>
@@ -1085,46 +1486,19 @@ function MenuPanel({
   );
 }
 
-/** Rows marked `current` (the page that's open) rest on a pill of their own. */
-function CurrentRows({
-  panel,
-  active,
-}: {
-  panel: React.RefObject<HTMLDivElement | null>;
-  active: HTMLElement | null;
-}) {
-  const [rows, setRows] = useState<readonly HTMLElement[]>([]);
-  useLayoutEffect(() => {
-    const node = panel.current;
-    if (!node) return;
-    const read = () => {
-      const next = [...node.querySelectorAll<HTMLElement>("[data-lg-menu-current]")].filter(
-        (row) => row.closest("[data-lg-menu-popup]") === node,
-      );
-      setRows((previous) =>
-        previous.length === next.length && previous.every((row, i) => row === next[i])
-          ? previous
-          : next,
-      );
+// Light only the target row. A travelling pill sweeps across unrelated
+// actions, especially when entering the horizontal action group.
+function RowHighlight({ target }: { target: HTMLElement | null }) {
+  useIsomorphicLayoutEffect(() => {
+    if (!target) return;
+    target.setAttribute("data-lg-menu-active", "");
+    if (target.dataset.lgTint) target.style.setProperty("--lg-row-tint", target.dataset.lgTint);
+    return () => {
+      target.removeAttribute("data-lg-menu-active");
+      target.style.removeProperty("--lg-row-tint");
     };
-    read();
-    const observer = new MutationObserver(read);
-    observer.observe(node, {
-      subtree: true,
-      childList: true,
-      attributeFilter: ["data-lg-menu-current"],
-    });
-    return () => observer.disconnect();
-  }, [panel]);
-  return (
-    <>
-      {rows
-        .filter((row) => row !== active)
-        .map((row, index) => (
-          <GlassHighlight key={index} target={row} tint={row.dataset.lgTint ?? null} />
-        ))}
-    </>
-  );
+  }, [target]);
+  return null;
 }
 
 export interface GlassMenuItemProps extends Omit<
@@ -1141,11 +1515,15 @@ export interface GlassMenuItemProps extends Omit<
   disabled?: boolean;
   /** A symbol before the label. */
   icon?: ReactNode;
+  /** A second line of supporting text. */
+  subtitle?: ReactNode;
+  /** Use the destructive action color. Default: false. */
+  destructive?: boolean;
   /** Text at the end of the row, such as a shortcut. */
   detail?: ReactNode;
   /** A choice among several (`menuitemradio`), an on/off choice (`menuitemcheckbox`), or neither. */
   role?: "menuitem" | "menuitemradio" | "menuitemcheckbox";
-  /** For a radio or checkbox item: chosen. It shows a tick at the end of the row. */
+  /** For a radio or checkbox item: chosen. It shows a leading checkmark. */
   checked?: boolean;
   /** The row for what's open now (the current page): it rests on a pill of its own. */
   current?: boolean;
@@ -1163,6 +1541,8 @@ export function GlassMenuItem({
   closeOnSelect = true,
   disabled = false,
   icon,
+  subtitle,
+  destructive,
   detail,
   role = "menuitem",
   checked,
@@ -1177,6 +1557,7 @@ export function GlassMenuItem({
   ...props
 }: GlassMenuItemProps) {
   const menu = useMenu("GlassMenuItem");
+  const press = useActionPress(disabled, "row");
   const row = useRef<HTMLElement | null>(null);
   const mergedRef = useMergedRef<HTMLElement>(row, ref, refOf(render));
   const choose = () => {
@@ -1192,24 +1573,33 @@ export function GlassMenuItem({
     "aria-disabled": disabled || undefined,
     "aria-current": current ? ("page" as const) : undefined,
     "data-lg-menu-item": "",
+    onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => {
+      props.onPointerDown?.(event);
+      press(event);
+    },
+    "data-lg-menu-destructive": destructive ? "" : undefined,
     "data-lg-menu-current": current ? "" : undefined,
     "data-lg-tint": tint ?? undefined,
-    "data-lg-label": label,
-    onClick: chain((event: MouseEvent<HTMLElement>) => {
-      if (disabled) {
-        event.preventDefault();
-        return;
-      }
-      choose();
-    }, onClick),
-    onKeyDown: chain((event: KeyboardEvent<HTMLElement>) => {
-      if (event.key === "Enter" || event.key === " ") {
-        event.preventDefault();
-        // A link row follows its link as a click would.
-        if (render) row.current?.click();
-        else choose();
-      }
-    }, onKeyDown),
+    "data-lg-label": label ?? (typeof children === "string" ? children : undefined),
+    onClick: chain(
+      (event: MouseEvent<HTMLElement>) => {
+        if (disabled) {
+          event.preventDefault();
+          return;
+        }
+        if (!event.defaultPrevented) choose();
+      },
+      disabled ? undefined : onClick,
+    ),
+    onKeyDown: chain(
+      (event: KeyboardEvent<HTMLElement>) => {
+        if (!event.defaultPrevented && (event.key === "Enter" || event.key === " ")) {
+          event.preventDefault();
+          row.current?.click();
+        }
+      },
+      disabled ? undefined : onKeyDown,
+    ),
   };
   const inner = (
     <>
@@ -1218,7 +1608,10 @@ export function GlassMenuItem({
           {icon}
         </span>
       )}
-      <span data-lg-menu-label="">{children}</span>
+      <span data-lg-menu-label="">
+        {children}
+        {subtitle != null && <span data-lg-menu-subtitle="">{subtitle}</span>}
+      </span>
       {detail !== undefined && <span data-lg-menu-detail="">{detail}</span>}
       {role !== "menuitem" && (
         <svg data-lg-menu-check="" viewBox="0 0 24 24" aria-hidden="true">
@@ -1227,17 +1620,24 @@ export function GlassMenuItem({
       )}
     </>
   );
-  if (render && isValidElement(render))
-    return cloneElement(
-      asAny(render),
-      { ...mergeProps(propsOf(render), { ...props, ...own }), ref: mergedRef },
-      inner,
-    );
+  if (render && isValidElement(render)) {
+    const merged = mergeProps(propsOf(render), { ...props, ...own });
+    if (disabled) {
+      merged.onClick = own.onClick;
+      merged.onKeyDown = own.onKeyDown;
+    }
+    return cloneElement(asAny(render), { ...merged, ref: mergedRef }, inner);
+  }
   return (
     <div {...props} {...own} ref={mergedRef}>
       {inner}
     </div>
   );
+}
+
+/** A horizontal strip of equally sized icon and label actions. */
+export function GlassMenuActions(props: ComponentPropsWithRef<"div">) {
+  return <div role="group" data-lg-menu-actions="" {...props} />;
 }
 
 /** A small title over a group of items. */
@@ -1251,25 +1651,41 @@ export function GlassMenuSeparator(props: ComponentPropsWithRef<"div">) {
 }
 
 export interface GlassMenuSubmenuProps extends ComponentPropsWithRef<"div"> {
+  /** Expand over the row or open a separate panel beside it. Default: "stack". */
+  presentation?: "stack" | "side";
   /** Called when the submenu opens or closes. */
   onOpenChange?: (open: boolean) => void;
 }
 
-/**
- * A row that opens a menu beside it: a `GlassMenuSubmenuTrigger` and a `GlassMenuSubmenuPopup`,
- * inside this wrapper. It opens when the pointer rests on the row, on a click, or with Right
- * arrow or Enter; Left arrow or Escape closes it. Choosing one of its items closes every menu.
- */
-export function GlassMenuSubmenu({ onOpenChange, children, ...props }: GlassMenuSubmenuProps) {
+/** A nested menu that expands in place by default. */
+export function GlassMenuSubmenu({
+  onOpenChange,
+  presentation = "stack",
+  children,
+  ...props
+}: GlassMenuSubmenuProps) {
   const parent = useMenu("GlassMenuSubmenu");
   const host = useContext(SubHost);
   const id = useId();
   const changed = useRef(onOpenChange);
-  changed.current = onOpenChange;
+  useIsomorphicLayoutEffect(() => {
+    changed.current = onOpenChange;
+  }, [onOpenChange]);
   const trigger = useRef<HTMLElement | null>(null);
-  const point = useRef<{ x: number; y: number } | null>(null);
   const focusOnOpen = useRef<FocusOnOpen | null>(null);
   const open = host?.openSub === id;
+  const stacked = presentation === "stack";
+  const header = Children.toArray(children).find(
+    (part): part is ReactElement<GlassMenuSubmenuTriggerProps> =>
+      isValidElement(part) && part.type === GlassMenuSubmenuTrigger,
+  )?.props;
+  const restore = useRef(false);
+  useIsomorphicLayoutEffect(() => {
+    if (!open && restore.current) {
+      restore.current = false;
+      trigger.current?.focus({ preventScroll: true });
+    }
+  }, [open]);
   const wasOpen = useRef(open);
   useEffect(() => {
     if (wasOpen.current === open) return;
@@ -1279,10 +1695,10 @@ export function GlassMenuSubmenu({ onOpenChange, children, ...props }: GlassMenu
   const setOpen = useCallback(
     (next: boolean, focus?: FocusOnOpen | "trigger") => {
       if (next) focusOnOpen.current = focus === "trigger" ? null : (focus ?? "none");
-      else if (focus === "trigger") trigger.current?.focus();
-      host?.setOpenSub(next ? id : null);
+      restore.current = !next && focus === "trigger";
+      host?.setOpenSub(next ? id : null, next && stacked);
     },
-    [host, id],
+    [host, id, stacked],
   );
   const context = useMemo<MenuContext>(
     () => ({
@@ -1290,14 +1706,39 @@ export function GlassMenuSubmenu({ onOpenChange, children, ...props }: GlassMenu
       setOpen,
       closeAll: parent.closeAll,
       sub: true,
+      rootId: parent.rootId,
+      stacked,
+      dismissing: host?.closing,
+      back: (
+        <>
+          {header?.icon && (
+            <span data-lg-menu-icon="" aria-hidden="true">
+              {header.icon}
+            </span>
+          )}
+          <span data-lg-menu-label="">{header?.children ?? "Back"}</span>
+        </>
+      ),
       instant: (host?.swapped ?? false) || (host?.closing ?? false),
       triggerId: `${id}-trigger`,
       popupId: `${id}-popup`,
       trigger,
-      point,
+      point: null,
       focusOnOpen,
+      faceHost: null,
+      setFaceHost: () => {},
     }),
-    [open, setOpen, parent.closeAll, host?.swapped, host?.closing, id],
+    [
+      open,
+      setOpen,
+      parent.rootId,
+      parent.closeAll,
+      host?.swapped,
+      host?.closing,
+      id,
+      header,
+      stacked,
+    ],
   );
   return (
     <div data-lg-menu-submenu="" {...props}>
@@ -1314,6 +1755,8 @@ export interface GlassMenuSubmenuTriggerProps extends Omit<
 /** The row that opens a submenu: its label, the value it holds (`detail`) and a chevron. */
 export function GlassMenuSubmenuTrigger({
   icon,
+  subtitle,
+  destructive,
   detail,
   disabled = false,
   tint,
@@ -1326,6 +1769,7 @@ export function GlassMenuSubmenuTrigger({
   ...props
 }: GlassMenuSubmenuTriggerProps) {
   const menu = useMenu("GlassMenuSubmenuTrigger");
+  const press = useActionPress(disabled, "row");
   const mergedRef = useMergedRef<HTMLDivElement>(
     menu.trigger as React.RefObject<HTMLDivElement | null>,
     ref,
@@ -1342,6 +1786,8 @@ export function GlassMenuSubmenuTrigger({
       id={menu.triggerId}
       data-lg-menu-item=""
       data-lg-menu-subtrigger=""
+      data-lg-menu-destructive={destructive ? "" : undefined}
+      data-lg-menu-stack={menu.stacked ? "" : undefined}
       data-lg-submenu={sub}
       data-lg-menu-open={menu.open ? "" : undefined}
       data-lg-menu-current={current ? "" : undefined}
@@ -1349,23 +1795,39 @@ export function GlassMenuSubmenuTrigger({
       data-lg-label={label}
       {...props}
       ref={mergedRef}
-      onClick={chain(() => {
-        if (!disabled) menu.setOpen(!menu.open, "none");
-      }, onClick)}
-      onKeyDown={chain((event: KeyboardEvent<HTMLDivElement>) => {
-        if (disabled) return;
-        if (event.key === "ArrowRight" || event.key === "Enter" || event.key === " ") {
-          event.preventDefault();
-          menu.setOpen(true, "first");
-        }
-      }, onKeyDown)}
+      onPointerDown={(event) => {
+        props.onPointerDown?.(event);
+        press(event);
+      }}
+      onClick={chain(
+        (event: MouseEvent<HTMLDivElement>) => {
+          if (!disabled && !event.defaultPrevented)
+            menu.setOpen(!menu.open, menu.stacked ? "panel" : "none");
+        },
+        disabled ? undefined : onClick,
+      )}
+      onKeyDown={chain(
+        (event: KeyboardEvent<HTMLDivElement>) => {
+          if (disabled || event.defaultPrevented) return;
+          const forward =
+            getComputedStyle(event.currentTarget).direction === "rtl" ? "ArrowLeft" : "ArrowRight";
+          if (event.key === forward || event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            menu.setOpen(true, "first");
+          }
+        },
+        disabled ? undefined : onKeyDown,
+      )}
     >
       {icon !== undefined && (
         <span data-lg-menu-icon="" aria-hidden="true">
           {icon}
         </span>
       )}
-      <span data-lg-menu-label="">{children}</span>
+      <span data-lg-menu-label="">
+        {children}
+        {subtitle != null && <span data-lg-menu-subtitle="">{subtitle}</span>}
+      </span>
       {detail !== undefined && <span data-lg-menu-detail="">{detail}</span>}
       <svg data-lg-menu-chevron="" viewBox="0 0 24 24" aria-hidden="true">
         <path d="M9 6L15 12L9 18" />
@@ -1382,246 +1844,11 @@ export interface GlassMenuSubmenuPopupProps extends Omit<
   side?: "left" | "right";
 }
 
-/** The submenu's panel, beside its row, its first row level with it. */
+/** The nested panel. In side presentation its first row lines up with its trigger. */
 export function GlassMenuSubmenuPopup({
   side = "right",
   offset = 10,
   ...props
 }: GlassMenuSubmenuPopupProps) {
   return <GlassMenuPopup side={side} align="start" offset={offset} {...props} />;
-}
-
-// ---------------------------------------------------------------------------------------------
-// The morph: every value from springs
-// solved in closed form, so it is exact at any frame rate and can be interrupted anywhere.
-// ---------------------------------------------------------------------------------------------
-
-interface Spring {
-  value: number;
-  velocity: number;
-  target: number;
-  dampingRatio: number;
-  response: number;
-}
-
-const spring = (value: number): Spring => ({
-  value,
-  velocity: 0,
-  target: value,
-  dampingRatio: 1,
-  response: 0.3,
-});
-
-/** Retarget, keeping the value and (unless given) the velocity. */
-function aim(
-  s: Spring,
-  target: number,
-  params: { dampingRatio: number; response: number },
-  velocity?: number,
-) {
-  s.target = target;
-  s.dampingRatio = params.dampingRatio;
-  s.response = params.response;
-  if (velocity !== undefined) s.velocity = velocity;
-}
-
-/** Advance by `dt` seconds with the exact solution; returns whether it is still moving. */
-function advance(s: Spring, dt: number): boolean {
-  const x0 = s.value - s.target;
-  const v0 = s.velocity;
-  if (Math.abs(x0) < 1e-4 && Math.abs(v0) < 1e-3) {
-    s.value = s.target;
-    s.velocity = 0;
-    return false;
-  }
-  const w = (2 * Math.PI) / s.response;
-  const z = s.dampingRatio;
-  let x: number;
-  let v: number;
-  if (z < 1) {
-    const wd = w * Math.sqrt(1 - z * z);
-    const e = Math.exp(-z * w * dt);
-    const c = x0;
-    const k = (v0 + z * w * c) / wd;
-    const cos = Math.cos(wd * dt);
-    const sin = Math.sin(wd * dt);
-    x = e * (c * cos + k * sin);
-    v = e * (-z * w * (c * cos + k * sin) + (-c * wd * sin + k * wd * cos));
-  } else {
-    const e = Math.exp(-w * dt);
-    const b = v0 + w * x0;
-    x = (x0 + b * dt) * e;
-    v = (b - w * (x0 + b * dt)) * e;
-  }
-  s.value = s.target + x;
-  s.velocity = v;
-  return true;
-}
-
-const OPEN_SPRING = { dampingRatio: 0.75, response: 0.35 };
-const CLOSE_SPRING = { dampingRatio: 0.8, response: 0.49 };
-const TRAVEL_OPEN = { dampingRatio: 1, response: 0.2 };
-const KICK_OPEN = { dampingRatio: 0.64, response: 0.38 };
-const KICK_CLOSE = { dampingRatio: 0.81, response: 0.335 };
-const CONTENT_SCALE = { dampingRatio: 0.75, response: 0.61 };
-/** The panel's push away from the button as it opens, per unit of their distance per second. */
-const KICK_VELOCITY = 7;
-/** The button shrinks to this, travelling this share of the way to the panel's centre. */
-const BUTTON_END = 0.25;
-const TRAVEL_SHARE = 0.25;
-/** The panel starts as a circle this share of the button's size (18 on a 56 pt button). */
-const SEED_SHARE = 18 / 56;
-const CONTENT_FROM = 1.305;
-const CONTENT_BLUR = 4;
-/** Closing, the content is gone once the progress has dropped by this much. */
-const CLOSE_GONE = 0.2;
-/** A panel with no glass button to close into fades out over its last third, and is gone
- * once it is this small: never a lingering dot. */
-const SEEDLESS_FADE = 0.35;
-const SEEDLESS_GONE = 0.04;
-/** Closing into a glass button, the button shows again once the panel is this close to it. */
-const HOME_GONE = 0.02;
-
-interface Morph {
-  readonly open: Spring;
-  readonly travel: Spring;
-  readonly kick: Spring;
-  readonly scale: Spring;
-  heading: { toward: "open" | "closed"; p0: number; a0: number };
-  alpha: number;
-}
-
-function createMorph(): Morph {
-  return {
-    open: spring(0),
-    travel: spring(0),
-    kick: spring(0),
-    scale: spring(CONTENT_FROM),
-    heading: { toward: "open", p0: 0, a0: 0 },
-    alpha: 0,
-  };
-}
-
-function retarget(m: Morph, opening: boolean, instant: boolean) {
-  m.heading = {
-    toward: opening ? "open" : "closed",
-    p0: Math.min(1, Math.max(0, m.open.value)),
-    a0: m.alpha,
-  };
-  if (instant) {
-    for (const s of [m.open, m.travel]) {
-      s.value = s.target = opening ? 1 : 0;
-      s.velocity = 0;
-    }
-    m.kick.value = m.kick.target = m.kick.velocity = 0;
-    m.scale.value = m.scale.target = 1;
-    m.scale.velocity = 0;
-    return;
-  }
-  if (opening) {
-    aim(m.open, 1, OPEN_SPRING);
-    aim(m.travel, 1, TRAVEL_OPEN);
-    aim(m.kick, 0, KICK_OPEN, KICK_VELOCITY);
-    m.scale.value = m.alpha > 0 ? Math.min(CONTENT_FROM, m.scale.value) : CONTENT_FROM;
-    aim(m.scale, 1, CONTENT_SCALE);
-  } else {
-    aim(m.open, 0, CLOSE_SPRING);
-    aim(m.travel, 0, CLOSE_SPRING);
-    aim(m.kick, 0, KICK_CLOSE);
-  }
-}
-
-function stepMorph(m: Morph, dt: number): boolean {
-  let moving = false;
-  for (const s of [m.open, m.travel, m.kick, m.scale]) moving = advance(s, dt) || moving;
-  return moving;
-}
-
-const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
-const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
-
-/** One frame: the panel and button rects (the menu's px), and the content's transform. */
-function morphFrame(
-  m: Morph,
-  at: {
-    panel: Rect;
-    button: Rect;
-    /** The button's press growth now (it keeps falling, with its bounce, as the menu opens). */
-    growth: number;
-    /** No glass button to hide a seed in: the panel grows from a point. */
-    seedless: boolean;
-    side: "top" | "bottom" | "left" | "right";
-    radius: number;
-  },
-) {
-  const P = at.panel;
-  const B = at.button;
-  const pc = { x: P.x + P.width / 2, y: P.y + P.height / 2 };
-  const bc = { x: B.x + B.width / 2, y: B.y + B.height / 2 };
-  const a = { x: Math.sign(pc.x - bc.x) || 1, y: Math.sign(pc.y - bc.y) || 1 };
-  const near = { x: pc.x - (a.x * P.width) / 2, y: pc.y - (a.y * P.height) / 2 };
-  const h = Math.max(0, m.open.value);
-  const g = Math.min(1, h);
-  const d = clamp01(m.open.value);
-  // A glass button travels a quarter of the way into the panel as it shrinks; a plain trigger
-  // stays put, and the panel grows from (and shrinks back into) its centre.
-  const travel = at.seedless ? 0 : TRAVEL_SHARE * m.travel.value;
-  const v = { x: (pc.x - bc.x) * travel, y: (pc.y - bc.y) * travel };
-  const seed = at.seedless ? 0 : SEED_SHARE * Math.min(B.width, B.height);
-  const width = lerp(seed, P.width, h);
-  const height = (width / Math.max(P.width, 1)) * lerp(P.width, P.height, h);
-  const nx = lerp(bc.x + v.x - (a.x * seed) / 2, near.x, h);
-  const ny = lerp(bc.y + v.y - (a.y * seed) / 2, near.y, h);
-  const vertical = at.side === "top" || at.side === "bottom";
-  const kick = {
-    x: vertical ? 0 : m.kick.value * (pc.x - bc.x),
-    y: vertical ? m.kick.value * (pc.y - bc.y) : 0,
-  };
-  // Closing out of a glass button, the panel lands on the whole button, not a seed inside it,
-  // and the button stays its size: the menu becomes the button again.
-  const home = !at.seedless && m.heading.toward === "closed";
-  const landing = home
-    ? {
-        x: lerp(B.x, P.x, h) + kick.x,
-        y: lerp(B.y, P.y, h) + kick.y,
-        width: lerp(B.width, P.width, h),
-        height: lerp(B.height, P.height, h),
-      }
-    : null;
-  const cx = nx + (a.x * width) / 2 + kick.x;
-  const cy = ny + (a.y * height) / 2 + kick.y;
-  const scale = home ? at.growth : at.growth * lerp(1, BUTTON_END, g);
-  // The melt between button and panel: 24 px for a 56 px button, in proportion to this one, and only once the panel has started to grow. At rest the seed sits inside the button,
-  // and a full-size melt would inflate a small button (it then shrank back when the morph ended).
-  const merge = 24 * (Math.min(B.width, B.height) / 56) * clamp01(h / 0.15);
-  const bw = B.width * scale;
-  const bh = B.height * scale;
-
-  const heading = m.heading;
-  const alpha =
-    heading.toward === "open"
-      ? heading.p0 >= 1
-        ? 1
-        : lerp(heading.a0, 1, clamp01((d - heading.p0) / (1 - heading.p0)))
-      : heading.a0 * (1 - clamp01((heading.p0 - d) / CLOSE_GONE));
-  m.alpha = alpha;
-
-  const anchorNow = { x: cx, y: cy - (a.y * height) / 2 };
-  const anchorRest = { x: P.x + P.width / 2, y: a.y > 0 ? P.y : P.y + P.height };
-  return {
-    panel: landing ?? { x: cx - width / 2, y: cy - height / 2, width, height },
-    button: home
-      ? { x: B.x, y: B.y, width: bw, height: bh }
-      : { x: bc.x + v.x - bw / 2, y: bc.y + v.y - bh / 2, width: bw, height: bh },
-    buttonScale: scale,
-    merge,
-    grown: h,
-    iconAlpha: 1 - g,
-    lift: g,
-    contentAlpha: alpha,
-    contentScale: m.scale.value,
-    blur: CONTENT_BLUR * (1 - d),
-    shift: { x: anchorNow.x - anchorRest.x, y: anchorNow.y - anchorRest.y },
-    anchorRest: `50% ${a.y > 0 ? "0%" : "100%"}`,
-  };
 }

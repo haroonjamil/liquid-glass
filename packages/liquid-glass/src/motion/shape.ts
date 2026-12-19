@@ -11,6 +11,8 @@ export const shape = (
     alpha?: number;
     merge?: number;
     tint?: Rgba | null;
+    selectionColor?: Rgba;
+    stretchLabels?: boolean;
     light?: number;
     smoothing?: number;
   } = {},
@@ -24,6 +26,8 @@ export const shape = (
   merge: extra.merge ?? 0,
   tint: extra.tint ?? null,
   light: extra.light ?? 0,
+  ...(extra.stretchLabels && { stretchLabels: true }),
+  ...(extra.selectionColor && { selectionColor: extra.selectionColor }),
   ...(extra.smoothing === undefined ? {} : { smoothing: extra.smoothing }),
 });
 
@@ -34,7 +38,14 @@ export function sameShapes(a: readonly Shape[], b: readonly Shape[], epsilon = 1
     const p = a[i];
     const q = b[i];
     if (!p || !q) return false;
-    if (p.role !== q.role || p.tint !== q.tint || p.smoothing !== q.smoothing) return false;
+    if (
+      p.role !== q.role ||
+      p.tint !== q.tint ||
+      p.selectionColor !== q.selectionColor ||
+      p.stretchLabels !== q.stretchLabels ||
+      p.smoothing !== q.smoothing
+    )
+      return false;
     if (
       Math.abs(p.rect.x - q.rect.x) > epsilon ||
       Math.abs(p.rect.y - q.rect.y) > epsilon ||

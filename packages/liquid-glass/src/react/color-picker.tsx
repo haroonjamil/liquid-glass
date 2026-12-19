@@ -1,11 +1,14 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ComponentPropsWithRef, CSSProperties, KeyboardEvent, PointerEvent } from "react";
+import { createSpring, springSet, springTo, stepSpring } from "../core/spring";
+import { rubberBand } from "../core/rubber-band";
 import type { Appearance } from "../protocol";
 import {
+  capturePointer,
   prefersReducedMotion,
   useGlassEngine,
-  useGlassScene,
   useGlassSurface,
+  useIsomorphicLayoutEffect,
   useMergedRef,
   useSurfaceMotion,
 } from "./hooks";
@@ -72,10 +75,21 @@ function hsvToHex({ h, s, v }: Hsv): string {
  * The wheel's pixels, drawn once per size: a gradient can't draw it (its stops crease and band
  * in eight bits). Dithered below one step so the soft blends don't band either.
  */
+const WHEEL_CACHE_LIMIT = 16;
 const wheels = new Map<number, Promise<string>>();
 function wheelImage(pixels: number): Promise<string> {
   let image = wheels.get(pixels);
   if (image) return image;
+  if (wheels.size >= WHEEL_CACHE_LIMIT) {
+    const oldest = wheels.entries().next().value;
+    if (oldest) {
+      wheels.delete(oldest[0]);
+      oldest[1].then(
+        (url) => URL.revokeObjectURL(url),
+        () => undefined,
+      );
+    }
+  }
   image = new Promise<string>((resolve, reject) => {
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = pixels;
@@ -119,6 +133,7 @@ function wheelImage(pixels: number): Promise<string> {
 /** The lens over the knob: its size at rest (the knob) and lifted, px. */
 const KNOB = 14;
 const LENS = 60;
+const PULL_LIMIT = 12;
 /** A finger hides the lens's middle, so under one it lifts a little higher. */
 const TOUCH_GROWTH = 1.1;
 /** The lift: a quick, slightly bouncy rise and a smooth fall. */
@@ -169,7 +184,6 @@ export function GlassColorPicker({
   ...props
 }: GlassColorPickerProps) {
   const engine = useGlassEngine();
-  const scene = useGlassScene();
   // Hue and saturation survive a black or gray color, which has neither.
   const [hsv, setHsv] = useState<Hsv>(
     () => hexToHsv(value ?? defaultValue) ?? { h: 211, s: 1, v: 1 },
@@ -183,7 +197,9 @@ export function GlassColorPicker({
       setHsv({ h: next.s && next.v ? next.h : hsv.h, s: next.v ? next.s : hsv.s, v: next.v });
   }
   const latest = useRef(hsv);
-  latest.current = hsv;
+  useIsomorphicLayoutEffect(() => {
+    latest.current = hsv;
+  }, [hsv]);
   const [pressed, setPressed] = useState<"pointer" | "touch" | "key" | null>(null);
   const [image, setImage] = useState<string>();
 
@@ -194,7 +210,7 @@ export function GlassColorPicker({
     appearance,
     specular,
     lensHeight: LENS * TOUCH_GROWTH,
-    overhang: (LENS * TOUCH_GROWTH) / 2 + 4,
+    overhang: (LENS * TOUCH_GROWTH) / 2 + PULL_LIMIT + 4,
     radius: undefined,
     smoothing: undefined,
     tint: undefined,
@@ -218,64 +234,75 @@ export function GlassColorPicker({
   }, [size]);
 
   // The lift springs between the knob (0) and the lens (1, or a little more under a finger).
-  const lift = useRef({ value: 0, velocity: 0 });
+  const lift = useRef(createSpring());
+  const pull = useRef(createSpring());
+  const pointer = useRef<number | null>(null);
   const target = pressed === null ? 0 : pressed === "touch" ? TOUCH_GROWTH : 1;
   const knob = useRef<HTMLSpanElement | null>(null);
   const point = useRef<HTMLSpanElement | null>(null);
-  useSurfaceMotion(surface, "lens", (_now, dt) => {
-    const state = lift.current;
-    if (prefersReducedMotion()) {
-      state.value = target;
-      state.velocity = 0;
-    } else {
-      const params = target > state.value ? RISE : FALL;
-      const w = (2 * Math.PI) / params.response;
-      for (let t = 0; t < dt; t += 1 / 240) {
-        const h = Math.min(1 / 240, dt - t);
-        const accel = w * w * (target - state.value) - 2 * params.dampingRatio * w * state.velocity;
-        state.velocity += accel * h;
-        state.value += state.velocity * h;
+  const wake = useSurfaceMotion(
+    surface,
+    "lens",
+    (_now, dt) => {
+      const state = lift.current;
+      const edge = pull.current;
+      if (prefersReducedMotion()) {
+        springSet(state, target);
+        springSet(edge, 0);
+      } else {
+        if (state.target !== target) springTo(state, target, target ? RISE : FALL);
+        if (!target && edge.target !== 0) springTo(edge, 0, RISE);
       }
-    }
-    const moving = Math.abs(target - state.value) > 1e-3 || Math.abs(state.velocity) > 1e-3;
-    if (!moving) {
-      state.value = target;
-      state.velocity = 0;
-    }
-    const p = Math.max(0, state.value);
-    const shown = Math.min(1, p);
-    if (knob.current) knob.current.style.opacity = String(1 - Math.min(1, shown * 3));
-    if (point.current)
-      point.current.style.opacity = String(Math.min(1, Math.max(0, shown * 2 - 1)));
-    if (p < 0.004 || !engine) return { shapes: [], moving };
-    const radians = (latest.current.h * Math.PI) / 180;
-    const cx = size / 2 + Math.cos(radians) * latest.current.s * (size / 2);
-    const cy = size / 2 + Math.sin(radians) * latest.current.s * (size / 2);
-    const d = KNOB + (LENS - KNOB) * p;
-    const rect = { x: cx - d / 2, y: cy - d / 2, width: d, height: d };
-    const r = d / 2;
-    return {
-      shapes: [
-        {
-          role: "thumb",
-          rect,
-          radii: [r, r, r, r],
-          lift: shown,
-          magnify: 1,
-          alpha: Math.min(1, p * 4),
-          merge: 0,
-          tint: null,
-          light: 0,
-        },
-      ],
-      moving,
-    };
-  });
+      const lifting = stepSpring(state, dt);
+      const moving = stepSpring(edge, dt) || lifting;
+      const p = Math.max(0, state.value);
+      const shown = Math.min(1, p);
+      if (knob.current) knob.current.style.opacity = String(1 - Math.min(1, shown * 3));
+      if (point.current)
+        point.current.style.opacity = String(Math.min(1, Math.max(0, shown * 2 - 1)));
+      if (p < 0.004 || !engine) return { shapes: [], moving };
+      const radians = (latest.current.h * Math.PI) / 180;
+      const cx = size / 2 + Math.cos(radians) * latest.current.s * (size / 2);
+      const cy = size / 2 + Math.sin(radians) * latest.current.s * (size / 2);
+      const d = KNOB + (LENS - KNOB) * p;
+      // The sampled color remains at the rim. Only the glass yields past it.
+      const distance = pull.current.value * shown;
+      const dx = Math.cos(radians) * distance;
+      const dy = Math.sin(radians) * distance;
+      const width = d + Math.abs(dx);
+      const height = d + Math.abs(dy);
+      const rect = { x: cx + (dx - width) / 2, y: cy + (dy - height) / 2, width, height };
+      const r = Math.min(width, height) / 2;
+      return {
+        shapes: [
+          {
+            role: "thumb",
+            rect,
+            radii: [r, r, r, r],
+            lift: shown,
+            magnify: 1,
+            alpha: Math.min(1, p * 4),
+            merge: 0,
+            tint: null,
+            light: 0,
+          },
+        ],
+        moving,
+      };
+    },
+    "still",
+  );
+
+  useIsomorphicLayoutEffect(() => {
+    if (!disabled) return;
+    pointer.current = null;
+    setPressed(null);
+  }, [disabled]);
 
   // The lens's motion rests once it settles: a press, a release or a new color wakes it.
-  useLayoutEffect(() => {
-    scene?.requestFrame();
-  }, [scene, target, hsv.h, hsv.s]);
+  useIsomorphicLayoutEffect(() => {
+    wake();
+  }, [wake, target, hsv.h, hsv.s]);
 
   const change = (next: Hsv) => {
     const before = hsvToHex(latest.current);
@@ -289,6 +316,10 @@ export function GlassColorPicker({
     const box = event.currentTarget.getBoundingClientRect();
     const dx = event.clientX - (box.left + box.width / 2);
     const dy = event.clientY - (box.top + box.height / 2);
+    if (!box.width) return;
+    const beyond = Math.max(0, Math.hypot(dx, dy) / box.width - 0.5) * size;
+    springTo(pull.current, rubberBand(beyond, PULL_LIMIT), RISE);
+    wake();
     change({
       h: wrap((Math.atan2(dy, dx) * 180) / Math.PI),
       s: clamp01(Math.hypot(dx, dy) / (box.width / 2)),
@@ -296,7 +327,8 @@ export function GlassColorPicker({
     });
   };
   const release = (event: PointerEvent<HTMLElement>) => {
-    if (pressed === null || pressed === "key") return;
+    if (pointer.current !== event.pointerId) return;
+    pointer.current = null;
     if (event.currentTarget.hasPointerCapture(event.pointerId))
       event.currentTarget.releasePointerCapture(event.pointerId);
     setPressed(null);
@@ -355,16 +387,17 @@ export function GlassColorPicker({
         aria-valuetext={`${current}, hue ${Math.round(hsv.h)} degrees, saturation ${Math.round(hsv.s * 100)} percent`}
         aria-disabled={disabled || undefined}
         onPointerDown={(event) => {
-          if (disabled || event.button !== 0) return;
+          if (disabled || event.button !== 0 || pointer.current !== null) return;
+          pointer.current = event.pointerId;
           event.preventDefault();
           // Focused for the keys, without the keyboard's focus ring.
           event.currentTarget.focus({ preventScroll: true, focusVisible: false });
-          event.currentTarget.setPointerCapture(event.pointerId);
+          capturePointer(event.currentTarget, event.pointerId);
           setPressed(event.pointerType === "touch" ? "touch" : "pointer");
           pick(event);
         }}
         onPointerMove={(event) => {
-          if (pressed === "pointer" || pressed === "touch") pick(event);
+          if (!disabled && pointer.current === event.pointerId) pick(event);
         }}
         onPointerUp={release}
         onPointerCancel={release}

@@ -84,8 +84,29 @@ export function createHighlightMachine(
       let moving = false;
       for (const spring of box) moving = stepSpring(spring, dt) || moving;
       moving = stepSpring(alpha, dt) || moving;
+      // Let the leading edge arrive first. Bound the extension by the
+      // remaining distance so a fast pass can't run off the surface.
+      const lead = (axis: Spring, size: number) => {
+        const distance = axis.target - axis.value;
+        if (axis.velocity * distance <= 0) return 0;
+        return (
+          Math.sign(distance) *
+          Math.min(
+            Math.abs(distance),
+            Math.abs(axis.velocity) * config.leadSeconds,
+            size * config.maxLead,
+          )
+        );
+      };
+      const dx = lead(x, width.value);
+      const dy = lead(y, height.value);
       return {
-        rect: { x: x.value, y: y.value, width: width.value, height: height.value },
+        rect: {
+          x: x.value + Math.min(dx, 0),
+          y: y.value + Math.min(dy, 0),
+          width: width.value + Math.abs(dx),
+          height: height.value + Math.abs(dy),
+        },
         alpha: Math.max(0, Math.min(1, alpha.value)),
         moving,
       };

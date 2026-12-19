@@ -39,7 +39,7 @@ test("non-space offsets match /\\S/gu over random text", () => {
     const length = Math.floor(random() * 40);
     let text = "";
     for (let i = 0; i < length; i += 1)
-      text += String.fromCharCode(units[Math.floor(random() * units.length)]!);
+      text += String.fromCharCode(units[Math.floor(random() * units.length)]);
     expect(nonSpaceStops(text)).toEqual(regexStops(text));
   }
 });
@@ -103,7 +103,7 @@ test("decoded bitmaps keep the eviction they had when only they were idle", asyn
   for (const resource of images) store.acquire(resource);
   store.take();
   for (const resource of images) store.release(resource);
-  expect(store.take().releases).toEqual([images[0]!.bitmap]);
+  expect(store.take().releases).toEqual([images[0].bitmap]);
   expect(store.get("img|b")).toBe(images[1]);
 });
 

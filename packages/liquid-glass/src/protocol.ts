@@ -194,7 +194,7 @@ export interface Material {
   readonly lightAngle?: number | null;
 }
 
-export type ShapeRole = "body" | "lens" | "pill" | "thumb";
+export type ShapeRole = "body" | "lens" | "pill" | "thumb" | "slider";
 
 /**
  * One rounded rectangle of glass inside a surface, in the surface's own (untransformed) CSS px.
@@ -218,6 +218,10 @@ export interface Shape {
   readonly alpha: number;
   readonly merge: number;
   readonly tint: Rgba | null;
+  /** Tint of labels seen through this bar's selection pill and moving lens. */
+  readonly selectionColor?: Rgba;
+  /** Remap captured labels with a deforming button body. */
+  readonly stretchLabels?: boolean;
   /** Extra brightness from a press, 0..1. */
   readonly light: number;
 }

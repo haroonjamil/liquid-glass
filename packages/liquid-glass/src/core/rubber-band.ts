@@ -31,6 +31,7 @@ export function rubberBandPull(
   rect: Rect,
   limit: number,
   resistance: number,
+  verticalLimit = limit,
 ): { x: number; y: number } {
   const dx =
     point.x < rect.x
@@ -44,5 +45,5 @@ export function rubberBandPull(
       : point.y > rect.y + rect.height
         ? point.y - rect.y - rect.height
         : 0;
-  return { x: rubberBand(dx, limit, resistance), y: rubberBand(dy, limit, resistance) };
+  return { x: rubberBand(dx, limit, resistance), y: rubberBand(dy, verticalLimit, resistance) };
 }

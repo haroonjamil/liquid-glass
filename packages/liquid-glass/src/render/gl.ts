@@ -7,12 +7,20 @@
 
 export type GL = WebGL2RenderingContext;
 
-export function compileProgram(
+export interface PendingProgram {
+  readonly name: string;
+  readonly program: WebGLProgram;
+  readonly vs: WebGLShader;
+  readonly fs: WebGLShader;
+}
+
+/** Start compiling and linking a program without blocking on LINK_STATUS. */
+export function beginProgram(
   gl: GL,
   name: string,
   vertex: string,
   fragment: string,
-): WebGLProgram {
+): PendingProgram {
   const program = gl.createProgram();
   const vs = gl.createShader(gl.VERTEX_SHADER);
   const fs = gl.createShader(gl.FRAGMENT_SHADER);
@@ -29,6 +37,12 @@ export function compileProgram(
   gl.attachShader(program, vs);
   gl.attachShader(program, fs);
   gl.linkProgram(program);
+  return { name, program, vs, fs };
+}
+
+/** Validate a program started with `beginProgram` and release its shader objects. */
+export function finishProgram(gl: GL, pending: PendingProgram): WebGLProgram {
+  const { name, program, vs, fs } = pending;
   // Check link status once rather than stalling on each shader's COMPILE_STATUS first.
   if (!gl.getProgramParameter(program, gl.LINK_STATUS) && !gl.isContextLost()) {
     const vsFailed = !gl.getShaderParameter(vs, gl.COMPILE_STATUS);
@@ -46,6 +60,23 @@ export function compileProgram(
   gl.deleteShader(vs);
   gl.deleteShader(fs);
   return program;
+}
+
+/** Release a pending program that will never be finished (disposed before first use). */
+export function abortProgram(gl: GL, pending: PendingProgram | null | undefined): void {
+  if (!pending) return;
+  gl.deleteShader(pending.vs);
+  gl.deleteShader(pending.fs);
+  gl.deleteProgram(pending.program);
+}
+
+export function compileProgram(
+  gl: GL,
+  name: string,
+  vertex: string,
+  fragment: string,
+): WebGLProgram {
+  return finishProgram(gl, beginProgram(gl, name, vertex, fragment));
 }
 
 /** Uniform locations by name, looked up once per program. */

@@ -5,7 +5,9 @@ import {
   meaningfulChange,
   resolveTone,
   stepAdapt,
+  tintTone,
 } from "../src/core/adapt";
+import { parseColor } from "../src/core/color";
 import { resolveMaterial } from "../src/core/material";
 import { createTelemetry } from "../src/scene/telemetry";
 
@@ -79,4 +81,25 @@ test("settled glass keeps its state from step to step, and moving glass gets a n
   expect(easing.state).not.toBe(settled.state);
   expect(easing.moving).toBe(true);
   expect(easing.state.shown?.luma).toBeGreaterThan(dusk.luma);
+});
+
+test("strongly tinted glass takes the label tone its tint needs, whatever is behind it", () => {
+  const bright = { luma: 0.92, bright: 0.9, contrast: 0.05, detail: 0 };
+  const toneOver = (tint: string, appearance: "light" | "dark") => {
+    const input = {
+      kind: "regular",
+      appearance,
+      flips: false,
+      tintTone: tintTone(parseColor(tint)),
+    } as const;
+    const first = stepAdapt({ ...initialAdapt(appearance), target: bright }, input, 1 / 60, false);
+    return first.state;
+  };
+  for (const tint of ["#0088ffb3", "#111111b3", "#ff3b30b3", "#af52deb3", "#ff2d55b3"]) {
+    expect(toneOver(tint, "light")).toMatchObject({ tone: "dark", labels: 1, mix: 0 });
+  }
+  // A pale strong tint keeps dark labels on dark glass; a faint tint leaves the appearance's.
+  expect(toneOver("#ffffffb3", "dark").tone).toBe("light");
+  expect(toneOver("#0088ff40", "light").tone).toBe("light");
+  expect(toneOver("#0088ff40", "dark").tone).toBe("dark");
 });

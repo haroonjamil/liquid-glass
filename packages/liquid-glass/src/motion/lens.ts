@@ -1,31 +1,31 @@
 /**
  * The tab bar's selection, as a pure state machine: events in, one frame of shapes out.
  *
- * At rest a glass pill sits on the selected segment. A press lifts a lens out of it: the lens
- * grows to 1.5 times the pill and magnifies what is under it, while the pill fades beneath it
- * and the whole bar swells a little and brightens under the finger. Dragging carries the lens
- * after the finger on a soft spring; its speed squashes it along its path, and it wobbles when
- * the finger stops. A finger outside the bar pulls the bar after it through a rubber band, and
- * the bar squeezes across the pull. Letting go settles the lens on the nearest segment (or the
- * tapped one), the lift falls, the lens fades along an ease-out and the pill returns.
+ * The same lift drives the pill, magnification and rim, so a second press can interrupt
+ * the handoff in either direction. A floating bar also swells and follows an outward pull.
+ * Both profiles grow by an inset based on height, independently of the width of the tab.
  *
  * The constants are in `constants.ts`. Segments can be of any width: the lens
  * position is its centre along the bar, and its rest size is interpolated between segments.
  */
 
-import type { Radii, Rect, Shape } from "../protocol";
+import type { Radii, Rect, Rgba, Shape } from "../protocol";
 import type { Box, RadiusSpec } from "../core/geometry";
 import { clamp, fromBox, resolveRadii, scaleRadii } from "../core/geometry";
-import { createSpring, cubicBezier, springSet, springTo, stepSpring } from "../core/spring";
+import { createSpring, springSet, springTo, stepSpring } from "../core/spring";
 import type { Spring, SpringParams } from "../core/spring";
 import {
   lens as config,
+  lensHover,
   segmentedDeform,
   segmentedLens,
   segmentedSquashAcross,
+  stretch,
+  deform,
+  tabSquashAcross,
   tunedHz,
 } from "./constants";
-import { createDeform, deformMoving, squash, stepDeform } from "./deform";
+import { createDeform, deformMoving, stepDeform } from "./deform";
 import type { Deform } from "./deform";
 import {
   createLift,
@@ -41,15 +41,7 @@ import {
 } from "./lift";
 import type { Lift, PressLight } from "./lift";
 import { shape } from "./shape";
-import {
-  createPull,
-  followBar,
-  pullMoving,
-  pullRelease,
-  pullToward,
-  stepPull,
-  stretchedBox,
-} from "./stretch";
+import { createPull, pullMoving, pullRelease, pullToward, stepPull, stretchedBox } from "./stretch";
 import type { Pull } from "./stretch";
 
 export interface LensLayout {
@@ -59,7 +51,7 @@ export interface LensLayout {
   readonly segments: readonly Rect[];
   /** Segments a drag must not settle on. */
   readonly disabled?: readonly boolean[];
-  /** Device pixels per CSS px, for the drag slop. */
+  /** Device pixels per CSS px. */
   readonly dpr: number;
 }
 
@@ -73,6 +65,11 @@ export interface LensFrame {
   readonly lensAlpha: number;
   /** 0..1: how lifted the lens is (drives magnification and shadow). */
   readonly lift: number;
+  /** The lens's centre magnification. */
+  readonly magnify: number;
+  /** The faint pill on the hovered segment, null while there is none to draw. */
+  readonly hoverPill: Rect | null;
+  readonly hoverAlpha: number;
   readonly selected: number;
   readonly moving: boolean;
 }
@@ -83,48 +80,45 @@ type Touch =
   | { readonly phase: "dragging"; readonly index: number }
   | { readonly phase: "settling" };
 
-type PillState =
-  | { readonly phase: "resting" }
-  | { readonly phase: "following" }
-  | { readonly phase: "returning"; readonly at: number; readonly from: number };
-
-type LensPresence =
-  | { readonly phase: "gone" }
-  | { readonly phase: "shown" }
-  | { readonly phase: "departing"; readonly at: number; readonly from: number };
-
 interface State {
   selected: number;
   touch: Touch;
-  finger: { originX: number; drag: number; reach: number; pointerY: number | null };
+  finger: { originX: number; drag: number; pointerY: number | null };
   /** The lens centre along the bar. */
   readonly x: Spring;
   readonly lift: Lift;
-  liftBefore: number;
   readonly bar: {
-    phase: "up" | "down";
-    readonly pressed: Spring;
     readonly grow: Spring;
     readonly pull: Pull;
     readonly light: PressLight;
   };
-  readonly presence: { pillState: PillState; lensState: LensPresence; pill: number; lens: number };
   readonly deform: Deform;
+  /** The segment under a hovering pointer, and its pill's opacity and centre along the bar. */
+  readonly hover: { index: number | null; readonly alpha: Spring; readonly x: Spring };
+  /** When the last press began, ms. */
+  pressedAt: number;
+  /** A tap that moved the selection lets the lift fall at this time (ms); null when not held. */
+  liftHoldUntil: number | null;
 }
 
 export interface LensMachine {
   /** New measurements. Without a touch the lens stays on the selected segment. */
   layout(layout: LensLayout): void;
-  /** A finger or pointer went down on segment `index` at `point` (bar px). */
-  press(index: number, point: { x: number; y: number }): void;
+  /** A pointer hovers over segment `index`, or over none (null). */
+  hover(index: number | null): void;
+  /**
+   * A finger or pointer went down on segment `index` at `point` (bar px); `now` is
+   * performance.now() in ms.
+   */
+  press(index: number, point: { x: number; y: number }, now?: number): void;
   /** The finger moved (bar px). */
   move(point: { x: number; y: number }): void;
   /**
    * The finger lifted. With `commit` the lens settles on the nearest segment after a drag, or
    * on the pressed one after a tap; without, it returns to the selection. Returns the segment
-   * now selected.
+   * now selected. `now` is performance.now() in ms.
    */
-  release(commit: boolean): number;
+  release(commit: boolean, now?: number): number;
   /** The selection changed from outside (keyboard, a controlled value). */
   select(index: number, animate?: boolean): void;
   /** Advance by `dt` seconds; `now` is performance.now() in ms. */
@@ -133,9 +127,6 @@ export interface LensMachine {
   readonly touching: boolean;
   readonly dragging: boolean;
 }
-
-/** The pill's growth when fully lifted, before the press share. */
-const liftGrowth = (config.held - 1) * (1 - config.pressShare);
 
 /**
  * "tabBar": a floating tab bar (the bar swells, the lens trails the finger on a soft spring and
@@ -151,21 +142,20 @@ export function createLensMachine(
   let layout = initial;
   const reduced = () => options.reducedMotion?.() ?? false;
   const quiet = options.profile === "segmented";
-  const springs = quiet
-    ? {
-        lift: segmentedLens.lift,
-        tap: segmentedLens.tap,
-        snap: segmentedLens.snap,
-        follow: segmentedLens.follow,
-      }
-    : { lift: config.lift, tap: config.tap, snap: config.snap, follow: config.follow };
+  const springs = quiet ? segmentedLens : config;
+  const { minLiftMs, magnify, outsetAlong, outsetAcross } = springs;
+  const travel = (target: number, spring: SpringParams) => {
+    if (reduced()) springSet(state.x, target);
+    else springTo(state.x, target, spring);
+  };
 
   const centre = (index: number): number => {
     const seg = layout.segments[clamp(index, 0, Math.max(0, layout.segments.length - 1))];
     return seg ? seg.x + seg.width / 2 : layout.bar.x + layout.bar.width / 2;
   };
-  const first = () => centre(0);
-  const last = () => centre(layout.segments.length - 1);
+  const reversed = () => centre(0) > centre(layout.segments.length - 1);
+  const first = () => centre(reversed() ? layout.segments.length - 1 : 0);
+  const last = () => centre(reversed() ? 0 : layout.segments.length - 1);
 
   /** The resting pill size and vertical centre where the lens is, interpolated between segments. */
   const faceAt = (x: number): { width: number; height: number; y: number } => {
@@ -176,8 +166,9 @@ export function createLensMachine(
       y: layout.bar.y + layout.bar.height / 2,
     };
     if (segs.length === 0) return fallback;
+    const rtl = reversed();
     const at = (i: number) => {
-      const s = segs[i] ?? segs[0]!;
+      const s = segs[rtl ? segs.length - 1 - i : i] ?? segs[0]!;
       return { c: s.x + s.width / 2, width: s.width, height: s.height, y: s.y + s.height / 2 };
     };
     let lower = at(0);
@@ -214,114 +205,88 @@ export function createLensMachine(
   const state: State = {
     selected,
     touch: { phase: "idle" },
-    finger: { originX: 0, drag: 0, reach: 0, pointerY: null },
+    finger: { originX: 0, drag: 0, pointerY: null },
     x: createSpring(centre(selected)),
     lift: createLift(),
-    liftBefore: 0,
     bar: {
-      phase: "down",
-      pressed: createSpring(0),
       grow: createSpring(0),
       pull: createPull(),
       light: createPressLight(),
     },
-    presence: { pillState: { phase: "resting" }, lensState: { phase: "gone" }, pill: 1, lens: 0 },
-    deform: createDeform("lens", quiet ? segmentedDeform : undefined),
+    deform: createDeform(),
+    hover: { index: null, alpha: createSpring(0), x: createSpring(centre(selected)) },
+    pressedAt: 0,
+    liftHoldUntil: null,
   };
 
   const touching = () => state.touch.phase === "pressed" || state.touch.phase === "dragging";
 
+  const releaseLift = () => {
+    state.liftHoldUntil = null;
+    liftRelease(state.lift, springs.lift);
+  };
+
   /** The bar follows the finger outside its edges. */
   const pullBar = () => {
-    if (quiet) return;
+    if (reduced()) return;
     const { finger } = state;
     const point = {
       x: finger.originX + finger.drag,
       y: finger.pointerY ?? layout.bar.y + layout.bar.height / 2,
     };
-    pullToward(state.bar.pull, point, layout.bar, springs.follow);
+    if (quiet) {
+      // The segmented track stays anchored. Only its lens yields beyond an end.
+      pullToward(state.bar.pull, point, layout.bar, springs.follow, stretch.segmentLimit, 0);
+    } else {
+      pullToward(
+        state.bar.pull,
+        point,
+        layout.bar,
+        springs.follow,
+        stretch.limit,
+        stretch.crossLimit,
+      );
+    }
   };
 
   const settle = (index: number, spring: SpringParams) => {
-    if (state.touch.phase === "dragging")
-      state.touch = { phase: "pressed", index: state.touch.index };
-    else if (state.touch.phase === "idle") state.touch = { phase: "settling" };
+    if (state.touch.phase === "idle") state.touch = { phase: "settling" };
     state.selected = index;
-    springTo(state.x, centre(index), spring);
-    liftRelease(state.lift, springs.lift);
+    travel(centre(index), spring);
   };
 
   // ---------------------------------------------------------------------------------------------
-  // Presence: the pill fades out as the lens lifts, and the lens fades out after the lift falls.
+  // Hover: a faint pill on an enabled, unselected segment under the pointer while nothing presses.
   // ---------------------------------------------------------------------------------------------
 
-  const departure = (progress: number) =>
-    cubicBezier(config.departure.curve, progress, config.departure.solveSteps);
-
-  const stepPill = (lift: number, before: number, now: number) => {
-    const p = state.presence;
-    if (lift > before && lift > 0) p.pillState = { phase: "following" };
-    else if (p.pillState.phase === "following" && lift < before && lift <= config.pillGoneAt)
-      p.pillState = { phase: "returning", at: now, from: p.pill };
-    const pill = p.pillState;
-    if (pill.phase === "following") {
-      p.pill = Math.max(0, 1 - lift / config.pillGoneAt);
-      return;
-    }
-    if (pill.phase !== "returning") return;
-    const progress = clamp((now - pill.at) / config.departure.durationMs, 0, 1);
-    p.pill = pill.from + (1 - pill.from) * departure(progress);
-    if (progress >= 1) p.pillState = { phase: "resting" };
-  };
-
-  const switchLens = (now: number) => {
-    const p = state.presence;
-    const shown = p.lensState.phase === "shown";
-    const following = p.pillState.phase === "following";
-    if (following && !shown) p.lensState = { phase: "shown" };
-    else if (!following && shown) p.lensState = { phase: "departing", at: now, from: p.lens };
-  };
-
-  const stepLens = (strength: number, dt: number, now: number) => {
-    const p = state.presence;
-    const lensState = p.lensState;
-    if (lensState.phase === "shown") {
-      p.lens = Math.min(1, p.lens + config.presenceStep * dt * tunedHz);
-      return;
-    }
-    if (lensState.phase !== "departing") return;
-    const { durationMs, settledBelow, lingerDurations } = config.departure;
-    const since = now - lensState.at;
-    p.lens = Math.max(lensState.from * (1 - departure(clamp(since / durationMs, 0, 1))), strength);
+  const hovered = (): number | null => {
+    const index = state.hover.index;
     if (
-      since >= durationMs &&
-      (strength <= settledBelow || since >= durationMs * lingerDurations)
-    ) {
-      p.lens = 0;
-      p.lensState = { phase: "gone" };
-    }
+      !quiet ||
+      index === null ||
+      touching() ||
+      state.lift.value.value > 0.001 ||
+      index === state.selected
+    )
+      return null;
+    if (index < 0 || index >= layout.segments.length || layout.disabled?.[index]) return null;
+    return index;
   };
 
-  const presenceMoving = () => {
-    const p = state.presence;
-    return (
-      p.pillState.phase === "returning" ||
-      p.lensState.phase === "departing" ||
-      (p.lensState.phase === "shown" && p.lens < 1)
-    );
-  };
-
-  // The bar is "up" while touched; it comes down once the lift starts falling.
-  const stepBarPhase = (lift: number) => {
-    const { bar } = state;
-    if (touching()) {
-      if (bar.phase === "up") return;
-      bar.phase = "up";
-      springTo(bar.pressed, 1, config.barPress);
-    } else if (bar.phase === "up" && (lift <= 0 || lift < state.liftBefore)) {
-      bar.phase = "down";
-      springTo(bar.pressed, 0, config.barPress);
+  const stepHover = (dt: number) => {
+    const { alpha, x } = state.hover;
+    const index = hovered();
+    if (index !== null) {
+      const target = centre(index);
+      // A pill fading in appears in place; a shown one slides to the next segment.
+      if (reduced() || alpha.value <= 0.001) springSet(x, target);
+      else if (x.target !== target) springTo(x, target, lensHover.slide);
     }
+    const shown = index === null ? 0 : 1;
+    if (reduced()) springSet(alpha, shown);
+    else if (alpha.target !== shown) springTo(alpha, shown, lensHover.fade);
+    stepSpring(alpha, dt);
+    stepSpring(x, dt);
   };
 
   return {
@@ -344,21 +309,21 @@ export function createLensMachine(
         springTo(state.x, centre(state.selected), state.x.params ?? springs.tap);
     },
 
-    press(index, point) {
+    hover(index) {
+      state.hover.index = index;
+    },
+
+    press(index, point, now = performance.now()) {
       state.touch = { phase: "pressed", index };
-      state.finger = { originX: point.x, drag: 0, reach: state.finger.reach, pointerY: null };
-      if (!reduced()) {
-        liftPress(state.lift, springs.lift);
-        state.presence.pillState = { phase: "following" };
-      }
-      if (quiet) {
-        // The bar holds still: no swell, no light.
-        const target = centre(index);
-        if (state.x.target !== target) springTo(state.x, target, springs.tap);
-        return;
-      }
+      state.pressedAt = now;
+      state.liftHoldUntil = null;
+      state.finger = { originX: point.x, drag: 0, pointerY: null };
       const target = centre(index);
-      if (state.x.target !== target) springTo(state.x, target, springs.tap);
+      if (state.x.target !== target) travel(target, springs.tap);
+      if (reduced()) return;
+      springSet(state.hover.alpha, 0);
+      liftPress(state.lift, springs.lift);
+      if (quiet) return;
       lightPress(state.bar.light);
       springTo(state.bar.grow, 1, config.growRise);
     },
@@ -369,38 +334,37 @@ export function createLensMachine(
       state.finger.pointerY = point.y;
       const index = touch.index;
       const displacement = point.x - state.finger.originX;
-      const slop = quiet
-        ? segmentedLens.followSlopPx
-        : config.followSlopDevicePx / Math.max(1, layout.dpr);
+      const slop = springs.followSlopPx;
       if (touch.phase === "pressed" && Math.abs(displacement) < slop) {
         pullBar();
         return;
       }
       state.touch = { phase: "dragging", index };
       state.finger.drag = displacement;
-      state.finger.reach = clamp(centre(index) + displacement, first(), last());
-      springTo(state.x, state.finger.reach, springs.follow);
+      travel(clamp(centre(index) + displacement, first(), last()), springs.follow);
       pullBar();
     },
 
-    release(commit) {
+    release(commit, now = performance.now()) {
       const touch = state.touch;
       const dragging = touch.phase === "dragging";
       const pressed = touch.phase === "pressed" || touch.phase === "dragging" ? touch.index : null;
+      const before = state.selected;
       state.touch = { phase: "settling" };
-      lightRelease(state.bar.light);
-      springTo(state.bar.grow, 0, config.growFall);
-      pullRelease(state.bar.pull, config.growFall);
-      liftRelease(state.lift, springs.lift);
-      if (!commit || pressed === null) {
-        springTo(state.x, centre(state.selected), springs.tap);
-        return state.selected;
+      if (!quiet) {
+        lightRelease(state.bar.light);
+        if (state.bar.grow.target !== 0) springTo(state.bar.grow, 0, config.growFall);
       }
-      if (dragging) {
-        const index = nearest(centre(pressed) + state.finger.drag);
-        settle(index, springs.snap);
-      } else if (!layout.disabled?.[pressed]) settle(pressed, springs.tap);
-      else springTo(state.x, centre(state.selected), springs.tap);
+      if (!reduced()) pullRelease(state.bar.pull, config.recoil);
+      if (commit && pressed !== null && dragging)
+        settle(nearest(centre(pressed) + state.finger.drag), springs.snap);
+      else if (commit && pressed !== null && !layout.disabled?.[pressed])
+        settle(pressed, springs.tap);
+      else travel(centre(state.selected), springs.tap);
+      // A quick tap that moved the selection stays glass while the lens glides there.
+      const holdUntil = state.selected !== before && !reduced() ? state.pressedAt + minLiftMs : 0;
+      if (now < holdUntil) state.liftHoldUntil = holdUntil;
+      else if (state.lift.phase !== "resting") releaseLift();
       return state.selected;
     },
 
@@ -413,85 +377,85 @@ export function createLensMachine(
       }
       if (index === state.selected && state.x.target === centre(index)) return;
       settle(index, springs.tap);
+      releaseLift();
     },
 
     advance(dt, now) {
+      if (reduced()) {
+        state.liftHoldUntil = null;
+        state.lift.phase = "resting";
+        springSet(state.lift.value, 0);
+        springSet(state.x, state.x.target);
+        springSet(state.bar.grow, 0);
+        springSet(state.bar.pull.x, 0);
+        springSet(state.bar.pull.y, 0);
+        state.deform.stretch = state.deform.rate = state.deform.pace = 0;
+      }
+      if (state.liftHoldUntil !== null && now >= state.liftHoldUntil) releaseLift();
       stepLift(state.lift, dt, springs.lift);
-      const lift = state.lift.value.value;
-      stepPill(lift, state.liftBefore, now);
-      stepBarPhase(lift);
-      state.liftBefore = lift;
-      stepSpring(state.x, dt);
+      const lift = clamp(state.lift.value.value, 0, 1);
+      // Resolve the travel and deformation together at up to 1/120 s per step.
+      // A missed frame must not turn a braking impulse into a large shape jump.
+      for (let left = Math.min(dt, 0.1); left > 0; left -= 1 / tunedHz) {
+        const h = Math.min(left, 1 / tunedHz);
+        stepSpring(state.x, h);
+        stepDeform(
+          state.deform,
+          lift > 0 ? state.x.velocity : 0,
+          quiet ? segmentedDeform : deform,
+          h,
+        );
+      }
       if (state.touch.phase === "settling" && !state.x.active) state.touch = { phase: "idle" };
-      stepSpring(state.bar.pressed, dt);
-
-      const dragging = state.touch.phase === "dragging";
-      stepDeform(
-        state.deform,
-        dragging ? "reach" : "lens",
-        dragging ? state.finger.reach : state.x.value,
-        quiet ? dragging : lift > 0,
-        dt,
-      );
-      switchLens(now);
       stepLight(state.bar.light, dt);
+      stepHover(dt);
 
-      const squashed = squash(state.deform.stretch, quiet ? segmentedSquashAcross : undefined);
+      const stretchAlong = state.deform.stretch * lift;
+      const squeeze = quiet ? segmentedSquashAcross : tabSquashAcross;
       const x = state.x.value;
       const face = faceAt(x);
-      let along: number;
-      let across: number;
-      let strength: number;
-      if (quiet) {
-        // The lens grows out of the pill by fixed shares of its height, so wide segments don't
-        // grow wider lenses; it shows fully as soon as it lifts.
-        along =
-          (1 + (2 * segmentedLens.outsetAlong * face.height * lift) / Math.max(face.width, 1)) *
-          squashed.x;
-        across = (1 + 2 * segmentedLens.outsetAcross * lift) * squashed.y;
-        strength = lift;
-        state.presence.lens = lift > 0.001 ? 1 : 0;
-        state.presence.pill = Math.max(0, 1 - lift);
-      } else {
-        const scale =
-          1 +
-          (config.held - 1) *
-            ((1 - config.pressShare) * lift + config.pressShare * state.bar.pressed.value);
-        along = scale * squashed.x;
-        across = scale * squashed.y;
-        strength = clamp((Math.max(along, across) - 1) / liftGrowth, 0, 1);
-        stepLens(strength, dt, now);
-      }
+      const width = face.width + 2 * outsetAlong * face.height * lift;
+      const height = face.height * (1 + 2 * outsetAcross * lift);
+      // Crossfade early in the lift. The outgoing pill shares the lens centre and
+      // its expanding contour, so there is no second, smaller outline inside it.
+      const lensAlpha = clamp(lift / 0.32, 0, 1);
+      const pillAlpha = clamp(1 - lift / 0.55, 0, 1);
 
       stepSpring(state.bar.grow, dt);
       const growX = 1 + (config.pressWidth - 1) * state.bar.grow.value;
       const growY = 1 + (config.pressHeight - 1) * state.bar.grow.value;
       stepPull(state.bar.pull, dt);
       const bar = layout.bar;
-      const shown = stretchedBox(bar, state.bar.pull, growX, growY);
+      const shown = quiet
+        ? {
+            x: bar.x + bar.width / 2,
+            y: bar.y + bar.height / 2,
+            width: bar.width,
+            height: bar.height,
+          }
+        : stretchedBox(bar, state.bar.pull, growX, growY, stretch.drift);
       const barCx = bar.x + bar.width / 2;
       const barCy = bar.y + bar.height / 2;
 
-      const lensBox: Box = followBar(
-        {
-          x: barCx + (x - barCx) * growX,
-          y: face.y,
-          width: face.width * along,
-          height: face.height * across,
-        },
-        shown,
-        bar,
-        config.pressWidth,
-        config.pressHeight,
-      );
       const sx = shown.width / Math.max(bar.width, 1e-6);
       const sy = shown.height / Math.max(bar.height, 1e-6);
-      const pillGrowth = quiet ? 1 : 1 + liftGrowth * lift;
-      const pillBox: Box = {
-        x: shown.x + (x - barCx) * sx,
+      // Use the same mapping as the label texture, even while the bar is
+      // rebounding. Only the extra pull beyond press growth strains the lens.
+      const edge = quiet ? state.bar.pull.x.value : 0;
+      const selection = fromBox({
+        x: shown.x + (x - barCx) * sx + edge / 2,
         y: shown.y + (face.y - barCy) * sy,
-        width: face.width * pillGrowth * sx,
-        height: face.height * pillGrowth * sy,
+        width: width * (1 + stretchAlong) * (sx / growX) + Math.abs(edge),
+        height: height * (1 - squeeze * stretchAlong) * (sy / growY),
+      });
+      const hoverX = state.hover.x.value;
+      const hoverFace = faceAt(hoverX);
+      const hoverAlpha = clamp(state.hover.alpha.value, 0, 1);
+      const hoverBox: Box = {
+        x: shown.x + (hoverX - barCx) * sx,
+        y: shown.y + (hoverFace.y - barCy) * sy,
+        width: hoverFace.width * sx,
+        height: hoverFace.height * sy,
       };
 
       const moving =
@@ -499,19 +463,23 @@ export function createLensMachine(
         state.bar.grow.active ||
         liftMoving(state.lift) ||
         state.x.active ||
-        state.bar.pressed.active ||
-        (!quiet && presenceMoving()) ||
         lightMoving(state.bar.light) ||
-        (lift > 0 && deformMoving(state.deform));
+        deformMoving(state.deform) ||
+        state.liftHoldUntil !== null ||
+        state.hover.alpha.active ||
+        state.hover.x.active;
 
       return {
         bar: fromBox(shown),
         barLight: state.bar.light.value,
-        pill: fromBox(pillBox),
-        pillAlpha: state.presence.pill,
-        lens: fromBox(lensBox),
-        lensAlpha: state.presence.lens,
-        lift: strength,
+        pill: selection,
+        pillAlpha,
+        lens: selection,
+        lensAlpha,
+        lift,
+        magnify: 1 + (magnify - 1) * lift,
+        hoverPill: hoverAlpha > 0.001 ? fromBox(hoverBox) : null,
+        hoverAlpha,
         selected: state.selected,
         moving,
       };
@@ -525,7 +493,7 @@ export function createLensMachine(
  */
 export function lensShapes(
   frame: LensFrame,
-  radius: { bar: RadiusSpec; segment: RadiusSpec | null; restBar: Rect },
+  radius: { bar: RadiusSpec; segment: RadiusSpec | null; restBar: Rect; selectionColor?: Rgba },
 ): Shape[] {
   // Numeric corners scale with the bar's growth so its shape is kept; capsules stay capsules.
   const barRadii =
@@ -538,10 +506,25 @@ export function lensShapes(
             frame.bar.height / Math.max(radius.restBar.height, 1e-6),
           ),
         );
-  const shapes: Shape[] = [shape("body", frame.bar, barRadii, { light: frame.barLight })];
+  const shapes: Shape[] = [
+    shape("body", frame.bar, barRadii, {
+      light: frame.barLight,
+      selectionColor: radius.selectionColor,
+    }),
+  ];
+  // Under the selected pill, which covers it where they meet.
+  if (frame.hoverPill && frame.hoverAlpha > 0.001)
+    shapes.push(
+      shape(
+        "pill",
+        frame.hoverPill,
+        pillRadii(frame.bar, frame.hoverPill, barRadii, radius.segment),
+        { alpha: frame.hoverAlpha * lensHover.ink },
+      ),
+    );
   if (frame.pillAlpha > 0.001)
     shapes.push(
-      shape("pill", frame.pill, pillRadii(frame, barRadii, radius.segment), {
+      shape("pill", frame.pill, pillRadii(frame.bar, frame.pill, barRadii, radius.segment), {
         alpha: frame.pillAlpha,
       }),
     );
@@ -550,16 +533,15 @@ export function lensShapes(
       shape("lens", frame.lens, resolveRadii("capsule", frame.lens), {
         alpha: frame.lensAlpha,
         lift: frame.lift,
-        magnify: 1 + (config.magnify - 1) * frame.lift,
+        magnify: frame.magnify,
       }),
     );
   return shapes;
 }
 
-/** The pill's corners: as given, or the bar's less the pill's inset (concentric). */
-function pillRadii(frame: LensFrame, barRadii: Radii, segment: RadiusSpec | null): Radii {
-  if (segment !== null) return resolveRadii(segment, frame.pill);
-  const { bar, pill } = frame;
+/** A pill's corners: as given, or the bar's less the pill's inset (concentric). */
+function pillRadii(bar: Rect, pill: Rect, barRadii: Radii, segment: RadiusSpec | null): Radii {
+  if (segment !== null) return resolveRadii(segment, pill);
   const inset = Math.max(0, Math.min(pill.y - bar.y, bar.y + bar.height - pill.y - pill.height));
   const half = Math.min(pill.width, pill.height) / 2;
   return [
@@ -568,4 +550,37 @@ function pillRadii(frame: LensFrame, barRadii: Radii, segment: RadiusSpec | null
     Math.min(half, Math.max(0, barRadii[2] - inset)),
     Math.min(half, Math.max(0, barRadii[3] - inset)),
   ];
+}
+
+/**
+ * The room a lens needs around its bar: the height of the lens the surface's shadow ring is
+ * sized for, and how far the lens can reach past the bar's edges at its largest.
+ */
+export function lensRoom(
+  layout: LensLayout,
+  profile: LensProfile,
+): { lensHeight: number; overhang: number } {
+  const pill = Math.max(0, ...layout.segments.map((s) => s.height));
+  const bar = layout.bar;
+  const floating = profile === "tabBar";
+  const { outsetAcross, outsetAlong } = floating ? config : segmentedLens;
+  const deformation = floating ? deform : segmentedDeform;
+  const squashAcross = floating ? tabSquashAcross : segmentedSquashAcross;
+  const lens = pill * (1 + 2 * outsetAcross);
+  const tallest = lens * (1 - squashAcross * deformation.narrowest);
+  let past = 0;
+  for (const seg of [layout.segments[0], layout.segments[layout.segments.length - 1]]) {
+    if (!seg) continue;
+    const half = ((seg.width + 2 * outsetAlong * seg.height) * (1 + deformation.widest)) / 2;
+    const centre = seg.x + seg.width / 2;
+    past = Math.max(past, half - Math.min(centre - bar.x, bar.x + bar.width - centre));
+  }
+  if (floating) {
+    past += (bar.width * (config.pressWidth - 1)) / 2 + stretch.limit * (stretch.drift + 0.5);
+    past = Math.max(past, (tallest - bar.height) / 2 + stretch.crossLimit);
+  } else past += stretch.segmentLimit;
+  return {
+    lensHeight: Math.ceil(lens),
+    overhang: Math.ceil(Math.max(0, (tallest - bar.height) / 2, past) + 3),
+  };
 }

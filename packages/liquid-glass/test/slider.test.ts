@@ -1,0 +1,148 @@
+import { expect, test } from "vite-plus/test";
+import { createSliderMachine } from "../src/motion/slider";
+import { thumbLensRect, thumbShapes } from "../src/motion/thumb";
+
+const size = { width: 37, height: 24 };
+
+function sliderAt(hz: number) {
+  const slider = createSliderMachine();
+  let now = 0;
+  const advance = (position: number, excess = 0) => {
+    now += 1000 / hz;
+    return slider.advance(1 / hz, now, position, excess);
+  };
+  return {
+    advance,
+    press: (rtl = false) => slider.press(now, rtl),
+    release: () => slider.release(now),
+  };
+}
+
+for (const hz of [60, 120]) {
+  test(`slider lifts quickly, then returns more slowly at ${hz} Hz`, () => {
+    const slider = sliderAt(hz);
+    const rest = slider.advance(40);
+    expect(thumbShapes(size, rest, false, "slider")).toEqual([]);
+    expect(slider.advance(80).moving).toBe(false);
+    slider.press();
+    let frame = rest;
+    for (let i = 0; i < hz / 10; i++) frame = slider.advance(80);
+    expect(frame.progress).toBeGreaterThan(0.9);
+    for (let i = 0; i < hz; i++) frame = slider.advance(80);
+    expect(frame.moving).toBe(false);
+    expect(thumbShapes(size, frame, false, "slider")[0]).toMatchObject({
+      role: "slider",
+      rect: { x: -10.5, y: -7, width: 58, height: 38 },
+      alpha: 1,
+      magnify: 1,
+    });
+    slider.release();
+    for (let i = 0; i < hz / 10; i++) frame = slider.advance(80);
+    expect(frame.progress).toBeGreaterThan(0.4);
+    expect(frame.progress).toBeLessThan(0.6);
+    for (let i = 0; i < hz; i++) frame = slider.advance(80);
+    expect(frame).toEqual({ ...rest, position: 80 });
+  });
+
+  test(`slider stretches with speed, reverses and settles without losing area at ${hz} Hz`, () => {
+    const slider = sliderAt(hz);
+    slider.advance(0);
+    slider.press();
+    let frame = slider.advance(0);
+    for (let i = 1; i <= hz / 2; i++) frame = slider.advance((600 * i) / hz);
+    expect(frame.position).toBeGreaterThan(240);
+    expect(frame.position).toBeLessThan(300);
+    expect(frame.stretch).toBeGreaterThan(0.08);
+    const rect = thumbLensRect(size, frame, false, "slider");
+    expect(rect.width * rect.height).toBeCloseTo(58 * 38);
+    expect(rect.x + rect.width / 2).toBeCloseTo(size.width / 2, 1);
+    const reversed = slider.advance(280);
+    expect(reversed.position).toBeGreaterThan(frame.position);
+    for (let i = 0; i < hz * 2; i++) frame = slider.advance(10);
+    expect(frame.position).toBe(10);
+    expect(frame.lensOffset).toBe(0);
+    expect(frame.stretch).toBeCloseTo(0);
+    expect(frame.moving).toBe(false);
+  });
+
+  test(`glass trails, swings ahead and rebounds around the fill at ${hz} Hz`, () => {
+    const slider = sliderAt(hz);
+    const rtl = sliderAt(hz);
+    slider.advance(0);
+    rtl.advance(0);
+    slider.press();
+    rtl.press(true);
+    const offsets: number[] = [];
+    for (let i = 1; i <= hz; i++) {
+      const target = Math.min(300, (600 * i) / hz);
+      const frame = slider.advance(target);
+      const mirror = rtl.advance(target);
+      const rect = thumbLensRect(size, frame, false, "slider");
+      const offset = rect.x + rect.width / 2 - size.width / 2;
+      expect(offset).toBeCloseTo(-mirror.lensOffset);
+      expect(frame.position).toBeLessThanOrEqual(target);
+      offsets.push(offset);
+    }
+    expect(Math.min(...offsets.slice(0, hz / 4))).toBeLessThan(-2);
+    expect(Math.max(...offsets.slice(hz / 2))).toBeGreaterThan(2);
+    expect(Math.min(...offsets.slice(hz / 2))).toBeLessThan(-0.2);
+    // The last expansion is still visible half a second after braking.
+    expect(slider.advance(300).stretch).toBeGreaterThan(0.005);
+    for (let i = 0; i < hz / 4; i++) slider.advance(300);
+    expect(slider.advance(300).stretch).toBeCloseTo(0);
+  });
+
+  test(`a quick drag has weight and a delayed squeeze at ${hz} Hz`, () => {
+    const slider = sliderAt(hz);
+    slider.advance(0);
+    slider.press();
+    for (let i = 0; i < hz / 2; i++) slider.advance(0);
+    // Drag 160 px in 200 ms, then hold the pointer still.
+    let frame = slider.advance(0);
+    for (let i = 1; i <= hz / 5; i++) frame = slider.advance((800 * i) / hz);
+    expect(frame.position).toBeGreaterThan(80);
+    expect(frame.position).toBeLessThan(98);
+    expect(frame.stretch).toBeGreaterThan(0.07);
+    for (let i = 0; i < hz / 4; i++) frame = slider.advance(160);
+    expect(frame.position).toBeGreaterThan(155);
+    expect(frame.stretch).toBeLessThan(-0.08);
+    for (let i = 0; i < hz; i++) frame = slider.advance(160);
+    expect(frame).toMatchObject({ position: 160, stretch: 0, lensOffset: 0, moving: false });
+  });
+}
+
+test("the ends resist a pull and spring back even if the lift is interrupted", () => {
+  const slider = sliderAt(60);
+  const rest = slider.advance(0);
+  slider.press();
+  let frame = slider.advance(0, -200);
+  for (let i = 0; i < 30; i++) frame = slider.advance(0, -200);
+  expect(frame.pull).toBeLessThan(-10);
+  expect(frame.pull).toBeGreaterThan(-12);
+  expect(frame.stretch).toBeGreaterThan(0.1);
+  expect(frame.position).toBe(0);
+  slider.release();
+  for (let i = 0; i < 6; i++) frame = slider.advance(0);
+  slider.press();
+  const grabbed = slider.advance(0);
+  expect(Math.abs(grabbed.progress - frame.progress)).toBeLessThan(0.15);
+  slider.release();
+  for (let i = 0; i < 120; i++) frame = slider.advance(0);
+  expect(frame).toEqual(rest);
+});
+
+test("reduced motion gives immediate feedback without lag, stretch or overscroll", () => {
+  const slider = createSliderMachine({ reducedMotion: () => true });
+  slider.advance(0, 0, 0);
+  slider.press(0);
+  expect(slider.advance(0, 0, 240, 100)).toEqual({
+    position: 240,
+    lensOffset: 0,
+    progress: 1,
+    stretch: 0,
+    pull: 0,
+    moving: false,
+  });
+  slider.release(10);
+  expect(slider.advance(0, 10, 240).progress).toBe(0);
+});

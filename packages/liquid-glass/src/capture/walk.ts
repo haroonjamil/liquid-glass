@@ -838,10 +838,26 @@ export class Walker {
         }
       }
       const fill = style.justify && index < lines.length - 1;
-      const draft = this.run(this.key(node, index), text, style, box, input.zoom, base, fill);
+      const draft = this.run(
+        this.key(node, index),
+        text,
+        style,
+        box,
+        input.zoom,
+        base,
+        fill,
+        this.labelDpr(node.parentElement, base.owner),
+      );
       if (draft) this.adopt(draft, record);
     }
     return record;
+  }
+
+  /** A moving selection resamples its labels twice. Retain the fine strokes on 1x displays. */
+  private labelDpr(el: Element | null, owner: number): number {
+    return owner && this.dpr < 2 && el?.closest("[data-lg-segmented]:not([data-lg-native-labels])")
+      ? this.dpr * 2
+      : this.dpr;
   }
 
   /** A text run's draft, drawing its bitmap unless an identical run is cached. */
@@ -853,9 +869,10 @@ export class Walker {
     zoom: number,
     base: { owner: number; scroller: number; clip: number; opacity: number },
     fill: boolean,
+    dpr = this.dpr,
   ): BitmapDraft | null {
     if (box.width <= 0 || box.height <= 0) return null;
-    const run = { text, style, box, zoom, dpr: this.dpr, fill, subpixel: base.owner !== 0 };
+    const run = { text, style, box, zoom, dpr, fill, subpixel: base.owner !== 0 };
     const cacheKey = `${this.epoch}${runKey(run)}`;
     let resource = this.store.get(cacheKey);
     if (!resource) {
@@ -866,13 +883,7 @@ export class Walker {
     }
     const meta = resource.meta;
     if (!meta) return null;
-    return this.bitmap(
-      key,
-      base,
-      runRect(box, zoom, this.dpr, meta, resource),
-      ZERO_RADII,
-      resource,
-    );
+    return this.bitmap(key, base, runRect(box, zoom, dpr, meta, resource), ZERO_RADII, resource);
   }
 
   /** The list marker of a list item: a bullet or a number, drawn as a text run. */
@@ -1095,7 +1106,11 @@ export class Walker {
     const width = rect.width / zoom;
     const height = rect.height / zoom;
     if (!(width > 0 && height > 0)) return;
-    const scale = Math.min(rasterScale(zoom, this.dpr), 4096 / width, 4096 / height);
+    const scale = Math.min(
+      rasterScale(zoom, this.labelDpr(svg, base.owner)),
+      4096 / width,
+      4096 / height,
+    );
     const pixelWidth = Math.max(1, Math.round(width * scale));
     const pixelHeight = Math.max(1, Math.round(height * scale));
     const markup = svgMarkup(svg, style, width, height);

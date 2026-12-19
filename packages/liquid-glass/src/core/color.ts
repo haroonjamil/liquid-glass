@@ -118,9 +118,6 @@ export function parseColor(css: string): Rgba | null {
   return color;
 }
 
-/** Whether a parsed color paints nothing. */
-export const isTransparent = (color: Rgba | null): boolean => color === null || color[3] <= 0;
-
 /** Serialise for a canvas `fillStyle`. */
 export function cssRgba(color: Rgba): string {
   const byte = (value: number) => Math.round(clamp01(value) * 255);
@@ -132,9 +129,13 @@ export function cssRgba(color: Rgba): string {
  * on `element`, without touching the DOM. A custom property's computed value already has its
  * own `var()`s substituted, so one pass is enough.
  */
-export function substituteVariables(value: string, element: Element): string {
+function substituteVariables(
+  value: string,
+  element: Element,
+  computed?: CSSStyleDeclaration,
+): string {
   if (!value.includes("var(")) return value;
-  const style = getComputedStyle(element);
+  const style = computed ?? getComputedStyle(element);
   let out = "";
   let at = 0;
   while (at < value.length) {
@@ -155,13 +156,18 @@ export function substituteVariables(value: string, element: Element): string {
     const comma = inner.indexOf(",");
     const name = (comma < 0 ? inner : inner.slice(0, comma)).trim();
     const own = style.getPropertyValue(name).trim();
-    out += own || (comma < 0 ? "" : substituteVariables(inner.slice(comma + 1).trim(), element));
+    out +=
+      own || (comma < 0 ? "" : substituteVariables(inner.slice(comma + 1).trim(), element, style));
     at = end + 1;
   }
   return out;
 }
 
 /** A CSS color as it applies on `element`: `var()`s resolved there, then parsed. */
-export function resolveColor(value: string, element: Element): Rgba | null {
-  return parseColor(substituteVariables(value, element));
+export function resolveColor(
+  value: string,
+  element: Element,
+  computed?: CSSStyleDeclaration,
+): Rgba | null {
+  return parseColor(substituteVariables(value, element, computed));
 }

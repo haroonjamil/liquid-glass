@@ -9,7 +9,7 @@ export interface GlassTabBarProps extends Omit<GlassSegmentedProps, "kind" | "fl
  * tabs of a 28 px icon over a 10 px label, the selected one on a pill that lifts into a lens under a finger, follows a
  * drag and stretches the bar at its ends.
  *
- * It sizes itself for any number of tabs: each asks for `--lg-tab-width` (104 px) and they all
+ * It sizes itself for any number of tabs: each asks for `--lg-tab-width` (80 px) and they all
  * shrink evenly when that is more than the room the bar has, so two tabs make a short bar and
  * five fill a phone's width. Give the bar a `width` to have it fill a space instead.
  */
@@ -18,7 +18,12 @@ export function GlassTabBar({ material = "regular", ...props }: GlassTabBarProps
     <GlassSegmented
       {...props}
       material={material}
-      style={{ "--lg-tab-count": Children.count(props.children), ...props.style } as CSSProperties}
+      style={
+        {
+          "--lg-tab-count": Children.toArray(props.children).length,
+          ...props.style,
+        } as CSSProperties
+      }
       kind="tabs"
       floating
       data-lg-tabbar=""

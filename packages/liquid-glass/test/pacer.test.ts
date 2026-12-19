@@ -189,3 +189,30 @@ test("high-Hz display skips sub-minFrameMs idle wants() polls, wakes immediately
   expect(polls - pollsBeforeIdle).toBeLessThan(ticksToPark / 2);
   pacer.destroy();
 });
+
+test("30 Hz and missed frames advance by elapsed time without integrating a long pause", () => {
+  for (const hz of [30, 20, 1]) {
+    const run = display(hz);
+    let elapsed = 0;
+    const pacer = createPacer({
+      gesture: false,
+      boost: null,
+      telemetry: createTelemetry({ enabled: false }),
+      sample() {},
+      wants: () => ({ draw: true, awake: true }),
+      inFlight: () => 0,
+      draw(_now, dt) {
+        elapsed += dt;
+        return true;
+      },
+      step() {},
+      park() {},
+    });
+    pacer.wake();
+    run(1);
+    elapsed = 0;
+    run(hz);
+    expect(elapsed).toBeCloseTo(hz === 1 ? 0.1 : 1, 5);
+    pacer.destroy();
+  }
+});

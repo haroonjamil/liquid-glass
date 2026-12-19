@@ -107,3 +107,50 @@ export function holding(region: Region, box: Box): Box {
 export function covers(region: Region, box: Box): boolean {
   return isEmpty(box) || region.some((candidate) => contains(candidate, box));
 }
+
+/** Most boxes a painted region keeps; past it only the newest paint is kept. */
+const MAX_PAINTED = 32;
+
+/**
+ * `region` with the boxes just painted, recorded exactly: a box a new one holds is dropped, and
+ * boxes join only into exact rectangles, so the region never claims a pixel nobody painted (an
+ * L of two paints never becomes their bounding box). Past MAX_PAINTED boxes only the new paint
+ * is kept, so lookups stay short.
+ */
+export function withPainted(region: Region, painted: readonly Box[]): Box[] {
+  let kept = region.filter((old) => !painted.some((box) => contains(box, old)));
+  if (kept.length + painted.length > MAX_PAINTED) kept = [];
+  for (const box of painted) if (!isEmpty(box)) kept = joinExact(kept, box);
+  return kept;
+}
+
+/**
+ * `region` with `box` added, joined only with boxes it extends into one exact rectangle, so the
+ * region never claims a cell or pixel outside the boxes it was given.
+ */
+export function joinExact(region: readonly Box[], box: Box): Box[] {
+  let joined = box;
+  let apart = [...region];
+  for (let again = true; again;) {
+    again = false;
+    const rest: Box[] = [];
+    for (const other of apart) {
+      const both = exactUnion(joined, other);
+      if (both) {
+        joined = both;
+        again = true;
+      } else rest.push(other);
+    }
+    apart = rest;
+  }
+  apart.push(joined);
+  return apart;
+}
+
+function exactUnion(a: Box, b: Box): Box | null {
+  if (a[1] === b[1] && a[3] === b[3] && (a[2] === b[0] || b[2] === a[0]))
+    return [Math.min(a[0], b[0]), a[1], Math.max(a[2], b[2]), a[3]];
+  if (a[0] === b[0] && a[2] === b[2] && (a[3] === b[1] || b[3] === a[1]))
+    return [a[0], Math.min(a[1], b[1]), a[2], Math.max(a[3], b[3])];
+  return null;
+}

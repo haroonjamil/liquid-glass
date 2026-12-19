@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.1.0
+
+Initial `@moerat/liquid-glass` release.
+
+### Highlights
+
+- **Apple Liquid Glass controls.** Rebuilt `GlassSlider`, `GlassSwitch`, `GlassSegmented`,
+  `GlassTabBar`, and `GlassButton` with optical lens refraction, chromatic dispersion, velocity
+  squash/stretch, hover pills, and bouncy spring presses.
+- **UIKit-style `GlassMenu` and `GlassContextMenu`.** Droplet morph opening/closing from the trigger
+  or pointer, stacked and flyout submenus, horizontal action strips, subtitles, destructive items,
+  concentric row rounding, and synchronized trigger face transitions.
+- **`GlassSelect`.** Accessible combobox/listbox built on the floating glass panel with trigger and
+  option icons, option descriptions, groups and separators, `alignItemWithTrigger`, `size="sm"`,
+  `invalid` (`aria-invalid`) and `disabled` states, scrollable edge cues, and hidden form input
+  support.
+- **`GlassDialog`.** Floating Liquid Glass alert and confirmation dialog with concentric capsule
+  action buttons (`secondary`, `primary`, `destructive`, horizontal or stacked), scene-locked spring
+  animations, focus trap, Escape and backdrop dismissal.
+- **Renderer fixes.** Exact painted-region tracking and kernel-aware frost caching eliminate stale
+  blur bands and edge artifacts on growing floating panels. Strong explicit tints automatically flip
+  label contrast.
+- **Trimmed package surface.** Removed experimental `GlassProgressiveBlur`, `GlassFpsMeter`, and
+  `GlassConnectionBanner` exports.
+
 ## 0.0.3
 
 A new engine. Every glass surface is now drawn by one WebGL2 renderer in a worker, from a copy of

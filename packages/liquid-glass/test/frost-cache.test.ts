@@ -1,6 +1,6 @@
 import { expect, test } from "vite-plus/test";
-import { FrostCache, gaussianWeights, joinExact, uncovered } from "../src/render/frost";
-import type { Box } from "../src/render/rect";
+import { FrostCache, frostCell, frostReach, gaussianWeights, uncovered } from "../src/render/frost";
+import { joinExact, withPainted, type Box } from "../src/render/rect";
 import { recordingGl } from "./gl-stub";
 
 const VIEW = { width: 800, height: 600 };
@@ -126,5 +126,143 @@ test("the cells no box holds are exactly what is left uncovered, and joins never
         expect(held.filter((h) => inside(h, x, y)).length).toBeLessThanOrEqual(1);
       }
     }
+  }
+});
+
+test("frost blurs only cells whose taps stay inside what the backdrop holds, and fills the rest once it does", () => {
+  const recording = recordingGl();
+  const cache = new FrostCache(recording.gl);
+  const view = { width: 1200, height: 800 };
+  const target = { texture: {}, framebuffer: {}, width: 1200, height: 800 };
+  const cell = 3.2;
+  /** Each pass's scissor in CSS px, as [left, top, right, bottom]. */
+  const drawn = () => {
+    const out: Box[][] = [];
+    let scissor: number[] = [];
+    let pass: Box[] = [];
+    for (const call of recording.calls) {
+      if (call.name === "scissor") scissor = call.args as number[];
+      if (call.name !== "drawArrays") continue;
+      const [x, y, w, h] = scissor as [number, number, number, number];
+      pass.push([x * cell, y * cell, (x + w) * cell, (y + h) * cell]);
+      if (pass.length === 3) {
+        out.push(pass);
+        pass = [];
+      }
+    }
+    recording.calls.length = 0;
+    return out;
+  };
+  const inside = (outer: Box, inner: Box) =>
+    inner[0] >= outer[0] && inner[1] >= outer[1] && inner[2] <= outer[2] && inner[3] <= outer[3];
+  const blursRow = (passes: Box[][], y: number) =>
+    passes.some(([, , blurred]) => blurred[1] <= y && y < blurred[3]);
+
+  const first: Box = [250, 50, 450, 250];
+  cache.ensure(
+    "page",
+    { target, signature: "a", valid: [first] },
+    8,
+    1.4,
+    [[300, 100, 400, 200]],
+    view,
+  );
+  const before = drawn();
+  expect(before.length).toBeGreaterThan(0);
+  // The downsample reads every cell a blurred cell's taps reach: none of them past the backdrop.
+  for (const [down] of before) expect(inside(first, down)).toBe(true);
+  // Cells near the bottom edge would read past it: left for when the backdrop holds more.
+  expect(blursRow(before, 240)).toBe(false);
+
+  const grown: Box = [250, 50, 450, 400];
+  cache.ensure(
+    "page",
+    { target, signature: "a", valid: [grown] },
+    8,
+    1.4,
+    [[300, 100, 400, 280]],
+    view,
+  );
+  const after = drawn();
+  for (const [down] of after) expect(inside(grown, down)).toBe(true);
+  // The band frame 0 could not blur (its taps reached past y = 250) is blurred now.
+  expect(blursRow(after, 240)).toBe(true);
+});
+
+test("a painted region holds exactly the pixels painted: overlapping paints never claim their L's corner", () => {
+  // Two overlapping paints make an L; their bounding box's far corner was never painted.
+  const l = withPainted(withPainted([], [[0, 0, 100, 40]]), [[0, 0, 40, 100]]);
+  expect(l.some((box) => box[2] > 40 && box[3] > 40)).toBe(false);
+  let seed = 7;
+  const random = (n: number) => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return Math.floor((seed / 2147483648) * n);
+  };
+  const inside = (box: Box, x: number, y: number) =>
+    x >= box[0] && x < box[2] && y >= box[1] && y < box[3];
+  for (let round = 0; round < 200; round += 1) {
+    const paints: Box[] = [];
+    let region: Box[] = [];
+    for (let count = 1 + random(6); count > 0; count -= 1) {
+      const x = random(20);
+      const y = random(20);
+      const batch: Box[] = [[x, y, x + 1 + random(12), y + 1 + random(12)]];
+      paints.push(...batch);
+      region = withPainted(region, batch);
+    }
+    for (let x = 0; x < 34; x += 1)
+      for (let y = 0; y < 34; y += 1)
+        expect(region.some((box) => inside(box, x, y))).toBe(
+          paints.some((box) => inside(box, x, y)),
+        );
+  }
+});
+
+test("blurring chooses the painted box that covers the full kernel reach, never leaving an unblurred edge band", () => {
+  const recording = recordingGl();
+  const cache = new FrostCache(recording.gl);
+  const target = {
+    framebuffer: {} as WebGLFramebuffer,
+    texture: {} as WebGLTexture,
+    width: 1200,
+    height: 800,
+  };
+  const view = { width: 1200, height: 800 };
+  for (const sigma of [3, 6, 8, 10, 12, 18, 24]) {
+    recording.calls.length = 0;
+    const cell = frostCell(sigma);
+    const reach = frostReach(sigma);
+    const need: Box = [503.5, 80.5, 760.25, 720.75];
+    // An older painted box still covers raw `need` on the left (only 3.5 px of slack), while a
+    // newer box covers the full blur reach around `need`.
+    const older: Box = [500, 50, 820, 760];
+    const newer: Box = [need[0] - reach, need[1] - reach, need[2] + reach, need[3] + reach];
+
+    cache.ensure(
+      "page",
+      { target, signature: `v-${sigma}`, valid: [older, newer] },
+      sigma,
+      0.8,
+      [need],
+      view,
+    );
+    const blurred: Box[] = [];
+    let step = 0;
+    let last: Box = [0, 0, 0, 0];
+    for (const call of recording.calls) {
+      if (call.name === "scissor") {
+        const [x, y, w, h] = call.args as number[];
+        last = [x * cell, y * cell, (x + w) * cell, (y + h) * cell];
+      } else if (call.name === "drawArrays") {
+        step += 1;
+        if (step % 3 === 0) blurred.push(last);
+      }
+    }
+    expect(blurred.length).toBeGreaterThan(0);
+    // Every pixel of `need` — including all four edge bands — must be written into `entry.blurred`.
+    const coversAll = blurred.some(
+      (b) => b[0] <= need[0] && b[1] <= need[1] && b[2] >= need[2] && b[3] >= need[3],
+    );
+    expect(coversAll).toBe(true);
   }
 });

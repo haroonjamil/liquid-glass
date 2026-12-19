@@ -32,6 +32,7 @@ import {
   mixMaterials,
   readingLevels,
   stepAdapt,
+  tintTone,
 } from "../core/adapt";
 import { materialReach, resolveMaterial } from "../core/material";
 import type { TintAmount } from "../core/material";
@@ -195,8 +196,13 @@ export interface GlassScene {
   /**
    * Run `callback` every frame, before surfaces are measured; it may write styles. Return true
    * while still moving, which keeps frames coming. Returns a function that stops it.
+   * Pass `{ movesLayout: false }` for shape-only animations that do not change any surface's DOM
+   * box, so the scene skips re-measuring every other surface on screen each frame.
    */
-  animate(callback: (now: number, dt: number) => boolean): () => void;
+  animate(
+    callback: (now: number, dt: number) => boolean,
+    options?: { readonly movesLayout?: boolean },
+  ): () => void;
   /** Feed a canvas or video element's frames live. Returns a stop function. */
   addSource(element: HTMLCanvasElement | HTMLVideoElement): () => void;
   /** Recapture an element's subtree (or everything) before the next frame. */
@@ -302,6 +308,14 @@ interface SurfaceRecord {
   materialKey: string;
   /** What `materialKey` was last built from: when none of it changed, neither did the key. */
   readonly materialInputs: MaterialInputs;
+  /** Cached tint color and tone, re-evaluated per frame only when the CSS string is dynamic. */
+  readonly tintCache: {
+    raw: string | null;
+    dynamic: boolean;
+    rgba: Rgba | null;
+    tone: Appearance | null;
+    frame: number;
+  };
   /** How far the surface draws past its border box: shadow, overhanging shapes. */
   reach: number;
   /** The reach per side, trimmed where it would make the page scroll further. */
@@ -313,6 +327,10 @@ interface SurfaceRecord {
   offset: { left: number; top: number };
   /** The surface's computed style, kept while its canvas is a sibling (it mirrors it). */
   style: CSSStyleDeclaration | null;
+  /** Its live computed style (CSSOM keeps it current), fetched once while it is connected. */
+  computedStyle: CSSStyleDeclaration | null;
+  /** The `visibilityEpoch` its hidden ancestors were last checked at (see `measure`). */
+  visibilityChecked: number;
   /** Where the canvas was last placed, or null when it is to be placed and shown afresh. */
   placed: CanvasPlace | null;
   /**
@@ -380,6 +398,9 @@ const sameMirror = (
 /** Zero-size rect handed to capture for hidden surfaces so it skips them without reading DOM. */
 const HIDDEN_RECT: Rect = { x: 0, y: 0, width: 0, height: 0 };
 
+/** Given to `isSurfaceVisible` in place of an element: only the surface's own style is checked. */
+const OWN_STYLE_ONLY = {};
+
 /** Opacity is read before the capture's flush unless the surface is this far off screen (px). */
 const OPACITY_DEFER_PX = 300;
 
@@ -395,6 +416,26 @@ const ADAPT_GROUP_GAP = 24;
 const coastMs = 120;
 
 const transparent = (color: Rgba | null) => !color || color[3] === 0;
+const DYNAMIC_COLOR = /var\(|currentcolor|light-dark\(|color-mix\(/i;
+
+interface MediaQueryLike {
+  readonly matches: boolean;
+  addEventListener?(type: string, listener: () => void): void;
+  removeEventListener?(type: string, listener: () => void): void;
+}
+
+const FALLBACK_MEDIA: MediaQueryLike = { matches: false };
+
+const safeMatchMedia = (query: string): MediaQueryLike =>
+  typeof matchMedia === "function" ? (matchMedia(query) ?? FALLBACK_MEDIA) : FALLBACK_MEDIA;
+
+/** The tone a surface's tint calls for; its variables resolve against the surface's element. */
+const tintToneOf = (
+  tint: string | null,
+  element: Element,
+  computed?: CSSStyleDeclaration | null,
+): Appearance | null =>
+  tint ? tintTone(resolveColor(tint, element, computed ?? undefined)) : null;
 
 /** Cached engine modules once loaded, so later scenes start synchronously without a microtask hop. */
 let loadedModules: {
@@ -418,8 +459,8 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
   const telemetry = createTelemetry({ enabled: options.telemetry ?? false });
   telemetry.mark("liquid-glass:scene");
 
-  const colorScheme = matchMedia("(prefers-color-scheme: dark)");
-  const motionQuery = matchMedia("(prefers-reduced-motion: reduce)");
+  const colorScheme = safeMatchMedia("(prefers-color-scheme: dark)");
+  const motionQuery = safeMatchMedia("(prefers-reduced-motion: reduce)");
   let appearanceOption = options.appearance ?? "auto";
   let material: MaterialKind = options.material ?? "regular";
   let tintAmount: TintAmount | undefined = options.tintAmount;
@@ -432,22 +473,53 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
 
   const lookOf = (record: SurfaceRecord): Appearance => record.options.appearance ?? appearance();
   const adaptsOf = (record: SurfaceRecord): boolean => record.options.adaptive ?? adaptiveOption;
-  /** How a surface adapts: its material kind, the appearance it would have, whether it flips. */
-  const adaptInputOf = (record: SurfaceRecord) => {
-    const kind = record.options.material ?? material;
-    return {
-      kind,
-      appearance: lookOf(record),
-      // Tinted glass keeps its color (its label is drawn for that color), a pinned appearance is
-      // pinned, and surfaces without a body (a thumb's lens) have nothing to measure.
-      flips:
-        kind === "regular" &&
-        record.options.appearance === null &&
-        record.options.tint === null &&
-        record.options.body &&
-        isSmall(record.size.width, record.size.height, record.options.floating),
-    };
+  /**
+   * Whether a surface flips its tone. Tinted glass keeps its color (its label is drawn for that
+   * color), a pinned appearance is pinned, and surfaces without a body (a thumb's lens) have
+   * nothing to measure.
+   */
+  const flipsOf = (record: SurfaceRecord): boolean =>
+    (record.options.material ?? material) === "regular" &&
+    record.options.appearance === null &&
+    record.options.tint === null &&
+    record.options.body &&
+    isSmall(record.size.width, record.size.height, record.options.floating);
+  /** Frame counter for dynamic tint caching (re-resolved at most once per frame per surface). */
+  let tintFrame = 0;
+  const resolvedTintOf = (
+    record: SurfaceRecord,
+  ): { readonly rgba: Rgba | null; readonly tone: Appearance | null } => {
+    const raw = record.options.tint;
+    const cache = record.tintCache;
+    if (!raw) {
+      if (cache.raw !== null) {
+        cache.raw = null;
+        cache.dynamic = false;
+        cache.rgba = null;
+        cache.tone = null;
+      }
+      return cache;
+    }
+    if (cache.raw === raw && (!cache.dynamic || cache.frame === tintFrame)) return cache;
+    const dynamic = DYNAMIC_COLOR.test(raw);
+    const rgba = resolveColor(raw, record.element, record.computedStyle ?? undefined);
+    cache.raw = raw;
+    cache.dynamic = dynamic;
+    cache.rgba = rgba;
+    cache.tone = tintTone(rgba);
+    cache.frame = tintFrame;
+    return cache;
   };
+  /**
+   * How a surface adapts: its material kind, the appearance it would have, whether it flips and
+   * the tone its tint calls for.
+   */
+  const adaptInputOf = (record: SurfaceRecord) => ({
+    kind: record.options.material ?? material,
+    appearance: lookOf(record),
+    flips: flipsOf(record),
+    tintTone: resolvedTintOf(record).tone,
+  });
 
   /** The backdrop the current capture was started with. */
   let capturedBackdrop: Rgba | null = null;
@@ -478,8 +550,16 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     text: string;
     color: Rgba | null;
   }[] = [];
+  /** `backdropOption` as parsed, while it has nothing in it that changes with the page. */
+  let staticBackdrop: { readonly option: string; readonly color: Rgba | null } | null = null;
   const backdrop = (): Rgba => {
-    const given = backdropOption ? resolveColor(backdropOption, root) : null;
+    let given: Rgba | null = null;
+    if (backdropOption && staticBackdrop?.option === backdropOption) given = staticBackdrop.color;
+    else if (backdropOption) {
+      given = resolveColor(backdropOption, root);
+      if (!DYNAMIC_COLOR.test(backdropOption))
+        staticBackdrop = { option: backdropOption, color: given };
+    }
     if (given) return given;
     let index = 0;
     for (let node: Element | null = root; node; node = node.parentElement, index += 1) {
@@ -502,28 +582,34 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
 
   const surfaces = new Map<HTMLElement, SurfaceRecord>();
   /** Each grouped surface's group, its largest glass first (see `ADAPT_GROUP_GAP`). */
-  let adaptGroups = new Map<SurfaceRecord, SurfaceRecord[]>();
+  const adaptGroups = new Map<SurfaceRecord, SurfaceRecord[]>();
+  /** Scratch for `groupAdaptiveSurfaces`, kept between frames. */
+  const adaptCandidates: SurfaceRecord[] = [];
+  const adaptGroupList: SurfaceRecord[][] = [];
 
   /**
    * Group adaptive glass that sits close to glass of the same material and appearance. Glass on
    * other glass follows that glass instead, so it is left out.
    */
   const groupAdaptiveSurfaces = (parentOf: (record: SurfaceRecord) => SurfaceRecord | null) => {
-    const candidates: SurfaceRecord[] = [];
+    const candidates = adaptCandidates;
+    candidates.length = 0;
     for (const record of surfaces.values()) {
       const { body, floating } = record.options;
       if (!record.visible || !body || floating || !adaptsOf(record) || parentOf(record)) continue;
       if (record.screen.width <= 0 || record.screen.height <= 0) continue;
       candidates.push(record);
     }
+    adaptGroups.clear();
     if (candidates.length < 2) {
-      if (adaptGroups.size) adaptGroups = new Map();
+      candidates.length = 0;
       return;
     }
     // Swept left to right: once a surface starts further right than the gap past another's
     // right edge, it and every one after it are too far from that one.
     candidates.sort((a, b) => a.screen.x - b.screen.x);
-    const groupOf = new Map<SurfaceRecord, SurfaceRecord[]>();
+    const groupOf = adaptGroups;
+    const groups = adaptGroupList;
     const near = (a: Rect, b: Rect) =>
       Math.max(a.x - (b.x + b.width), b.x - (a.x + a.width)) <= ADAPT_GROUP_GAP &&
       Math.max(a.y - (b.y + b.height), b.y - (a.y + a.height)) <= ADAPT_GROUP_GAP;
@@ -544,6 +630,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
             ga.push(member);
             groupOf.set(member, ga);
           }
+          gb.length = 0;
         } else if (ga) {
           ga.push(b);
           groupOf.set(b, ga);
@@ -552,17 +639,19 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
           groupOf.set(a, gb);
         } else {
           const group = [a, b];
+          groups.push(group);
           groupOf.set(a, group);
           groupOf.set(b, group);
         }
       }
     }
     const area = (record: SurfaceRecord) => record.screen.width * record.screen.height;
-    for (const group of new Set(groupOf.values()))
-      group.sort((a, b) => area(b) - area(a) || a.id - b.id);
-    adaptGroups = groupOf;
+    for (const group of groups) group.sort((a, b) => area(b) - area(a) || a.id - b.id);
+    groups.length = 0;
+    candidates.length = 0;
   };
-  const animations = new Set<(now: number, dt: number) => boolean>();
+  /** Registered animation callbacks mapped to whether they can move a surface's DOM layout. */
+  const animations = new Map<(now: number, dt: number) => boolean, boolean>();
   const samplers = new Set<() => void>();
   let nextId = 1;
   let sequence = 0;
@@ -576,8 +665,15 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
   /** Something adaptive grouping reads changed other than a measurement (options, appearance). */
   let groupsDirty = true;
   let moving = false;
+  /** True while an animation that can change DOM layout (not purely WebGL shapes) is moving. */
+  let layoutMoving = false;
   /** From the read pass to the end of the capture's flush: measured rects are still current. */
   let rectsLive = false;
+  /**
+   * Bumped by whatever may hide or show a surface through its ancestors (scrolling, resizing,
+   * DOM changes other than script moving glass): `measure` asks the browser again only then.
+   */
+  let visibilityEpoch = 0;
   /** The viewport as of the last frame, for the cheap off-screen test in `measure`. */
   let lastViewportWidth = window.innerWidth;
   let lastViewportHeight = window.innerHeight;
@@ -678,6 +774,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     unsubscribePresented = client.onPresented(onPresented);
     unsubscribeBackdrop = client.onBackdrop((readings) => {
       telemetry.mark("liquid-glass:first-reading");
+      tintFrame += 1;
       let changed = false;
       const heard = new Set<SurfaceRecord>();
       for (const reading of readings) {
@@ -770,7 +867,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       // while touching, and periodically while idle as a fallback. A frame that is coming
       // anyway and measures everything learns nothing from them here; `draw` notes the scroll itself.
       const knownActive = activity.peek();
-      if ((dirty || moving || knownActive) && (measureAll || moving || knownActive)) {
+      if ((dirty || moving || knownActive) && (measureAll || layoutMoving || knownActive)) {
         scrollUnchecked = true;
       } else if (gesture || touching || now - lastScrollPollAt >= 80) {
         lastScrollPollAt = now;
@@ -795,6 +892,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     },
     park() {
       moving = false;
+      layoutMoving = false;
     },
   });
 
@@ -804,8 +902,14 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
    * every animation frame (giving up after a few, so a lost frame can't strand a canvas).
    */
   let geometryPoll = 0;
+  const cancelGeometryPoll = () => {
+    if (!geometryPoll) return;
+    cancelAnimationFrame(geometryPoll);
+    geometryPoll = 0;
+  };
   const pollGeometry = () => {
     geometryPoll = 0;
+    if (destroyed || error) return;
     let waiting = false;
     for (const record of surfaces.values()) {
       const pending = record.pendingGeometry;
@@ -887,6 +991,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       relevant = true;
       const target = record.target;
       if (record.type === "childList") {
+        visibilityEpoch += 1;
         ranksDirty = true;
         restyled = true;
       } else if (target instanceof HTMLElement) {
@@ -896,6 +1001,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
           transformOnlyChange(record.oldValue, target.getAttribute("style"))
         )
           continue;
+        visibilityEpoch += 1;
         const surface = surfaces.get(target);
         if (surface) {
           surface.cssRadii = null;
@@ -905,7 +1011,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
           ranksDirty = true;
           restyled = true;
         }
-      }
+      } else visibilityEpoch += 1;
     }
     if (!relevant) return;
     activity.hint();
@@ -920,26 +1026,51 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     attributeOldValue: true,
   });
 
-  const resizes = new ResizeObserver((entries) => {
-    for (const entry of entries) {
-      const record = entry.target instanceof HTMLElement ? surfaces.get(entry.target) : undefined;
-      if (record) {
-        record.cssRadii = null;
-        record.styleDirty = true;
-      }
-    }
-    measureAll = true;
-    scene.requestFrame();
-  });
+  const resizes =
+    typeof ResizeObserver !== "undefined"
+      ? new ResizeObserver((entries) => {
+          visibilityEpoch += 1;
+          for (const entry of entries) {
+            const record =
+              entry.target instanceof HTMLElement ? surfaces.get(entry.target) : undefined;
+            if (record) {
+              record.cssRadii = null;
+              record.styleDirty = true;
+            }
+          }
+          measureAll = true;
+          scene.requestFrame();
+        })
+      : null;
 
   const abort = new AbortController();
   const passive = { passive: true, capture: true, signal: abort.signal } as const;
   const onScroll = () => {
+    visibilityEpoch += 1;
     lastScrollAt = performance.now();
     measureAll = true;
     scene.requestFrame();
   };
   window.addEventListener("scroll", onScroll, passive);
+  // What else can hide or show glass through an ancestor's `content-visibility` with nothing in
+  // the DOM changing: nearing the viewport (`auto`), a pseudo-class (`:checked`, `:focus-within`,
+  // `:target`, `:open`), or a transition or animation ending on its final value.
+  const bumpVisibility = () => {
+    visibilityEpoch += 1;
+  };
+  for (const type of [
+    "contentvisibilityautostatechange",
+    "change",
+    "focusin",
+    "focusout",
+    "hashchange",
+    "toggle",
+    "transitionend",
+    "transitioncancel",
+    "animationend",
+    "animationcancel",
+  ])
+    window.addEventListener(type, bumpVisibility, passive);
   window.addEventListener("resize", onScroll, passive);
   window.visualViewport?.addEventListener("resize", onScroll, passive);
   window.visualViewport?.addEventListener("scroll", onScroll, passive);
@@ -967,7 +1098,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     groupsDirty = true;
     scene.requestFrame();
   };
-  colorScheme.addEventListener("change", onScheme);
+  colorScheme.addEventListener?.("change", onScheme);
 
   // ------------------------------------------------------------------------------------------
   // Frames
@@ -989,16 +1120,23 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     const width = element.offsetWidth;
     const height = element.offsetHeight;
     if (!element.isConnected || width <= 0 || height <= 0) {
+      if (!element.isConnected) record.computedStyle = null;
       record.visible = false;
       record.styleDirty = true;
       return;
     }
-    const style = getComputedStyle(element);
-    if (!isSurfaceVisible(element, style)) {
+    const style = (record.computedStyle ??= getComputedStyle(element));
+    // Its own style is read every time; whether an ancestor hides it (`content-visibility`) is
+    // asked of the browser only when something that could change that has happened.
+    const askBrowser =
+      !record.visible || record.styleDirty || record.visibilityChecked !== visibilityEpoch;
+    if (askBrowser) record.visibilityChecked = visibilityEpoch;
+    if (!isSurfaceVisible(askBrowser ? element : OWN_STYLE_ONLY, style)) {
       record.visible = false;
       record.styleDirty = true;
       return;
     }
+    const wasMeasured = record.measured;
     record.visible = true;
     const sizeChanged = width !== record.size.width || height !== record.size.height;
     if (sizeChanged) {
@@ -1028,10 +1166,13 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       s.y > lastViewportHeight + far
         ? NaN
         : opacityProduct(element, opacities, style);
-    const radii = resolvedRadii(record, style);
-    if (sizeChanged || radii.some((r, i) => r !== record.radii[i])) {
-      record.radii = radii;
-      record.shapes = null;
+    // Radii given as an option follow the size alone (a new option clears `measured`).
+    if (sizeChanged || !wasMeasured || record.options.radius === null) {
+      const radii = resolvedRadii(record, style);
+      if (sizeChanged || radii.some((r, i) => r !== record.radii[i])) {
+        record.radii = radii;
+        record.shapes = null;
+      }
     }
     record.measured = true;
   };
@@ -1041,13 +1182,14 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     const look = lookOf(record);
     const width = Math.round(record.size.width);
     const height = Math.round(record.size.height);
-    // Variables follow the theme, so a tint like `var(--accent)` is resolved each frame.
-    const tint = record.options.tint ? resolveColor(record.options.tint, record.element) : null;
+    // Variables follow the theme, so a dynamic tint like `var(--accent)` is resolved once per frame;
+    // static tints are parsed once and reused across frames.
+    const tint = resolvedTintOf(record).rgba;
     const { floating, overhang, lensHeight, shadowLift } = record.options;
     const adapts = adaptsOf(record);
     const { mix, shown, tone, labels } = record.adapt;
     const levels = adapts ? shown : null;
-    const flipping = adapts && adaptInputOf(record.adaptParent ?? record).flips;
+    const flipping = adapts && flipsOf(record.adaptParent ?? record);
     // The key is made of these alone: when none changed since it was last built, it is the same.
     const last = record.materialInputs;
     const unchanged =
@@ -1185,21 +1327,32 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     }
   };
 
-  const stepMotion = (now: number, dt: number): boolean => {
+  const stepMotion = (now: number, dt: number): { moving: boolean; layoutMoving: boolean } => {
     let stillMoving = false;
-    for (const callback of animations) {
+    let stillLayoutMoving = false;
+    for (const [callback, movesLayout] of animations) {
       try {
-        if (callback(now, dt)) stillMoving = true;
+        if (callback(now, dt)) {
+          stillMoving = true;
+          if (movesLayout) stillLayoutMoving = true;
+        }
       } catch (thrown) {
         console.error(thrown);
       }
     }
     moving = stillMoving;
-    return stillMoving;
+    layoutMoving = stillLayoutMoving;
+    return { moving: stillMoving, layoutMoving: stillLayoutMoving };
   };
 
+  /** Scratch reused per frame (cleared before and after draw so DOM nodes are never retained). */
+  const frameOpacities = new Map<Element, number>();
+  const frameAdapted = new Set<SurfaceRecord>();
+  /** Scratch for the cull test: the larger of each side's bleed now and as last placed. */
+  const cullBleed: [number, number, number, number] = [0, 0, 0, 0];
   const draw = (now: number, dt: number): boolean => {
     lastDt = dt;
+    tintFrame += 1;
     lightTurning = false;
     // Measure newly added surfaces before motion callbacks run, so callbacks reading `surface.size`
     // (such as a callout placing its tip) produce real shapes on the very first frame.
@@ -1211,13 +1364,13 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       }
     }
     if (unmeasured) {
-      const initialOpacities = new Map<Element, number>();
-      for (const record of surfaces.values())
-        if (!record.measured) measure(record, initialOpacities);
+      frameOpacities.clear();
+      for (const record of surfaces.values()) if (!record.measured) measure(record, frameOpacities);
+      frameOpacities.clear();
     }
     // Motion first: callbacks may write styles that the measurement then reads.
-    const wasMoving = moving;
-    const stillMoving = stepMotion(now, dt);
+    const wasLayoutMoving = layoutMoving;
+    const stepped = stepMotion(now, dt);
     dirty = false;
     // Before the engine has loaded, motion still runs; there is just nothing to draw with yet.
     if (error || destroyed || !client || !capture) return false;
@@ -1236,12 +1389,18 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       }
     }
 
-    // Motion moves elements too, so a frame with motion measures everything.
-    // So do CSS animations and transitions that move surfaces (a popup scaling in): the glass
-    // must sample where the surface is in this frame, not where it was when they started.
-    const all = measureAll || wasMoving || stillMoving || activity.peek() || activity.active;
+    // Only layout-moving motion (sliders, switches, CSS/WAAPI transitions) invalidates surface
+    // boxes. Pure WebGL shape animations (buttons, segmented pills, dialogs, root menu morphs)
+    // skip re-measuring every unrelated surface on screen.
+    const animating =
+      activity.peek() ||
+      (!(measureAll || wasLayoutMoving || stepped.layoutMoving) && activity.active);
+    // A running animation may also flip what hides glass (`content-visibility` is discrete).
+    if (animating) visibilityEpoch += 1;
+    const all = measureAll || wasLayoutMoving || stepped.layoutMoving || animating;
     measureAll = false;
-    const opacities = new Map<Element, number>();
+    const opacities = frameOpacities;
+    opacities.clear();
     let measuredAny = false;
     telemetry.time(TelemetryCounter.measure, () => {
       for (const record of surfaces.values()) {
@@ -1266,7 +1425,8 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       groupsDirty = false;
       groupAdaptiveSurfaces(parentOf);
     }
-    const adapted = new Set<SurfaceRecord>();
+    const adapted = frameAdapted;
+    adapted.clear();
     const adapt = (record: SurfaceRecord) => {
       if (adapted.has(record)) return;
       adapted.add(record);
@@ -1274,9 +1434,15 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       record.adaptParent = parentOf(record) ?? (leader && leader !== record ? leader : null);
       if (record.adaptParent) adapt(record.adaptParent);
       const input = adaptInputOf(record);
+      // Without adapting, labels take the tint's tone, or else the appearance's.
+      const fixedTone = input.tintTone ?? input.appearance;
       if (!adaptsOf(record)) {
-        if (record.adapt.tone !== input.appearance || record.adapt.shown)
-          record.adapt = initialAdapt(input.appearance);
+        if (record.adapt.tone !== fixedTone || record.adapt.shown)
+          record.adapt = {
+            ...initialAdapt(input.appearance),
+            tone: fixedTone,
+            labels: fixedTone === "dark" ? 1 : 0,
+          };
       } else {
         const next = stepAdapt(record.adapt, input, dt, motionQuery.matches);
         const host = record.adaptParent?.adapt;
@@ -1299,7 +1465,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
             : state;
         if (next.moving) moving = true;
       }
-      const tone = adaptsOf(record) ? record.adapt.tone : input.appearance;
+      const tone = adaptsOf(record) ? record.adapt.tone : fixedTone;
       // While the labels fade to a new tone, their color transitions with them (see styles.ts).
       const fading = adaptsOf(record) && record.adapt.labels !== (tone === "dark" ? 1 : 0);
       if (fading !== record.fading) {
@@ -1413,24 +1579,24 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
         if (trimBottom) bottom = Math.min(reach, Math.max(0, Math.floor(below)));
         reachedBottom = Math.max(reachedBottom, (reach - Math.max(0, below)) * scaleY);
       }
-      const bleed: Bleed = [reach, right, bottom, reach];
-      if (bleed.some((value, index) => value !== record.bleed[index])) record.bleed = bleed;
+      const was = record.bleed;
+      if (was[0] !== reach || was[1] !== right || was[2] !== bottom || was[3] !== reach)
+        record.bleed = [reach, right, bottom, reach];
       // Off screen, child canvases keep their last picture and box while sibling canvases hide so
       // a jumped off-screen surface never leaves stale glass at its old box. The worker only hears
       // where the surface is; enter and label handoff wait until it first reaches the viewport. A
       // canvas still taking a new box counts as on screen.
       const canvasBleed = record.placedBleed;
+      cullBleed[0] = Math.max(record.bleed[0], canvasBleed[0]);
+      cullBleed[1] = Math.max(record.bleed[1], canvasBleed[1]);
+      cullBleed[2] = Math.max(record.bleed[2], canvasBleed[2]);
+      cullBleed[3] = Math.max(record.bleed[3], canvasBleed[3]);
       record.culled =
         record.pendingGeometry === null &&
         !reachesViewport(
           record.screen,
           record.size,
-          [
-            Math.max(record.bleed[0], canvasBleed[0]),
-            Math.max(record.bleed[1], canvasBleed[1]),
-            Math.max(record.bleed[2], canvasBleed[2]),
-            Math.max(record.bleed[3], canvasBleed[3]),
-          ],
+          cullBleed,
           shapesOf(record),
           surfaceMaterial.frost,
           viewport,
@@ -1446,8 +1612,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
         continue;
       }
       if (record.enterFrom === 0) record.enterFrom = sequence + 1;
-      if (Number.isNaN(record.opacity))
-        record.opacity = opacityProduct(record.element, opacities);
+      if (Number.isNaN(record.opacity)) record.opacity = opacityProduct(record.element, opacities);
       record.placedBleed = record.bleed;
       const update: Mutable<SurfaceUpdate> = {
         id: record.id,
@@ -1541,6 +1706,8 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     });
     // Layout writes only after everything was read and posted.
     for (const write of writes.splice(0)) write();
+    opacities.clear();
+    adapted.clear();
     // Highlights still easing towards the light keep frames coming.
     if (lightTurning) moving = true;
     if (drawnWaiters.length && settledNow()) drawnFrame = sequence;
@@ -1563,6 +1730,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     console.warn(
       `Liquid Glass is unavailable, surfaces fall back to a translucent background: ${message}`,
     );
+    cancelGeometryPoll();
     pacer.destroy();
     capture?.destroy();
     for (const record of surfaces.values()) fallback(record);
@@ -1589,13 +1757,15 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     const madeRelative =
       !positionedInline.has(element.style.position) &&
       getComputedStyle(element).position === "static";
+    const priorIsolation = element.style.isolation;
     const canvas = createSurfaceCanvas(element);
     if (madeRelative) element.style.position = "relative";
-    element.style.isolation = "isolate";
+    if (!priorIsolation) element.style.isolation = "isolate";
     element.setAttribute("data-lg-surface", "");
     element.setAttribute("data-lg-appearance", surfaceOptions.appearance ?? appearance());
-    // Until the first reading arrives (a frame or two), the tone is the appearance.
-    const startTone = surfaceOptions.appearance ?? appearance();
+    // Until the first reading arrives (a frame or two), the tone is the tint's or the appearance.
+    const startTone =
+      tintToneOf(surfaceOptions.tint ?? null, element) ?? surfaceOptions.appearance ?? appearance();
     element.setAttribute("data-lg-tone", startTone);
 
     // The handle reads the record lazily; both are created before anything calls it.
@@ -1673,10 +1843,11 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
         syncLight();
         recordsById.delete(id);
         record.toneListeners.clear();
-        resizes.unobserve(element);
+        record.computedStyle = null;
+        resizes?.unobserve(element);
         if (!error && !destroyed) client?.detach(id);
         canvas.remove();
-        element.style.isolation = "";
+        if (!priorIsolation) element.style.isolation = "";
         if (madeRelative) element.style.position = "";
         for (const name of [
           "data-lg-surface",
@@ -1685,6 +1856,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
           "data-lg-fallback",
           "data-lg-appearance",
           "data-lg-tone",
+          "data-lg-fading",
         ])
           element.removeAttribute(name);
         ranksDirty = true;
@@ -1757,12 +1929,15 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
         labels: Number.NaN,
         shadowLift: Number.NaN,
       },
+      tintCache: { raw: null, dynamic: false, rgba: null, tone: null, frame: -1 },
       reach: 0,
       bleed: [0, 0, 0, 0],
       placedBleed: [0, 0, 0, 0],
       host: "child",
       offset: { left: 0, top: 0 },
       style: null,
+      computedStyle: null,
+      visibilityChecked: -1,
       placed: null,
       pendingGeometry: null,
       enterFrom: 0,
@@ -1775,7 +1950,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     surfaces.set(element, record);
     syncLight();
     recordsById.set(id, record);
-    resizes.observe(element, { box: "border-box" });
+    resizes?.observe(element, { box: "border-box" });
     ranksDirty = true;
     if (error) fallback(record);
     else {
@@ -1815,8 +1990,8 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     surfaceOf(element) {
       return element instanceof HTMLElement ? (surfaces.get(element)?.handle ?? null) : null;
     },
-    animate(callback) {
-      animations.add(callback);
+    animate(callback, options) {
+      animations.set(callback, options?.movesLayout ?? true);
       scene.requestFrame();
       return () => {
         animations.delete(callback);
@@ -1842,7 +2017,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       pacer.wake();
     },
     get layoutChanged() {
-      return measureAll || moving || activity.peek();
+      return measureAll || layoutMoving || activity.peek();
     },
     drawn() {
       if (destroyed || error) return Promise.resolve();
@@ -1889,6 +2064,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     destroy() {
       if (destroyed) return;
       destroyed = true;
+      cancelGeometryPoll();
       releaseDrawn();
       // Removing the current entry while iterating a Map is safe.
       for (const record of surfaces.values()) record.handle.remove();
@@ -1898,14 +2074,21 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       unsubscribeBackdrop?.();
       client?.dispose();
       mutations.disconnect();
-      resizes.disconnect();
+      resizes?.disconnect();
       activity.destroy();
       abort.abort();
-      colorScheme.removeEventListener("change", onScheme);
+      colorScheme.removeEventListener?.("change", onScheme);
       boost?.remove();
       fresh?.remove();
       animations.clear();
       samplers.clear();
+      pendingSources.clear();
+      backdropChain.length = 0;
+      adaptGroups.clear();
+      writes.length = 0;
+      frameOpacities.clear();
+      frameAdapted.clear();
+      recordsById.clear();
     },
   };
 

@@ -4,7 +4,6 @@ import {
   prefersReducedMotion,
   rectIn,
   useGlassEngine,
-  useGlassScene,
   useGlassSurfaceContext,
   useSurfaceMotion,
 } from "./hooks";
@@ -38,7 +37,6 @@ export function GlassHighlight({
   concentric = true,
   tint = null,
 }: GlassHighlightProps) {
-  const scene = useGlassScene();
   const engine = useGlassEngine();
   const surface = useGlassSurfaceContext();
   const machine = useMemo(
@@ -64,7 +62,7 @@ export function GlassHighlight({
   }, [radiusKey, target, engine]);
 
   const layer = `highlight${useId()}`;
-  useSurfaceMotion(
+  const wake = useSurfaceMotion(
     surface,
     layer,
     (_now, dt, s) => {
@@ -82,8 +80,8 @@ export function GlassHighlight({
   );
 
   useEffect(() => {
-    scene?.requestFrame();
-  }, [scene, target, corners, concentric, color]);
+    wake();
+  }, [wake, target, corners, concentric, color]);
 
   return null;
 }

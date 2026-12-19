@@ -1,6 +1,13 @@
 import type { Atlas } from "./atlas";
 import { INSTANCE_FLOATS, type DisplayList, type Group } from "./display-list";
-import { compileProgram, DataTexture, type GL, uniforms } from "./gl";
+import {
+  beginProgram,
+  DataTexture,
+  finishProgram,
+  type GL,
+  type PendingProgram,
+  uniforms,
+} from "./gl";
 import type { Box } from "./rect";
 import itemsFragment from "./shaders/items.frag.glsl?raw";
 import itemsVertex from "./shaders/items.vert.glsl?raw";
@@ -54,7 +61,7 @@ export interface PaintOptions {
 export class ItemPainter {
   private readonly program: WebGLProgram;
   private readonly u: Record<(typeof UNIFORMS)[number], WebGLUniformLocation | null>;
-  private readonly vao: WebGLVertexArrayObject;
+  private readonly vaos = new Map<number, WebGLVertexArrayObject>();
   private readonly buffer: WebGLBuffer;
   private readonly scroll: DataTexture;
   private readonly scrollOnly: DataTexture;
@@ -73,10 +80,16 @@ export class ItemPainter {
   private frameOwners: (() => Float32Array) | null = null;
   private ownersStale = false;
 
-  constructor(private readonly gl: GL) {
-    this.program = compileProgram(gl, "item", itemsVertex, itemsFragment);
+  static begin(gl: GL): PendingProgram {
+    return beginProgram(gl, "item", itemsVertex, itemsFragment);
+  }
+
+  constructor(
+    private readonly gl: GL,
+    pending?: PendingProgram,
+  ) {
+    this.program = finishProgram(gl, pending ?? ItemPainter.begin(gl));
     this.u = uniforms(gl, this.program, UNIFORMS);
-    this.vao = gl.createVertexArray();
     this.buffer = gl.createBuffer();
     this.scroll = new DataTexture(gl, 1024);
     this.scrollOnly = new DataTexture(gl, 1024);
@@ -85,18 +98,47 @@ export class ItemPainter {
     this.empty = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.empty);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
-    gl.bindVertexArray(this.vao);
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
-    for (let attribute = 0; attribute < 8; attribute += 1) {
-      gl.enableVertexAttribArray(attribute);
-      gl.vertexAttribDivisor(attribute, 1);
-    }
-    gl.bindVertexArray(null);
+    // The samplers' units never change.
+    gl.useProgram(this.program);
+    gl.uniform1i(this.u.uScroll, UNIT_SCROLL);
+    gl.uniform1i(this.u.uOwners, UNIT_OWNERS);
+    gl.uniform1i(this.u.uClips, UNIT_CLIPS);
+    gl.uniform1i(this.u.uPage, UNIT_PAGE);
     // Empty tables still need storage so texelFetch has something to read.
     this.scroll.upload(new Float32Array(4), 1);
     this.scrollOnly.upload(new Float32Array(4), 1);
     this.owners.upload(new Float32Array(8), 2);
     this.clips.upload(new Float32Array(12), 3);
+  }
+
+  private clearVaos(): void {
+    const gl = this.gl;
+    for (const vao of this.vaos.values()) gl.deleteVertexArray(vao);
+    this.vaos.clear();
+  }
+
+  private vaoFor(start: number): WebGLVertexArrayObject {
+    const existing = this.vaos.get(start);
+    if (existing) return existing;
+    const gl = this.gl;
+    const vao = gl.createVertexArray();
+    const stride = INSTANCE_FLOATS * 4;
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
+    for (let attribute = 0; attribute < 8; attribute += 1) {
+      gl.enableVertexAttribArray(attribute);
+      gl.vertexAttribDivisor(attribute, 1);
+      gl.vertexAttribPointer(
+        attribute,
+        4,
+        gl.FLOAT,
+        false,
+        stride,
+        start * stride + attribute * 16,
+      );
+    }
+    this.vaos.set(start, vao);
+    return vao;
   }
 
   /** Bring instance data and the clip table up to date with the display list. */
@@ -110,6 +152,7 @@ export class ItemPainter {
         data.byteLength ? data : new Float32Array(INSTANCE_FLOATS),
         gl.STATIC_DRAW,
       );
+      this.clearVaos();
       this.groups = groups;
     }
     if (rebuilt || clipVersion !== this.clipVersion) {
@@ -138,16 +181,73 @@ export class ItemPainter {
   paint(owner: number, target: PaintTarget, options: PaintOptions, atlas: Atlas): void {
     const group = this.groups.get(owner);
     if (!group || group.count === 0) return;
+    if (!this.beginPaint(owner !== 0, target, options)) return;
+    const gl = this.gl;
+    let boundPage: WebGLTexture | null = null;
+    for (const run of group.runs) {
+      const page = (run.page >= 0 ? atlas.texture(run.page) : null) ?? this.empty;
+      if (page !== boundPage) {
+        this.bind(UNIT_PAGE, page);
+        boundPage = page;
+      }
+      gl.bindVertexArray(this.vaoFor(run.start));
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, run.count);
+    }
+    gl.bindVertexArray(null);
+    gl.disable(gl.BLEND);
+  }
+
+  /** Paint several surface owners' items into `target` in one GL state setup. */
+  paintMany(
+    owners: readonly number[],
+    target: PaintTarget,
+    options: PaintOptions,
+    atlas: Atlas,
+  ): void {
+    if (!owners.length) return;
+    if (!this.beginPaint(true, target, options)) return;
+    const gl = this.gl;
+    let boundPage: WebGLTexture | null = null;
+    for (let index = 0; index < owners.length; index += 1) {
+      const group = this.groups.get(owners[index]!);
+      if (!group || group.count === 0) continue;
+      for (const run of group.runs) {
+        const page = (run.page >= 0 ? atlas.texture(run.page) : null) ?? this.empty;
+        if (page !== boundPage) {
+          this.bind(UNIT_PAGE, page);
+          boundPage = page;
+        }
+        gl.bindVertexArray(this.vaoFor(run.start));
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, run.count);
+      }
+    }
+    gl.bindVertexArray(null);
+    gl.disable(gl.BLEND);
+  }
+
+  dispose(): void {
+    const gl = this.gl;
+    this.clearVaos();
+    gl.deleteBuffer(this.buffer);
+    gl.deleteTexture(this.empty);
+    this.scroll.dispose();
+    this.scrollOnly.dispose();
+    this.owners.dispose();
+    this.clips.dispose();
+    gl.deleteProgram(this.program);
+  }
+
+  private beginPaint(needsOwners: boolean, target: PaintTarget, options: PaintOptions): boolean {
     const gl = this.gl;
     const [x0, y0, x1, y1] = options.region;
-    if (x1 <= x0 || y1 <= y0) return;
+    if (x1 <= x0 || y1 <= y0) return false;
     if (!options.only && this.uploadedScrollVersion !== this.frameScrollVersion) {
       const scroll = this.frameScroll;
       this.scroll.upload(scroll, Math.max(1, scroll.length / 4));
       this.uploadedScrollVersion = this.frameScrollVersion;
     }
     // Only items of a surface read the owner table (slot 0, the page's, is never read).
-    if (owner !== 0 && this.ownersStale && this.frameOwners) {
+    if (needsOwners && this.ownersStale && this.frameOwners) {
       const table = this.frameOwners();
       this.owners.upload(table, Math.max(2, table.length / 4));
       this.ownersStale = false;
@@ -168,36 +268,16 @@ export class ItemPainter {
     gl.uniform1i(u.uOnly, options.only ? 1 : 0);
     if (options.only) {
       this.scrollOnly.upload(options.only, Math.max(1, options.only.length / 4));
-      this.bind(UNIT_SCROLL, this.scrollOnly.texture, u.uScroll);
-    } else this.bind(UNIT_SCROLL, this.scroll.texture, u.uScroll);
-    this.bind(UNIT_OWNERS, this.owners.texture, u.uOwners);
-    this.bind(UNIT_CLIPS, this.clips.texture, u.uClips);
-    gl.bindVertexArray(this.vao);
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
-    const stride = INSTANCE_FLOATS * 4;
-    for (const run of group.runs) {
-      this.bind(UNIT_PAGE, (run.page >= 0 ? atlas.texture(run.page) : null) ?? this.empty, u.uPage);
-      // No base-instance in WebGL2, so each run points the attributes at its first instance.
-      for (let attribute = 0; attribute < 8; attribute += 1) {
-        gl.vertexAttribPointer(
-          attribute,
-          4,
-          gl.FLOAT,
-          false,
-          stride,
-          run.start * stride + attribute * 16,
-        );
-      }
-      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, run.count);
-    }
-    gl.bindVertexArray(null);
-    gl.disable(gl.BLEND);
+      this.bind(UNIT_SCROLL, this.scrollOnly.texture);
+    } else this.bind(UNIT_SCROLL, this.scroll.texture);
+    this.bind(UNIT_OWNERS, this.owners.texture);
+    this.bind(UNIT_CLIPS, this.clips.texture);
+    return true;
   }
 
-  private bind(unit: number, texture: WebGLTexture, location: WebGLUniformLocation | null): void {
+  private bind(unit: number, texture: WebGLTexture): void {
     const gl = this.gl;
     gl.activeTexture(gl.TEXTURE0 + unit);
     gl.bindTexture(gl.TEXTURE_2D, texture);
-    gl.uniform1i(location, unit);
   }
 }

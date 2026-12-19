@@ -27,8 +27,6 @@ export const rect = (x: number, y: number, width: number, height: number): Rect 
   height,
 });
 
-export const zeroRect: Rect = { x: 0, y: 0, width: 0, height: 0 };
-
 export const toBox = (r: Rect): Box => ({
   x: r.x + r.width / 2,
   y: r.y + r.height / 2,
@@ -80,9 +78,6 @@ export const mixRect = (a: Rect, b: Rect, amount: number): Rect => ({
   height: mix(a.height, b.height, amount),
 });
 
-export const containsPoint = (r: Rect, x: number, y: number): boolean =>
-  x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height;
-
 export function intersect(a: Rect, b: Rect): Rect | null {
   const x = Math.max(a.x, b.x);
   const y = Math.max(a.y, b.y);
@@ -101,12 +96,6 @@ export function union(a: Rect, b: Rect): Rect {
     height: Math.max(a.y + a.height, b.y + b.height) - y,
   };
 }
-
-export const sameRect = (a: Rect, b: Rect, epsilon = 0): boolean =>
-  Math.abs(a.x - b.x) <= epsilon &&
-  Math.abs(a.y - b.y) <= epsilon &&
-  Math.abs(a.width - b.width) <= epsilon &&
-  Math.abs(a.height - b.height) <= epsilon;
 
 /** A rect of DOMRect-like values, copied so it can be posted. */
 export const fromDomRect = (r: { x: number; y: number; width: number; height: number }): Rect => ({

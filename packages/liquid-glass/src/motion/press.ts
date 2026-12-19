@@ -3,12 +3,12 @@
  * finger dragged outside pulls it after itself through a rubber band. A quick tap still shows the
  * whole growth before it falls back.
  *
- * Growth: every button grows by the same 2.5 px across its width, so a wide button
- * doesn't balloon and a small one still shows it.
+ * Growth is proportional up to a fixed pixel limit, independent of the drag.
  */
 
 import type { Radii, Rect, Shape } from "../protocol";
 import { clamp, fitRadii, fromBox, scaleRadii } from "../core/geometry";
+import { springSet } from "../core/spring";
 import { press as config } from "./constants";
 import {
   createLift,
@@ -29,6 +29,8 @@ import { createPull, pullMoving, pullRelease, pullToward, stepPull, stretchedBox
 export interface PressOptions {
   /** Scale at full press. Default: from the button's width, as above. */
   readonly scale?: number;
+  /** Limit the pull on actions sharing a larger surface. */
+  readonly pullLimit?: number;
   readonly reducedMotion?: () => boolean;
 }
 
@@ -66,6 +68,7 @@ export function createPressMachine(options: PressOptions = {}): PressMachine {
   const grow = createLift();
   const light = createPressLight();
   const pull = createPull();
+  const limit = options.pullLimit ?? config.pullLimit;
   const reduced = () => options.reducedMotion?.() ?? false;
 
   return {
@@ -80,8 +83,15 @@ export function createPressMachine(options: PressOptions = {}): PressMachine {
       if (!reduced()) liftPress(grow, config.lift);
     },
     move(point) {
-      if (lightPressed(light) && !reduced() && config.pullLimit > 0)
-        pullToward(pull, point, rest, config.follow, config.pullLimit);
+      if (lightPressed(light) && !reduced())
+        pullToward(
+          pull,
+          point,
+          rest,
+          config.follow,
+          Math.min(limit, rest.width * 0.45),
+          Math.min(limit, rest.height * 0.45),
+        );
     },
     release() {
       if (lightPressed(light)) {
@@ -92,11 +102,18 @@ export function createPressMachine(options: PressOptions = {}): PressMachine {
     },
     advance(dt) {
       stepLight(light, dt);
-      stepLift(grow, dt, config.lift);
-      stepPull(pull, dt);
+      if (reduced()) {
+        springSet(pull.x, 0);
+        springSet(pull.y, 0);
+        springSet(grow.value, 0);
+        grow.phase = "resting";
+      } else {
+        stepLift(grow, dt, config.lift);
+        stepPull(pull, dt);
+      }
       const scale = 1 + ((options.scale ?? pressScale(rest.width)) - 1) * grow.value.value;
       return {
-        body: fromBox(stretchedBox(rest, pull, scale, scale)),
+        body: fromBox(stretchedBox(rest, pull, scale, scale, config.drift, config.drift)),
         scale,
         light: light.value,
         moving: lightMoving(light) || liftMoving(grow) || pullMoving(pull),
@@ -109,5 +126,6 @@ export function createPressMachine(options: PressOptions = {}): PressMachine {
 export const pressShapes = (frame: PressFrame, radii: Radii): Shape[] => [
   shape("body", frame.body, fitRadii(scaleRadii(radii, frame.scale), frame.body), {
     light: frame.light,
+    stretchLabels: true,
   }),
 ];

@@ -113,19 +113,14 @@ interface InlineStyle {
   readonly transforms: Partial<Record<TransformName, string>>;
 }
 
-/** Split an inline `style` attribute into declarations, minding quotes and parentheses. */
-function parseInline(text: string): InlineStyle {
-  const style: InlineStyle = { rest: [], transforms: {} };
-  const add = (declaration: string) => {
-    const colon = declaration.indexOf(":");
-    const name = (colon < 0 ? "" : declaration.slice(0, colon)).trim().toLowerCase();
-    if (isTransform(name)) style.transforms[name] = declaration.slice(colon + 1).trim();
-    else if (declaration.trim()) style.rest.push(declaration.trim());
-  };
+/**
+ * Where the declaration starting at `start` ends: its `;`, minding quotes, parentheses and
+ * escapes, or the end of the text. A declaration always starts outside quotes and parentheses.
+ */
+function declarationEnd(text: string, start: number): number {
   let depth = 0;
   let quote = 0;
-  let start = 0;
-  for (let i = 0; i < text.length; i += 1) {
+  for (let i = start; i < text.length; i += 1) {
     const c = text.charCodeAt(i);
     if (c === 92 /* \ */) i += 1;
     else if (quote) {
@@ -133,35 +128,164 @@ function parseInline(text: string): InlineStyle {
     } else if (c === 34 /* " */ || c === 39 /* ' */) quote = c;
     else if (c === 40 /* ( */) depth += 1;
     else if (c === 41 /* ) */) depth = Math.max(0, depth - 1);
-    else if (c === 59 /* ; */ && depth === 0) {
-      add(text.slice(start, i));
-      start = i + 1;
+    else if (c === 59 /* ; */ && depth === 0) return i;
+  }
+  return text.length;
+}
+
+/** Split an inline `style` attribute into declarations. */
+function parseInline(text: string): InlineStyle {
+  const style: InlineStyle = { rest: [], transforms: {} };
+  for (let start = 0; ;) {
+    const end = declarationEnd(text, start);
+    const declaration = text.slice(start, end);
+    const colon = declaration.indexOf(":");
+    const name = (colon < 0 ? "" : declaration.slice(0, colon)).trim().toLowerCase();
+    if (isTransform(name)) style.transforms[name] = declaration.slice(colon + 1).trim();
+    else if (declaration.trim()) style.rest.push(declaration.trim());
+    if (end >= text.length) return style;
+    start = end + 1;
+  }
+}
+
+/** The characters `String.prototype.trim` and `\s` strip. */
+const isSpace = (c: number): boolean =>
+  (c >= 9 && c <= 13) ||
+  c === 32 ||
+  c === 0xa0 ||
+  c === 0x1680 ||
+  (c >= 0x2000 && c <= 0x200a) ||
+  c === 0x2028 ||
+  c === 0x2029 ||
+  c === 0x202f ||
+  c === 0x205f ||
+  c === 0x3000 ||
+  c === 0xfeff;
+
+/** `text[start, end)` equals `word` (lowercase ASCII), ignoring ASCII case. */
+function spanIs(text: string, start: number, end: number, word: string): boolean {
+  if (end - start !== word.length) return false;
+  for (let i = 0; i < word.length; i += 1) {
+    const c = text.charCodeAt(start + i);
+    if ((c >= 65 && c <= 90 ? c + 32 : c) !== word.charCodeAt(i)) return false;
+  }
+  return true;
+}
+
+/** Whether `text[start, end)` holds a `var(` (in any case) or a comment. */
+function hasVarOrComment(text: string, start: number, end: number): boolean {
+  const comment = text.indexOf("/*", start);
+  if (comment >= 0 && comment + 2 <= end) return true;
+  for (let paren = text.indexOf("(", start + 3); paren >= 0 && paren < end;) {
+    if (spanIs(text, paren - 3, paren, "var")) return true;
+    paren = text.indexOf("(", paren + 1);
+  }
+  return false;
+}
+
+const KEYWORDS = ["none", "initial", "inherit", "unset", "revert", "revert-layer"] as const;
+
+/**
+ * A transform value (`text[start, end)`) that makes a stacking context whatever it computes to.
+ * A keyword, `var()` or a comment might compute to `none`, so those don't count.
+ */
+function surelyTransformed(text: string, start: number, end: number): boolean {
+  while (start < end && isSpace(text.charCodeAt(start))) start += 1;
+  while (end > start && isSpace(text.charCodeAt(end - 1))) end -= 1;
+  // A trailing `!important` is not part of the value.
+  if (end - start >= 9 && spanIs(text, end - 9, end, "important")) {
+    let bang = end - 9;
+    while (bang > start && isSpace(text.charCodeAt(bang - 1))) bang -= 1;
+    if (bang > start && text.charCodeAt(bang - 1) === 33 /* ! */) {
+      end = bang - 1;
+      while (end > start && isSpace(text.charCodeAt(end - 1))) end -= 1;
     }
   }
-  add(text.slice(start));
-  return style;
+  if (start === end) return false;
+  for (const keyword of KEYWORDS) if (spanIs(text, start, end, keyword)) return false;
+  return !hasVarOrComment(text, start, end);
+}
+
+/** Which transform the declaration `text[start, end)` sets (its index in TRANSFORMS), or -1. */
+function transformOf(text: string, start: number, end: number): number {
+  let colon = text.indexOf(":", start);
+  if (colon < 0 || colon >= end) return -1;
+  while (start < colon && isSpace(text.charCodeAt(start))) start += 1;
+  while (colon > start && isSpace(text.charCodeAt(colon - 1))) colon -= 1;
+  for (let k = 0; k < TRANSFORMS.length; k += 1)
+    if (spanIs(text, start, colon, TRANSFORMS[k]!)) return k;
+  return -1;
+}
+
+/** Whether `a[aStart, aEnd)` and `b[bStart, bEnd)`, trimmed, are the same text. */
+function sameTrimmed(
+  a: string,
+  aStart: number,
+  aEnd: number,
+  b: string,
+  bStart: number,
+  bEnd: number,
+): boolean {
+  while (aStart < aEnd && isSpace(a.charCodeAt(aStart))) aStart += 1;
+  while (aEnd > aStart && isSpace(a.charCodeAt(aEnd - 1))) aEnd -= 1;
+  while (bStart < bEnd && isSpace(b.charCodeAt(bStart))) bStart += 1;
+  while (bEnd > bStart && isSpace(b.charCodeAt(bEnd - 1))) bEnd -= 1;
+  if (aEnd - aStart !== bEnd - bStart) return false;
+  for (let i = 0; aStart + i < aEnd; i += 1)
+    if (a.charCodeAt(aStart + i) !== b.charCodeAt(bStart + i)) return false;
+  return true;
 }
 
 /**
- * A transform value that makes a stacking context whatever it computes to. A keyword, `var()`
- * or a comment might compute to `none`, so those don't count.
+ * `transformOnlyChange` without parsing or allocating, for the common case: the two texts differ
+ * inside one declaration, as when script writes a transform every frame. Undefined when it can't
+ * tell (the change spans declarations, renames one, or sets a transform that is set twice).
  */
-function surelyTransformed(value: string | undefined): boolean {
-  if (value === undefined) return false;
-  const bare = value
-    .replace(/!\s*important\s*$/i, "")
-    .trim()
-    .toLowerCase();
+function changeInOneDeclaration(before: string, after: string): boolean | undefined {
+  const shorter = Math.min(before.length, after.length);
+  let prefix = 0;
+  while (prefix < shorter && before.charCodeAt(prefix) === after.charCodeAt(prefix)) prefix += 1;
+  let suffix = 0;
+  while (
+    suffix < shorter - prefix &&
+    before.charCodeAt(before.length - 1 - suffix) === after.charCodeAt(after.length - 1 - suffix)
+  )
+    suffix += 1;
+  // The declaration the change starts in, and which transforms are set more than once.
+  let start = -1;
+  let end = -1;
+  let seen = 0;
+  let repeated = 0;
+  let name = -1;
+  for (let at = 0; ;) {
+    const stop = declarationEnd(before, at);
+    const k = transformOf(before, at, stop);
+    if (k >= 0) {
+      if (seen & (1 << k)) repeated |= 1 << k;
+      seen |= 1 << k;
+    }
+    if (start < 0 && stop >= prefix) {
+      start = at;
+      end = stop;
+      name = k;
+    }
+    if (stop >= before.length) break;
+    at = stop + 1;
+  }
+  // The change must end inside that declaration in both texts, which then end at the same `;` of
+  // the shared suffix: every other declaration is the same text in both.
+  const tail = before.length - suffix;
+  if (end < tail) return undefined;
+  const afterEnd = declarationEnd(after, start);
+  if (afterEnd - (after.length - suffix) !== end - tail) return undefined;
+  const afterName = transformOf(after, start, afterEnd);
+  if (name < 0 && afterName < 0) return sameTrimmed(before, start, end, after, start, afterEnd);
+  if (name !== afterName || repeated & (1 << name)) return undefined;
+  const from = before.indexOf(":", start) + 1;
+  const to = after.indexOf(":", start) + 1;
   return (
-    bare !== "" &&
-    bare !== "none" &&
-    bare !== "initial" &&
-    bare !== "inherit" &&
-    bare !== "unset" &&
-    bare !== "revert" &&
-    bare !== "revert-layer" &&
-    !bare.includes("var(") &&
-    !bare.includes("/*")
+    sameTrimmed(before, from, end, after, to, afterEnd) ||
+    (surelyTransformed(before, from, end) && surelyTransformed(after, to, afterEnd))
   );
 }
 
@@ -174,6 +298,10 @@ function surelyTransformed(value: string | undefined): boolean {
  */
 export function transformOnlyChange(before: string | null, after: string | null): boolean {
   if (before === after) return true;
+  if (before !== null && after !== null) {
+    const verdict = changeInOneDeclaration(before, after);
+    if (verdict !== undefined) return verdict;
+  }
   const a = parseInline(before ?? "");
   const b = parseInline(after ?? "");
   if (a.rest.length !== b.rest.length) return false;
@@ -181,7 +309,16 @@ export function transformOnlyChange(before: string | null, after: string | null)
   for (const name of TRANSFORMS) {
     const from = a.transforms[name];
     const to = b.transforms[name];
-    if (from !== to && !(surelyTransformed(from) && surelyTransformed(to))) return false;
+    if (
+      from !== to &&
+      !(
+        from !== undefined &&
+        to !== undefined &&
+        surelyTransformed(from, 0, from.length) &&
+        surelyTransformed(to, 0, to.length)
+      )
+    )
+      return false;
   }
   return true;
 }

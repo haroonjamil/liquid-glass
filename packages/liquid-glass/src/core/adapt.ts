@@ -1,4 +1,4 @@
-import type { Appearance, BackdropReading, Material, MaterialKind } from "../protocol";
+import type { Appearance, BackdropReading, Material, MaterialKind, Rgba } from "../protocol";
 import { TONE_FADE_S } from "./tone";
 
 /**
@@ -54,6 +54,24 @@ export interface AdaptInput {
   readonly appearance: Appearance;
   /** Whether the surface may flip (regular, small, not floating, appearance not pinned). */
   readonly flips: boolean;
+  /** The tone a strong tint calls for (`tintTone`), which no backdrop overrides. */
+  readonly tintTone?: Appearance | null;
+}
+
+/** A tint at least this opaque decides its labels' tone. */
+export const STRONG_TINT = 0.45;
+
+/**
+ * The tone a strong tint calls for, whatever is behind the glass: light labels (the "dark"
+ * tone) on a dark or saturated tint, dark labels on a pale one. Null for a faint tint, or a
+ * midtone one either label reads on.
+ */
+export function tintTone(tint: Rgba | null): Appearance | null {
+  if (!tint || tint[3] < STRONG_TINT) return null;
+  const luma = 0.2126 * tint[0] + 0.7152 * tint[1] + 0.0722 * tint[2];
+  if (luma < 0.52) return "dark";
+  if (luma > 0.78) return "light";
+  return null;
 }
 
 /**
@@ -128,7 +146,8 @@ export function readingLevels(reading: BackdropReading): BackdropLevels {
 }
 
 /**
- * The tone labels on the glass should take. Regular glass that doesn't flip keeps its
+ * The tone labels on the glass should take. A strong tint decides it outright (`tintTone`).
+ * Otherwise regular glass that doesn't flip keeps its
  * appearance. Small regular glass flips with hysteresis. Clear glass carries light labels
  * (its content is meant to be bright) except over flat, light content, where dark labels read
  * without any dimming.
@@ -138,6 +157,7 @@ export function resolveTone(
   levels: BackdropLevels | null,
   previous: Appearance,
 ): Appearance {
+  if (input.tintTone) return input.tintTone;
   if (!levels) return input.kind === "clear" ? clearTone(input.appearance, null) : input.appearance;
   if (input.kind === "clear") return clearTone(previous, levels);
   if (!input.flips) return input.appearance;
@@ -282,7 +302,7 @@ export function stepAdapt(
   let pendingFor = 0;
   if (wanted !== state.tone) {
     pendingFor = (state.pending === wanted ? state.pendingFor : 0) + seconds;
-    if (!state.shown || pendingFor >= TONE_HOLD_S) {
+    if (!state.shown || input.tintTone || pendingFor >= TONE_HOLD_S) {
       tone = wanted;
       pendingFor = 0;
     } else {

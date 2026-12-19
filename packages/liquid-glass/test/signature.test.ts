@@ -21,6 +21,8 @@ const shape: Required<Shape> = {
   alpha: 1,
   merge: 12,
   tint: [1, 0.5, 0.25, 0.1],
+  stretchLabels: true,
+  selectionColor: [0, 0.57, 1, 1],
   light: 0.2,
 };
 const material: Required<Material> = {

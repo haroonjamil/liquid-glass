@@ -23,6 +23,55 @@ function box(key: number, owner: number): BoxItem {
   };
 }
 
+test("attributes are pointed at a run again only when it starts elsewhere", () => {
+  const recording = recordingGl();
+  const atlas = new Atlas(recording.gl);
+  const list = new DisplayList();
+  const items = (upsert: BoxItem[], reset = false) =>
+    list.apply(
+      {
+        reset,
+        scrollers: [],
+        clips: [],
+        upsert,
+        remove: [],
+        bitmaps: [],
+        releaseBitmaps: [],
+        backdrop: [0, 0, 0, 0],
+      },
+      atlas,
+    );
+  items([box(1, 0), box(2, 7)], true);
+  const painter = new ItemPainter(recording.gl);
+  painter.sync(list, atlas, list.clipVersion);
+  painter.setFrame(new Float32Array(4), 1, () => new Float32Array(16));
+  const target = { framebuffer: {}, width: 100, height: 100 };
+  const options = { space: 0, localOrigin: [0, 0], scale: 1, region: [0, 0, 100, 100] } as const;
+  const pointers = () => {
+    const count = recording.named("vertexAttribPointer").length;
+    recording.calls.length = 0;
+    return count;
+  };
+  pointers();
+  painter.paint(0, target, options, atlas);
+  expect(pointers()).toBe(8);
+  painter.paint(0, target, options, atlas);
+  expect(pointers()).toBe(0);
+  // The surface's items start at another instance.
+  painter.paint(7, target, options, atlas);
+  expect(pointers()).toBe(8);
+  // New instance data: the same start is pointed at again.
+  items([box(3, 7)]);
+  painter.sync(list, atlas, list.clipVersion);
+  painter.paint(7, target, options, atlas);
+  // The samplers' units are set when the painter is made, not per paint.
+  expect(recording.named("uniform1i").map((call) => recording.uniformName(call.args[0]))).toEqual([
+    "uSpace",
+    "uOnly",
+  ]);
+  expect(pointers()).toBe(8);
+});
+
 test("per-frame tables are uploaded only when a paint reads them", () => {
   const recording = recordingGl();
   const atlas = new Atlas(recording.gl);

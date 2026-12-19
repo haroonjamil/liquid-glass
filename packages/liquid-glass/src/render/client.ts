@@ -25,6 +25,7 @@ let warm: {
   desynchronized: boolean;
   ready: boolean;
   failure: string | null;
+  detach: () => void;
 } | null = null;
 
 /** Marks, once per page, when the first renderer was ready to draw. */
@@ -32,7 +33,8 @@ let readyMarked = false;
 const markReady = () => {
   if (readyMarked) return;
   readyMarked = true;
-  performance.mark("liquid-glass:worker");
+  if (typeof performance !== "undefined" && typeof performance.mark === "function")
+    performance.mark("liquid-glass:worker");
 };
 
 /**
@@ -45,18 +47,29 @@ export function warmRenderWorker(): void {
   const desynchronized = isAppleTouchDevice();
   try {
     const worker = new RenderWorker({ name: "liquid-glass" });
-    const started = { worker, desynchronized, ready: false, failure: null as string | null };
-    worker.addEventListener("message", (event: MessageEvent<WorkerMessage>) => {
+    const onMessage = (event: MessageEvent<WorkerMessage>) => {
       if (event.data.type === "error") started.failure = event.data.message;
       if (event.data.type === "ready") {
         started.ready = true;
         markReady();
       }
-    });
-    worker.addEventListener("error", (event) => {
+    };
+    const onError = (event: ErrorEvent) => {
       event.preventDefault();
       started.failure = event.message || "The glass worker failed to start";
-    });
+    };
+    const started = {
+      worker,
+      desynchronized,
+      ready: false,
+      failure: null as string | null,
+      detach: () => {
+        worker.removeEventListener("message", onMessage);
+        worker.removeEventListener("error", onError);
+      },
+    };
+    worker.addEventListener("message", onMessage);
+    worker.addEventListener("error", onError);
     // Counting starts once a client that wants it adopts the worker (see createRenderClient).
     const start: PageMessage = { type: "start", desynchronized, telemetry: false };
     worker.postMessage(start, []);
@@ -106,11 +119,14 @@ export function createRenderClient(options: {
   let failed = false;
   let ready = false;
   let unwatchTelemetry: (() => void) | null = null;
+  let detachListeners: (() => void) | null = null;
 
   const fail = (message: string) => {
     if (failed) return;
     failed = true;
     pending.length = 0;
+    detachListeners?.();
+    detachListeners = null;
     worker?.terminate();
     worker = null;
     options.onError(message);
@@ -131,14 +147,21 @@ export function createRenderClient(options: {
     );
   } else {
     try {
-      // A worker already warming up is taken over; it was started the same way.
-      const adopted = warm?.desynchronized === options.desynchronized ? warm : null;
-      if (adopted) warm = null;
+      // A worker already warming up is taken over; if its options don't match, dispose it instead
+      // of leaving an orphaned worker alive.
+      let adopted: typeof warm = null;
+      if (warm) {
+        const candidate = warm;
+        warm = null;
+        candidate.detach();
+        if (candidate.desynchronized === options.desynchronized) adopted = candidate;
+        else candidate.worker.terminate();
+      }
       const created = adopted?.worker ?? new RenderWorker({ name: "liquid-glass" });
       worker = created;
       ready = adopted?.ready ?? false;
       if (adopted?.failure) queueMicrotask(() => fail(adopted.failure ?? ""));
-      created.addEventListener("message", (event: MessageEvent<WorkerMessage>) => {
+      const onMessage = (event: MessageEvent<WorkerMessage>) => {
         const message = event.data;
         switch (message.type) {
           case "presented": {
@@ -163,11 +186,17 @@ export function createRenderClient(options: {
             options.onReady();
             return;
         }
-      });
-      created.addEventListener("error", (event) => {
+      };
+      const onError = (event: ErrorEvent) => {
         event.preventDefault();
         fail(event.message || "The glass worker failed to start");
-      });
+      };
+      created.addEventListener("message", onMessage);
+      created.addEventListener("error", onError);
+      detachListeners = () => {
+        created.removeEventListener("message", onMessage);
+        created.removeEventListener("error", onError);
+      };
       // The worker counts only while someone reads its counters: page reporting or a meter.
       const telemetry = options.telemetry;
       if (adopted) post({ type: "telemetry", enabled: telemetry.workerWanted });
@@ -221,7 +250,10 @@ export function createRenderClient(options: {
       return () => backdropListeners.delete(listener);
     },
     dispose() {
+      const closing = worker;
       post({ type: "dispose" });
+      detachListeners?.();
+      detachListeners = null;
       unwatchTelemetry?.();
       unwatchTelemetry = null;
       worker = null;
@@ -229,6 +261,8 @@ export function createRenderClient(options: {
       pending.length = 0;
       listeners.clear();
       backdropListeners.clear();
+      // If the worker was mid-compile or wedged before processing "dispose", ensure it terminates.
+      if (closing && !ready) setTimeout(() => closing.terminate(), 2000);
     },
   };
 }

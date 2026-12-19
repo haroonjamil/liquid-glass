@@ -1,10 +1,10 @@
-import { useInsertionEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useInsertionEffect, useMemo, useRef, useState } from "react";
 import type { ComponentPropsWithRef } from "react";
 import type { TintAmount } from "../core/material";
 import type { Appearance, MaterialKind } from "../protocol";
 import type { GlassScene as Scene } from "../scene/scene";
 import { injectStyles } from "../scene/styles";
-import { SceneContext, useMergedRef } from "./hooks";
+import { SceneContext, useIsomorphicLayoutEffect, useMergedRef } from "./hooks";
 import type { Engine, SceneContextValue } from "./hooks";
 
 export interface GlassSceneProps extends ComponentPropsWithRef<"div"> {
@@ -71,6 +71,7 @@ const loadEngine = (): Promise<Engine> =>
  * renderer of its own, and the one warmed here is taken by the next scene to mount.
  */
 export const preloadGlassEngine = (): void => {
+  if (typeof window === "undefined") return;
   loadEngine()
     .then(() => import("../render/client"))
     .then((render) => render.warmRenderWorker())
@@ -120,7 +121,7 @@ export function GlassScene({
   const mergedRef = useMergedRef<HTMLDivElement>(setRoot, ref);
   const options = { material, appearance, tintAmount, backdrop, telemetry, adaptive, specular };
   const latest = useRef(options);
-  useLayoutEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     latest.current = options;
   });
   // The scene just made, with the options it was made with: the configure that follows its
@@ -131,7 +132,7 @@ export function GlassScene({
   // on the first paint, long before the engine arrives.
   useInsertionEffect(() => injectStyles(), []);
 
-  useLayoutEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (!root) return;
     let created: Scene | null = null;
     let live = true;
@@ -165,7 +166,7 @@ export function GlassScene({
   }, [root, captureRoot, captureClosest]);
 
   const scene = loaded?.scene ?? null;
-  useLayoutEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (!scene) return;
     const made = fresh.current;
     fresh.current = null;
@@ -177,7 +178,7 @@ export function GlassScene({
   const failedAppearance: Appearance | null = !failed
     ? null
     : appearance === "auto"
-      ? matchMedia("(prefers-color-scheme: dark)").matches
+      ? typeof matchMedia === "function" && matchMedia("(prefers-color-scheme: dark)").matches
         ? "dark"
         : "light"
       : appearance;

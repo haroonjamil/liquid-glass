@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type {
   CSSProperties,
   ComponentPropsWithRef,
@@ -9,6 +9,7 @@ import type {
 import type { Appearance, MaterialKind } from "../protocol";
 import type { SwitchMachine } from "../motion/switch";
 import {
+  capturePointer,
   chain,
   fitFace,
   pointIn,
@@ -18,6 +19,7 @@ import {
   useGlassEngine,
   useGlassScene,
   useGlassSurface,
+  useIsomorphicLayoutEffect,
   useMergedRef,
   useSurfaceMotion,
 } from "./hooks";
@@ -32,7 +34,7 @@ export interface GlassSwitchProps extends Omit<
   /** The thumb's lens material. Default: "clear". */
   material?: MaterialKind;
   /**
-   * The track's color while on, any CSS color. Default: a neutral gray (`--lg-switch-on`). The
+   * The track's color while on, any CSS color. Default: system green (`--lg-switch-on`). The
    * thumb stays clear glass.
    */
   tint?: string | null;
@@ -78,7 +80,7 @@ export function GlassSwitch({
   const [checked, setChecked] = useControllable(checkedProp, defaultChecked, onCheckedChange);
   const [root, setRoot] = useState<HTMLButtonElement | null>(null);
   const rootRef = useMergedRef<HTMLButtonElement>(setRoot, ref);
-  const [thumbHeight, setThumbHeight] = useState(20);
+  const [thumbSize, setThumbSize] = useState({ width: 32, height: 20 });
   const {
     ref: thumbRef,
     surface,
@@ -90,9 +92,12 @@ export function GlassSwitch({
     appearance,
     specular,
     body: false,
-    lensHeight: engine ? Math.ceil(thumbHeight * (1 + 2 * engine.thumb.growY)) : undefined,
+    lensHeight: engine ? Math.ceil(thumbSize.height * (1 + 2 * engine.thumb.growY)) : undefined,
     overhang: engine
-      ? Math.ceil(thumbHeight * engine.thumb.growX * (1 + engine.thumb.stretchMax))
+      ? Math.ceil(
+          thumbSize.height * engine.thumb.growX +
+            (thumbSize.height * engine.thumb.growX + thumbSize.width / 2) * engine.thumb.stretchMax,
+        )
       : undefined,
     labelsInGlass: undefined,
     bleed: undefined,
@@ -107,7 +112,7 @@ export function GlassSwitch({
   );
   const pointer = useRef<number | null>(null);
   const clickHandled = useRef(false);
-  const applied = useRef({ offset: NaN, face: NaN, on: checked, lit: 0 });
+  const applied = useRef({ offset: NaN, face: NaN, on: checked });
 
   // At rest the thumb sleeps; input, layout and new props wake it.
   const wake = useSurfaceMotion(
@@ -126,57 +131,58 @@ export function GlassSwitch({
         applied.current.face = faceOpacity;
         face.current.style.opacity = String(faceOpacity);
       }
-      // The track brightens by a tenth while the thumb is held.
-      const lit = Math.round(frame.progress * 100) / 100;
-      if (root && lit !== applied.current.lit) {
-        applied.current.lit = lit;
-        root.style.setProperty("--lg-switch-held", String(lit));
-      }
       if (root && frame.on !== applied.current.on) {
         applied.current.on = frame.on;
         root.toggleAttribute("data-lg-on", frame.on);
       }
+      if (s.size.width !== thumbSize.width || s.size.height !== thumbSize.height)
+        setThumbSize(s.size);
       const shapes = engine.thumbShapes(s.size, frame);
       fitFace(face.current, s.size, shapes);
       return { shapes, moving: frame.moving };
     },
     "still",
+    { movesLayout: true },
   );
 
   // Thumb travel from the switch's own layout (its CSS sizes), in either writing direction.
   const measure = () => {
     if (!root || !thumb) return null;
-    const inset = Math.min(
-      thumb.offsetLeft,
-      root.clientWidth - thumb.offsetLeft - thumb.offsetWidth,
-    );
+    // Keep fractional insets and widths at non-integer zoom levels. offsetLeft
+    // and offsetWidth round them independently and shift the far stop.
+    const trackStyle = getComputedStyle(root);
+    const thumbStyle = getComputedStyle(thumb);
+    const width = Number.parseFloat(trackStyle.width) || root.clientWidth;
+    const inset = Number.parseFloat(thumbStyle.insetInlineStart) || 0;
+    const thumbWidth = Number.parseFloat(thumbStyle.width) || thumb.offsetWidth;
     return {
-      width: root.offsetWidth,
-      travel: Math.max(0, root.clientWidth - thumb.offsetWidth - inset * 2),
-      rtl: getComputedStyle(root).direction === "rtl",
+      width,
+      travel: Math.max(0, width - thumbWidth - inset * 2),
+      rtl: trackStyle.direction === "rtl",
     };
   };
   const layout = () => {
     const measured = measure();
     if (!measured || !thumb) return;
     machine?.layout(measured);
-    if (thumb.offsetHeight !== thumbHeight) setThumbHeight(thumb.offsetHeight);
   };
-  useLayoutEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (!root || !thumb) return;
     layout();
+    if (typeof ResizeObserver === "undefined") return;
     const resize = new ResizeObserver(() => {
       layout();
       wake();
     });
     resize.observe(root);
+    resize.observe(thumb);
     return () => resize.disconnect();
     // `layout` reads only refs and stable values.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [root, thumb, wake, machine]);
 
   // Until the engine (and the machine) arrives, the thumb still sits on its side.
-  useLayoutEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (machine || !thumb) return;
     const measured = measure();
     const offset = checked && measured ? measured.travel * (measured.rtl ? -1 : 1) : 0;
@@ -185,14 +191,14 @@ export function GlassSwitch({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [machine, thumb, root, checked]);
 
-  useLayoutEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (!machine) return;
     machine.setChecked(checked);
     wake();
   }, [checked, machine, wake]);
 
   const press = (x: number) => {
-    if (disabled || !machine) return false;
+    if (disabled || !machine || machine.pressed) return false;
     layout();
     machine.press(x, performance.now());
     wake();
@@ -203,15 +209,26 @@ export function GlassSwitch({
     wake();
   };
   const release = (commit: boolean) => {
-    if (!machine) return;
+    if (!machine?.pressed) return;
     const result = machine.release(commit, performance.now());
-    if (result !== null) setChecked(result);
+    if (result !== null) {
+      setChecked(result);
+      // Controlled switches can decline a change. Follow the prop until it updates.
+      if (checkedProp !== undefined) machine.setChecked(checkedProp);
+    }
     clickHandled.current = true;
     setTimeout(() => {
       clickHandled.current = false;
     }, 0);
     wake();
   };
+
+  useIsomorphicLayoutEffect(() => {
+    if (!disabled || !machine?.pressed) return;
+    pointer.current = null;
+    machine.release(false, performance.now());
+    wake();
+  }, [disabled, machine, wake]);
 
   const padded = useDragPad(
     scene,
@@ -246,7 +263,7 @@ export function GlassSwitch({
           if (padded && event.pointerType === "touch") return;
           if (!press(pointIn(event, root).x)) return;
           pointer.current = event.pointerId;
-          root.setPointerCapture(event.pointerId);
+          capturePointer(root, event.pointerId);
         }, onPointerDown)}
         onPointerMove={chain((event: PointerEvent<HTMLButtonElement>) => {
           if (event.pointerId === pointer.current && root) drag(pointIn(event, root).x);
@@ -296,11 +313,14 @@ export function GlassSwitch({
           }
         }, onBlur)}
       >
+        <span data-lg-switch-track="" aria-hidden="true" />
         <span ref={thumbRef} data-lg-switch-thumb="">
           <span ref={face} data-lg-thumb-face="" data-lg-ignore="" />
         </span>
       </button>
-      {name !== undefined && checked && <input type="hidden" name={name} value={value} />}
+      {name !== undefined && checked && (
+        <input type="hidden" name={name} value={value} disabled={disabled} />
+      )}
     </>
   );
 }

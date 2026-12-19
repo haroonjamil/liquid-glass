@@ -78,6 +78,19 @@ test("a page stamp follows the scroller an item moves with", () => {
   expect(list.pageStamp([10, 10, 40, 40], scrolled)).toBe(0);
 });
 
+test("a page stamp follows a scroller the display list learns of after the change", () => {
+  const list = new DisplayList();
+  list.apply(patch([box(1, 0, 0)]), atlas);
+  list.scrollOffsets(new Float32Array(0));
+  // Scroller 9 is new: the scroller table is rebuilt with it the next time offsets are asked for.
+  list.apply(patch([{ ...box(2, 0, 0), scroller: 9 }]), atlas);
+  const version = list.pageVersion;
+  const offsets = list.scrollOffsets(Float32Array.of(9, -500, 0));
+  expect(Array.from(offsets)).toEqual([0, 0, 0, 0, 500, 0, 0, 0]);
+  expect(list.pageStamp([510, 10, 540, 40], offsets)).toBe(version);
+  expect(list.pageStamp([10, 10, 40, 40], offsets)).toBe(version - 1);
+});
+
 function shape(role: ShapeRole, x: number, alpha = 1): Shape {
   return {
     role,

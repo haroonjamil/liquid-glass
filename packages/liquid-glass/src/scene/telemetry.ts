@@ -70,11 +70,8 @@ export const TelemetryCounter = {
 /** Frames further apart than this while moving count as a gap. */
 export const frameGapMs = 20;
 
-/** How often the worker sends its counters. */
-export const workerReportEveryMs = 250;
-
 /** Mark names carry this in `detail.source`, so tools can tell them from the app's own marks. */
-export const markSource = "liquid-glass";
+const markSource = "liquid-glass";
 
 const workerPrefix = "worker.";
 
@@ -201,12 +198,4 @@ export function createTelemetry(options: { enabled: boolean; reportEveryMs?: num
     },
   };
   return telemetry;
-}
-
-/** The library's marks so far, in the order they were made, relative to time origin. */
-export function telemetryMarks(): { readonly name: string; readonly at: number }[] {
-  return performance
-    .getEntriesByType("mark")
-    .filter((entry) => marked.has(entry.name))
-    .map((entry) => ({ name: entry.name, at: entry.startTime }));
 }

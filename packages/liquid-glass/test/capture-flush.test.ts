@@ -158,7 +158,7 @@ class FakeElement extends FakeNode {
       width,
       height,
       toJSON: () => ({}),
-    } as DOMRect;
+    };
   }
 
   addEventListener(
@@ -402,7 +402,7 @@ test("transitionend and animationend avoid sync getBoundingClientRect, unsettle 
   expect(surfaceRectCalls).toBe(1);
   expect(capture.settled()).toBe(true);
   expect(patches.length).toBe(1);
-  expect(patches[0]!.upsert.length).toBe(1);
+  expect(patches[0].upsert.length).toBe(1);
 
   // 2) animationend on an off-glass element: zero sync BCR, unsettled until flush, skipped on flush.
   surface.bcrCalls = 0;
@@ -447,7 +447,7 @@ test("transitionend and animationend avoid sync getBoundingClientRect, unsettle 
   expect(surfaceRectCalls).toBe(1);
   expect(capture.settled()).toBe(true);
   expect(patches.length).toBe(1);
-  expect(patches[0]!.upsert.length).toBe(1);
+  expect(patches[0].upsert.length).toBe(1);
 
   // 4) idle() running before flush() also clears endedPending so settled() becomes true.
   env.root.dispatch("transitionrun", offBox);
@@ -533,7 +533,7 @@ test("glassRects skips surfaces whose host.surfaceRect returns a zero-size rect 
   expect(hiddenSurface.bcrCalls).toBe(0);
   expect(visibleSurface.bcrCalls).toBe(0);
   expect(patches.length).toBe(1);
-  expect(patches[0]!.upsert.length).toBe(1);
+  expect(patches[0].upsert.length).toBe(1);
 
   capture.destroy();
 });

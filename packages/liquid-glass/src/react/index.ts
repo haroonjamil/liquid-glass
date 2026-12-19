@@ -6,15 +6,7 @@ export { GlassButton } from "./button";
 export type { GlassButtonProps } from "./button";
 export { GlassCallout } from "./callout";
 export type { GlassCalloutProps } from "./callout";
-export { GlassFpsMeter } from "./fps-meter";
-export type { GlassFpsMeterProps } from "./fps-meter";
-export {
-  GlassComposer,
-  GlassNotice,
-  GlassSearchField,
-  GlassConnectionBanner,
-  type GlassConnectionBannerProps,
-} from "./fields";
+export { GlassComposer, GlassNotice, GlassSearchField } from "./fields";
 export type { GlassComposerProps, GlassNoticeProps, GlassSearchFieldProps } from "./fields";
 export { GlassHighlight } from "./highlight";
 export type { GlassHighlightProps } from "./highlight";
@@ -45,6 +37,7 @@ export {
   GlassMenuPopup,
   GlassMenuItem,
   GlassMenuHeading,
+  GlassMenuActions,
   GlassMenuSeparator,
   GlassMenuSubmenu,
   GlassMenuSubmenuTrigger,
@@ -61,12 +54,52 @@ export type {
   GlassMenuSubmenuTriggerProps,
   GlassMenuSubmenuPopupProps,
 } from "./menu";
+export {
+  GlassSelect,
+  GlassSelectTrigger,
+  GlassSelectPopup,
+  GlassSelectOption,
+  GlassSelectGroup,
+  GlassSelectLabel,
+  GlassSelectSeparator,
+} from "./select";
+export type {
+  GlassSelectProps,
+  GlassSelectTriggerProps,
+  GlassSelectPopupProps,
+  GlassSelectOptionProps,
+  GlassSelectGroupProps,
+  GlassSelectLabelProps,
+  GlassSelectSeparatorProps,
+  SelectSize,
+} from "./select";
+export {
+  GlassDialog,
+  GlassDialogTrigger,
+  GlassDialogPopup,
+  GlassDialogTitle,
+  GlassDialogDescription,
+  GlassDialogActions,
+  GlassDialogAction,
+  GlassDialogClose,
+} from "./dialog";
+export type {
+  GlassDialogProps,
+  GlassDialogTriggerProps,
+  GlassDialogPopupProps,
+  GlassDialogTitleProps,
+  GlassDialogDescriptionProps,
+  GlassDialogActionsProps,
+  GlassDialogActionProps,
+  GlassDialogCloseProps,
+  DialogRole,
+  DialogActionVariant,
+  DialogActionsDirection,
+} from "./dialog";
 export { GlassColorPicker } from "./color-picker";
 export type { GlassColorPickerProps } from "./color-picker";
 export { GlassGroup } from "./group";
 export type { GlassGroupProps } from "./group";
-export { GlassProgressiveBlur } from "./progressive";
-export type { BlurSize, GlassProgressiveBlurProps } from "./progressive";
 export {
   useHasGlassScene,
   useGlassScene,

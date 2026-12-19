@@ -45,16 +45,32 @@ export interface GroupJoin {
 export const GroupContext = createContext<GroupJoin | null>(null);
 
 /**
- * How much each glass button has grown under a press right now (1 at rest), so glass that takes
- * over from it (a menu's morph) starts at the size it shows.
+ * A menu takes over the exact stretched shape shown on the trigger's last frame.
  */
-export const pressGrowth = new WeakMap<Element, number>();
+export const pressBodies = new WeakMap<Element, Rect>();
 
-let motionQuery: MediaQueryList | null = null;
+/** Layout effect on the client, regular effect on the server to avoid SSR warnings. */
+export const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
+/** Safely capture a pointer without throwing in synthetic events or detached-node races. */
+export function capturePointer(element: Element, pointerId: number): void {
+  try {
+    element.setPointerCapture?.(pointerId);
+  } catch {
+    // Pointer may have already ended or been synthetic.
+  }
+}
+
+let motionQuery: MediaQueryList | null | undefined;
 
 /** Whether the person asked for reduced motion; read when motion starts, so it follows changes. */
-export const prefersReducedMotion = (): boolean =>
-  (motionQuery ??= matchMedia("(prefers-reduced-motion: reduce)")).matches;
+export const prefersReducedMotion = (): boolean => {
+  if (typeof matchMedia !== "function") return false;
+  if (motionQuery === undefined)
+    motionQuery = matchMedia("(prefers-reduced-motion: reduce)") ?? null;
+  return motionQuery?.matches ?? false;
+};
 
 /** Whether this component is inside a `<GlassScene>`, even while the engine is still loading. */
 export const useHasGlassScene = (): boolean => useContext(SceneContext) !== null;
@@ -93,14 +109,14 @@ export function useGlassSurface(options: SurfaceOptions): {
   const [element, setElement] = useState<HTMLElement | null>(null);
   const [surface, setSurface] = useState<GlassSurfaceHandle | null>(null);
   const latest = useRef(options);
-  useLayoutEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     latest.current = options;
   });
   // The scene surface just made, with the options it was made with: the update that follows
   // its first render is skipped when nothing changed in between.
   const created = useRef<{ handle: GlassSurfaceHandle; options: SurfaceOptions } | null>(null);
 
-  useLayoutEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (!element) return;
     if (!group && !scene) return;
     const handle = group
@@ -133,7 +149,7 @@ export function useGlassSurface(options: SurfaceOptions): {
   } = options;
 
   // Without an engine there is no scene to mark the fallback, so mark it here.
-  useLayoutEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (!failed || !element) return;
     element.setAttribute("data-lg-fallback", "");
     element.setAttribute("data-lg-appearance", appearance ?? failed);
@@ -144,7 +160,7 @@ export function useGlassSurface(options: SurfaceOptions): {
   }, [failed, element, appearance]);
 
   const radiusKey = radiusKeyOf(radius);
-  useLayoutEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (!surface) return;
     const fresh = created.current;
     created.current = null;
@@ -253,7 +269,7 @@ export function useControllable<T>(
   // The latest value, so two changes in one event compare against the first, not a stale render.
   const latest = useRef(current);
   const change = useRef(onChange);
-  useLayoutEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     latest.current = current;
     change.current = onChange;
   });
@@ -341,33 +357,42 @@ export function useSurfaceMotion(
   layer: string,
   step: MotionStep,
   skip?: MotionSkip,
+  options?: { readonly movesLayout?: boolean; readonly anchor?: Element | null },
 ): () => void {
   const context = useContext(SceneContext);
   const scene = context?.scene ?? null;
   const engine = context?.engine ?? null;
+  const movesLayout = options?.movesLayout ?? false;
+  const anchor = options?.anchor;
   const latest = useRef(step);
-  useLayoutEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     latest.current = step;
   });
   const motion = useRef<{ wake(): void } | null>(null);
-  useLayoutEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (!scene || !engine || !surface) return;
     const doc = surface.element.ownerDocument;
+    let lastBody: Rect | undefined;
     const sleep =
       skip === "layout"
-        ? (now: number) => scene.layoutChanged || animationsRunningAt(now, doc)
+        ? (now: number) => {
+            const body = anchor ? pressBodies.get(anchor) : undefined;
+            const changed = lastBody !== body;
+            lastBody = body;
+            return changed || scene.layoutChanged || animationsRunningAt(now, doc);
+          }
         : skip === "still"
           ? () => false
           : null;
     const run = createSurfaceMotion(surface, layer, () => latest.current, engine.sameShapes, sleep);
     motion.current = run;
-    const stop = scene.animate(run.frame);
+    const stop = scene.animate(run.frame, { movesLayout });
     return () => {
       stop();
       motion.current = null;
       surface.setShapes([], layer);
     };
-  }, [scene, engine, surface, layer, skip]);
+  }, [scene, engine, surface, layer, skip, movesLayout, anchor]);
   return useCallback(() => {
     motion.current?.wake();
     scene?.requestFrame();
@@ -467,11 +492,11 @@ export function useDragPad(
   enabled = true,
 ): boolean {
   const latest = useRef(handlers);
-  useLayoutEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     latest.current = handlers;
   });
   const [active, setActive] = useState(false);
-  useLayoutEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (!scene || !element || !enabled) return;
     const pad = scene.createDragPad(element, {
       down: (point) => latest.current.down(point),

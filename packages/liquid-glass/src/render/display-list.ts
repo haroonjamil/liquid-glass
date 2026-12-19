@@ -40,6 +40,21 @@ export interface Group {
  */
 type Anchor = readonly [x: number, y: number, scaleX: number, scaleY: number];
 
+/**
+ * A page change: its version, and the box it touched in capture coordinates with the index of the
+ * scroller it moves with (`global`: anywhere). The index follows `scrollerIndex` as it is rebuilt.
+ */
+interface Damage {
+  readonly version: number;
+  readonly scroller: number;
+  scrollerIdx: number;
+  readonly global: boolean;
+  readonly x0: number;
+  readonly y0: number;
+  readonly x1: number;
+  readonly y1: number;
+}
+
 export class DisplayList {
   readonly items = new Map<number, Item>();
   private readonly clips = new Map<number, Clip>();
@@ -51,11 +66,10 @@ export class DisplayList {
   /** Bumps when anything the page layer shows changes (page items, clips, scrollers, backdrop). */
   pageVersion = 0;
   /**
-   * Where the page changed, newest last: the page version of the change, and the box it touched
-   * in capture coordinates with the scroller it moves with (null: anywhere). Glass that reads
-   * none of these boxes looks the same and is not redrawn.
+   * Where the page changed, newest last. Glass that reads none of these boxes looks the same and
+   * is not redrawn.
    */
-  private damage: { version: number; scroller: number; box: Box | null }[] = [];
+  private damage: Damage[] = [];
   /** Every page version up to this one may have touched anything. */
   private damageFloor = 0;
   private readonly ownerVersions = new Map<number, number>();
@@ -79,6 +93,10 @@ export class DisplayList {
   private scrollerParent: number[] = [];
   private scrollerDepth: number[] = [];
   private scrollersStale = true;
+  /** Scratch for `scrollOffsets`, and the offsets it returns. */
+  private ownOffsets = new Float32Array(0);
+  private resolved = new Uint8Array(0);
+  private offsets = new Float32Array(0);
   /** Per owner: the shallowest scroller its items use, whose movement the surface itself shows. */
   private baseScroller = new Map<number, number>();
 
@@ -218,11 +236,6 @@ export class DisplayList {
   }
 
   /**
-   * Per scroller index, the cumulative distance its content has moved on screen since capture,
-   * from the frame's [id, dx, dy, ...] scroll-position deltas. Content moves opposite to the
-   * scroll position, and a nested scroller carries every ancestor's movement too.
-   */
-  /**
    * `offsets` (see `scrollOffsets`) with the third number of every scroller inside `scroller`
    * (itself included) set to 1, for painting only what scrolls there; none inside `except`.
    */
@@ -248,27 +261,45 @@ export class DisplayList {
     return out;
   }
 
+  /**
+   * Per scroller index, the cumulative distance its content has moved on screen since capture,
+   * from the frame's [id, dx, dy, ...] scroll-position deltas. Content moves opposite to the
+   * scroll position, and a nested scroller carries every ancestor's movement too. The result is
+   * one array rewritten by every call: copy what must outlive the next.
+   */
   scrollOffsets(scroll: Float32Array): Float32Array {
     this.ensureTables();
     const count = this.scrollerParent.length;
-    const own = new Float32Array(count * 2);
+    if (this.offsets.length !== count * 4) {
+      this.ownOffsets = new Float32Array(count * 2);
+      this.resolved = new Uint8Array(count);
+      this.offsets = new Float32Array(count * 4);
+    } else {
+      this.ownOffsets.fill(0);
+      this.resolved.fill(0);
+    }
+    const own = this.ownOffsets;
+    const out = this.offsets;
+    const done = this.resolved;
     for (let index = 0; index + 2 < scroll.length; index += 3) {
       const at = this.scrollerIndex.get(scroll[index] ?? -1);
       if (at === undefined) continue;
       own[at * 2] = -(scroll[index + 1] ?? 0);
       own[at * 2 + 1] = -(scroll[index + 2] ?? 0);
     }
-    const out = new Float32Array(count * 4);
-    const done = new Uint8Array(count);
-    const resolve = (index: number, guard: number): [number, number] => {
-      if (done[index]) return [out[index * 4] ?? 0, out[index * 4 + 1] ?? 0];
+    const resolve = (index: number, guard: number): void => {
+      if (done[index]) return;
       const parent = this.scrollerParent[index] ?? -1;
-      const up: [number, number] =
-        parent >= 0 && parent !== index && guard < 64 ? resolve(parent, guard + 1) : [0, 0];
-      out[index * 4] = (own[index * 2] ?? 0) + up[0];
-      out[index * 4 + 1] = (own[index * 2 + 1] ?? 0) + up[1];
+      let upX = 0;
+      let upY = 0;
+      if (parent >= 0 && parent !== index && guard < 64) {
+        resolve(parent, guard + 1);
+        upX = out[parent * 4] ?? 0;
+        upY = out[parent * 4 + 1] ?? 0;
+      }
+      out[index * 4] = (own[index * 2] ?? 0) + upX;
+      out[index * 4 + 1] = (own[index * 2 + 1] ?? 0) + upY;
       done[index] = 1;
-      return [out[index * 4] ?? 0, out[index * 4 + 1] ?? 0];
     };
     for (let index = 0; index < count; index += 1) resolve(index, 0);
     return out;
@@ -292,7 +323,11 @@ export class DisplayList {
       return;
     }
     this.pageVersion += 1;
-    let box: Box | null = null;
+    const scroller = item?.scroller ?? 0;
+    let x0 = 0;
+    let y0 = 0;
+    let x1 = 0;
+    let y1 = 0;
     if (item) {
       const r = item.rect;
       // A box's shadows paint outside it.
@@ -305,9 +340,21 @@ export class DisplayList {
               shadow.blur +
               Math.max(0, shadow.spread),
           );
-      box = [r.x - reach, r.y - reach, r.x + r.width + reach, r.y + r.height + reach];
+      x0 = r.x - reach;
+      y0 = r.y - reach;
+      x1 = r.x + r.width + reach;
+      y1 = r.y + r.height + reach;
     }
-    this.damage.push({ version: this.pageVersion, scroller: item?.scroller ?? 0, box });
+    this.damage.push({
+      version: this.pageVersion,
+      scroller,
+      scrollerIdx: this.scrollerIndex.get(scroller) ?? 0,
+      global: !item,
+      x0,
+      y0,
+      x1,
+      y1,
+    });
     if (this.damage.length > DAMAGE_LIMIT) {
       const dropped = this.damage.splice(0, DAMAGE_LIMIT / 2);
       this.damageFloor = dropped[dropped.length - 1]?.version ?? this.damageFloor;
@@ -319,6 +366,7 @@ export class DisplayList {
    * frame's scroll offsets. Equal stamps mean the page looks the same there.
    */
   pageStamp(read: Box, offsets: Float32Array): number {
+    if (!this.damage.length) return this.damageFloor;
     // Item boxes may grow a little in the painter (shadows, anti-aliasing).
     const reads = !isEmpty(read);
     const left = read[0] - 32;
@@ -329,16 +377,15 @@ export class DisplayList {
     for (let at = this.damage.length - 1; at >= 0; at -= 1) {
       const entry = this.damage[at];
       if (!entry || entry.version <= this.damageFloor) break;
-      const box = entry.box;
-      if (!box) return entry.version;
+      if (entry.global) return entry.version;
       if (!reads) continue;
-      const index = this.scrollerIndex.get(entry.scroller) ?? 0;
+      const index = entry.scrollerIdx;
       const dx = offsets[index * 4] ?? 0;
       const dy = offsets[index * 4 + 1] ?? 0;
-      const x0 = box[0] + dx;
-      const y0 = box[1] + dy;
-      const x1 = box[2] + dx;
-      const y1 = box[3] + dy;
+      const x0 = entry.x0 + dx;
+      const y0 = entry.y0 + dy;
+      const x1 = entry.x1 + dx;
+      const y1 = entry.y1 + dy;
       if (x1 > x0 && y1 > y0 && x0 < right && left < x1 && y0 < bottom && top < y1)
         return entry.version;
     }
@@ -389,6 +436,7 @@ export class DisplayList {
     for (const item of this.items.values()) add(item.scroller, 0);
     for (const clip of this.clips.values()) add(clip.scroller, 0);
     this.scrollerIndex = index;
+    for (const entry of this.damage) entry.scrollerIdx = index.get(entry.scroller) ?? 0;
     this.scrollerParent = parentId.map((parent, at) => (at === 0 ? -1 : (index.get(parent) ?? 0)));
     this.scrollerDepth = this.scrollerParent.map((_, at) => {
       let depth = 0;

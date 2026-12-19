@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { ActionButton } from "./button";
+import { useRef, useState } from "react";
 import type { ComponentPropsWithRef, KeyboardEvent, PointerEvent } from "react";
 import type { Appearance, MaterialKind, Radii, Rect, Shape } from "../protocol";
 import type { RadiusSpec } from "../core/geometry";
@@ -8,6 +9,7 @@ import {
   chain,
   rectIn,
   useGlassSurface,
+  useIsomorphicLayoutEffect,
   useMergedRef,
   useSurfaceMotion,
 } from "./hooks";
@@ -151,13 +153,14 @@ export function GlassToolbar({
     },
     "layout",
   );
-  useLayoutEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (!element) return;
     // A tool that changes size (a label that changes) moves the runs after it.
-    const resized = new ResizeObserver(() => wake());
+    const resized = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => wake()) : null;
     const find = () => {
       const all = partsOf(element);
       split.current = all.some((part) => part.hasAttribute("data-lg-toolbar-spacer")) ? all : null;
+      if (!resized) return;
       resized.disconnect();
       for (const part of split.current ?? []) resized.observe(part);
     };
@@ -181,7 +184,7 @@ export function GlassToolbar({
     wake();
     return () => {
       changed.disconnect();
-      resized.disconnect();
+      resized?.disconnect();
       split.current = null;
     };
   }, [element, wake]);
@@ -246,7 +249,7 @@ export interface GlassToolbarButtonProps extends ComponentPropsWithRef<"button">
 
 /** One tool: a real button, usually holding an icon (give it an `aria-label`). */
 export function GlassToolbarButton({ type = "button", ...props }: GlassToolbarButtonProps) {
-  return <button type={type} data-lg-toolbar-item="" {...props} />;
+  return <ActionButton type={type} data-lg-toolbar-item="" {...props} />;
 }
 
 /** A thin rule between groups of tools. */

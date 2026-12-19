@@ -1,13 +1,12 @@
 /**
- * A switch: a thumb that springs between off and on (response 0.47 s, damping 0.7) and lifts into a lens while held.
- *
- * Dragging: a press on the thumb's own half flips the switch when the
- * finger crosses the middle; a press on the other half needs 40% of the width of travel. While
- * dragged, the thumb springs to the side the switch would land on, never sitting between.
+ * The lens follows the grab continuously. The track previews a binary choice,
+ * and only release commits it. A tap carries the lifted lens to the other side.
  */
 
+import { clamp } from "../core/geometry";
+import { rubberBand } from "../core/rubber-band";
 import { createSpring, springSet, springTo, stepSpring } from "../core/spring";
-import { thumb as config } from "./constants";
+import { thumb as config, tunedHz } from "./constants";
 import { createThumbMachine } from "./thumb";
 import type { ThumbFrame } from "./thumb";
 
@@ -20,7 +19,7 @@ export interface SwitchLayout {
 }
 
 export interface SwitchFrame extends ThumbFrame {
-  /** 0 off, 1 on, anything between while it springs. */
+  /** 0 off, 1 on, with a little elastic travel past each end. */
   readonly position: number;
   /** The thumb's offset from its off place, px (negative in right-to-left). */
   readonly offset: number;
@@ -54,6 +53,7 @@ export function createSwitchMachine(
   const thumb = createThumbMachine(options);
   let drag: {
     x: number;
+    origin: number;
     start: boolean;
     oppositeHalf: boolean;
     moved: boolean;
@@ -61,9 +61,10 @@ export function createSwitchMachine(
   } | null = null;
   const reduced = () => options.reducedMotion?.() ?? false;
 
-  const goTo = (on: boolean) => {
-    if (reduced()) springSet(position, on ? 1 : 0);
-    else springTo(position, on ? 1 : 0, config.travel);
+  const goTo = (target: number, dragging = false) => {
+    if (reduced()) springSet(position, target);
+    else if (position.active || target !== position.value)
+      springTo(position, target, dragging ? config.follow : config.travel);
   };
 
   const landing = (x: number): boolean => {
@@ -85,46 +86,73 @@ export function createSwitchMachine(
     setChecked(next, animate = true) {
       current = next;
       if (drag) return;
-      if (animate) goTo(next);
+      if (animate) goTo(Number(next));
       else springSet(position, next ? 1 : 0);
     },
     press(x, now) {
+      if (drag) return;
       const half = x >= layout.width / 2 !== layout.rtl;
-      drag = { x, start: current, oppositeHalf: half !== current, moved: false, landing: current };
+      drag = {
+        x,
+        origin: position.value,
+        start: current,
+        oppositeHalf: half !== current,
+        moved: false,
+        landing: current,
+      };
       thumb.press(now);
     },
     drag(x) {
       if (!drag) return;
       drag.moved ||= Math.abs(x - drag.x) > config.dragSlop;
       if (!drag.moved) return;
-      const next = landing(x);
-      if (next !== drag.landing) {
-        drag.landing = next;
-        goTo(next);
-      }
+      drag.landing = landing(x);
+      if (layout.travel <= 0) return;
+      const delta = (x - drag.x) * (layout.rtl ? -1 : 1);
+      const at = drag.origin + delta / layout.travel;
+      const edge = clamp(at, 0, 1);
+      const pull = reduced() ? 0 : rubberBand(at - edge, config.pullLimit);
+      goTo(edge + pull, true);
     },
     release(commit, now) {
       const ended = drag;
+      if (!ended) return null;
       drag = null;
       thumb.release(now);
-      if (!ended || !commit) {
-        goTo(current);
+      if (!commit) {
+        goTo(Number(current));
         return null;
       }
       const result = ended.moved ? ended.landing : !current;
-      goTo(result);
+      goTo(Number(result));
       return result;
     },
     advance(dt, now) {
-      const moving = stepSpring(position, dt);
-      const offset = position.value * layout.travel * (layout.rtl ? -1 : 1);
-      const frame = thumb.advance(dt, now, offset);
+      if (reduced() && position.active) springSet(position, position.target);
+      const direction = layout.travel * (layout.rtl ? -1 : 1);
+      let left = Math.min(dt, 0.1);
+      let frame: ThumbFrame;
+      do {
+        const h = Math.min(left, 1 / tunedHz);
+        stepSpring(position, h);
+        left -= h;
+        frame = thumb.advance(h, now - left * 1000, position.value * direction);
+      } while (left > 0);
+      // Keep the rubber band under tension after the pointer stops. The value
+      // still commits only once, and never leaves the two logical stops.
+      const excess = position.value - clamp(position.value, 0, 1);
+      const strain = Math.min(1, Math.abs(excess) / config.pullLimit);
+      const offset = position.value * direction;
       return {
         ...frame,
+        stretch: Math.min(
+          config.stretchMax,
+          frame.stretch + strain * frame.progress * config.stretchMax,
+        ),
         position: position.value,
         offset,
         on: drag?.moved ? drag.landing : current,
-        moving: moving || frame.moving,
+        moving: position.active || frame.moving,
       };
     },
   };

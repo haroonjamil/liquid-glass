@@ -100,3 +100,30 @@ test("measurements asked for too soon wait for the gap, and only the latest per 
   expect(meter.collect().map((reading) => reading.id)).toEqual([1]);
   expect(draws()).toHaveLength(2);
 });
+
+test("nextPollMs waits out the readback gap instead of polling at 4 ms when only waiting surfaces exist", () => {
+  const { meter } = setup();
+  const page = {};
+  expect(meter.nextPollMs(4)).toBe(-1);
+  meter.measure(1, page, box(1), VIEW);
+  meter.flush();
+  // While a PBO fence is in flight, poll at the short cadence.
+  expect(meter.nextPollMs(4)).toBe(4);
+  meter.collect();
+  expect(meter.nextPollMs(4)).toBe(-1);
+
+  // Queue another measurement 10 ms later: inside the 120 ms gap, no fence is in flight.
+  clock += 10;
+  meter.measure(1, page, box(2), VIEW);
+  meter.flush();
+  expect(meter.busy).toBe(true);
+  expect(meter.nextPollMs(4)).toBe(110);
+
+  clock += 100;
+  expect(meter.nextPollMs(4)).toBe(10);
+
+  clock += 15;
+  expect(meter.nextPollMs(4)).toBe(4);
+  expect(meter.collect().map((reading) => reading.id)).toEqual([1]);
+  expect(meter.nextPollMs(4)).toBe(-1);
+});

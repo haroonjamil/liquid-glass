@@ -1,0 +1,655 @@
+import {
+  cloneElement,
+  createContext,
+  isValidElement,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import type {
+  ComponentPropsWithRef,
+  CSSProperties,
+  KeyboardEvent,
+  MouseEvent,
+  ReactElement,
+  ReactNode,
+  Ref,
+} from "react";
+import { createPortal } from "react-dom";
+import type { Appearance, MaterialKind, Rect, Shape } from "../protocol";
+import { createSpring, springSet, springTo, stepSpring, type Spring } from "../core/spring";
+import { ActionButton, GlassButton } from "./button";
+import type { GlassButtonProps } from "./button";
+import { mergeProps } from "./surface";
+import {
+  GroupContext,
+  SceneContext,
+  SurfaceContext,
+  chain,
+  prefersReducedMotion,
+  useControllable,
+  useGlassScene,
+  useGlassSurface,
+  useIsomorphicLayoutEffect,
+  useMergedRef,
+} from "./hooks";
+
+export type DialogRole = "dialog" | "alertdialog";
+export type DialogActionVariant = "secondary" | "primary" | "destructive";
+export type DialogActionsDirection = "horizontal" | "vertical";
+
+const SCALE_OPEN = { dampingRatio: 0.72, response: 0.34 };
+const SCALE_CLOSE = { dampingRatio: 0.96, response: 0.19 };
+const SHIFT_OPEN = { dampingRatio: 0.82, response: 0.32 };
+const SHIFT_CLOSE = { dampingRatio: 0.96, response: 0.19 };
+const ALPHA_OPEN = { dampingRatio: 1, response: 0.16 };
+const ALPHA_CLOSE = { dampingRatio: 1, response: 0.135 };
+const SCRIM_OPEN = { dampingRatio: 1, response: 0.22 };
+const SCRIM_CLOSE = { dampingRatio: 1, response: 0.15 };
+
+const SCALE_FROM = 0.88;
+const SCALE_EXIT = 0.91;
+const SHIFT_FROM = 8;
+const SHIFT_EXIT = 4;
+
+interface DialogMotion {
+  readonly scale: Spring;
+  readonly shift: Spring;
+  readonly alpha: Spring;
+  readonly scrim: Spring;
+}
+
+function createDialogMotion(): DialogMotion {
+  return {
+    scale: createSpring(SCALE_FROM),
+    shift: createSpring(SHIFT_FROM),
+    alpha: createSpring(0),
+    scrim: createSpring(0),
+  };
+}
+
+function aimDialogMotion(motion: DialogMotion, opening: boolean, instant: boolean) {
+  springTo(motion.scale, opening ? 1 : SCALE_EXIT, opening ? SCALE_OPEN : SCALE_CLOSE);
+  springTo(motion.shift, opening ? 0 : SHIFT_EXIT, opening ? SHIFT_OPEN : SHIFT_CLOSE);
+  springTo(motion.alpha, opening ? 1 : 0, opening ? ALPHA_OPEN : ALPHA_CLOSE);
+  springTo(motion.scrim, opening ? 1 : 0, opening ? SCRIM_OPEN : SCRIM_CLOSE);
+  if (instant) {
+    springSet(motion.scale, motion.scale.target);
+    springSet(motion.shift, motion.shift.target);
+    springSet(motion.alpha, motion.alpha.target);
+    springSet(motion.scrim, motion.scrim.target);
+  }
+}
+
+function stepDialogMotion(motion: DialogMotion, dt: number): boolean {
+  let moving = stepSpring(motion.scale, dt);
+  moving = stepSpring(motion.shift, dt) || moving;
+  moving = stepSpring(motion.alpha, dt) || moving;
+  moving = stepSpring(motion.scrim, dt) || moving;
+  return moving;
+}
+
+const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+
+function dialogBody(rect: Rect, radius: number, alpha: number): Shape {
+  const corner = Math.min(radius, rect.width / 2, rect.height / 2);
+  return {
+    role: "body",
+    rect,
+    radii: [corner, corner, corner, corner],
+    lift: 0,
+    magnify: 1,
+    alpha,
+    merge: 0,
+    tint: null,
+    light: 0,
+  };
+}
+
+function runMotion(
+  scene: ReturnType<typeof useGlassScene>,
+  tick: (now: number) => boolean,
+  movesLayout = false,
+) {
+  if (scene && !scene.error) {
+    const stop = scene.animate(
+      (now) => {
+        const moving = tick(now);
+        if (!moving) stop();
+        return moving;
+      },
+      { movesLayout },
+    );
+    return stop;
+  }
+  let frame = requestAnimationFrame(step);
+  function step(now: number) {
+    if (tick(now)) frame = requestAnimationFrame(step);
+  }
+  return () => cancelAnimationFrame(frame);
+}
+
+const FOCUSABLE =
+  'button:not(:disabled),[href],input:not(:disabled),select:not(:disabled),textarea:not(:disabled),[tabindex]:not([tabindex="-1"])';
+
+function focusablesIn(root: HTMLElement): HTMLElement[] {
+  return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
+    (el) => !el.hasAttribute("inert") && el.getAttribute("aria-hidden") !== "true",
+  );
+}
+
+const propsOf = (element: ReactElement) => element.props as Record<string, unknown>;
+const refOf = <T,>(render: ReactElement | undefined): Ref<T> | undefined =>
+  render && isValidElement(render) ? (propsOf(render).ref as Ref<T> | undefined) : undefined;
+const asAny = (element: ReactElement) => element as ReactElement<Record<string, unknown>>;
+
+interface DialogContext {
+  readonly open: boolean;
+  readonly setOpen: (open: boolean) => void;
+  readonly role: DialogRole;
+  readonly dismissible: boolean;
+  readonly popupId: string;
+  readonly titleId: string;
+  readonly descriptionId: string;
+  readonly hasTitle: boolean;
+  readonly hasDescription: boolean;
+  readonly registerTitle: () => () => void;
+  readonly registerDescription: () => () => void;
+  readonly trigger: React.RefObject<HTMLElement | null>;
+}
+
+const Context = createContext<DialogContext | null>(null);
+const useDialog = (part: string) => {
+  const context = useContext(Context);
+  if (!context) throw new Error(`${part} must be inside a GlassDialog.`);
+  return context;
+};
+
+export interface GlassDialogProps {
+  /** Controlled visibility of the dialog. */
+  open?: boolean;
+  /** Initial visibility when uncontrolled. Default: false. */
+  defaultOpen?: boolean;
+  /** Called when the user requests to open or close the dialog. */
+  onOpenChange?: (open: boolean) => void;
+  /** Semantic dialog role. Use "alertdialog" for confirmations that require a response. Default: "dialog". */
+  role?: DialogRole;
+  /** Close on Escape or a click on the backdrop. Default: true. */
+  dismissible?: boolean;
+  children?: ReactNode;
+}
+
+/**
+ * A Liquid Glass dialog: a floating frosted alert or confirmation panel with spring open/close
+ * motion, modal focus management, and capsule action buttons.
+ */
+export function GlassDialog({
+  open: openProp,
+  defaultOpen = false,
+  onOpenChange,
+  role = "dialog",
+  dismissible = true,
+  children,
+}: GlassDialogProps) {
+  const [open, setOpen] = useControllable(openProp, defaultOpen, onOpenChange);
+  const id = useId();
+  const trigger = useRef<HTMLElement | null>(null);
+  const [titleCount, setTitleCount] = useState(0);
+  const [descCount, setDescCount] = useState(0);
+
+  const registerTitle = useCallback(() => {
+    setTitleCount((n) => n + 1);
+    return () => setTitleCount((n) => Math.max(0, n - 1));
+  }, []);
+  const registerDescription = useCallback(() => {
+    setDescCount((n) => n + 1);
+    return () => setDescCount((n) => Math.max(0, n - 1));
+  }, []);
+
+  const context = useMemo<DialogContext>(
+    () => ({
+      open,
+      setOpen,
+      role,
+      dismissible,
+      popupId: `${id}-dialog`,
+      titleId: `${id}-title`,
+      descriptionId: `${id}-desc`,
+      hasTitle: titleCount > 0,
+      hasDescription: descCount > 0,
+      registerTitle,
+      registerDescription,
+      trigger,
+    }),
+    [
+      open,
+      setOpen,
+      role,
+      dismissible,
+      id,
+      titleCount,
+      descCount,
+      registerTitle,
+      registerDescription,
+    ],
+  );
+
+  return <Context value={context}>{children}</Context>;
+}
+
+export interface GlassDialogTriggerProps extends Omit<GlassButtonProps, "specular"> {
+  /** Render this element as the trigger instead of a `GlassButton`, with trigger props merged in. */
+  render?: ReactElement;
+}
+
+/** The button that opens the dialog, or any element passed via `render`. */
+export function GlassDialogTrigger({ render, ref, onClick, ...props }: GlassDialogTriggerProps) {
+  const dialog = useDialog("GlassDialogTrigger");
+  const mergedRef = useMergedRef<HTMLButtonElement>(
+    dialog.trigger as React.RefObject<HTMLButtonElement | null>,
+    ref,
+    refOf(render),
+  );
+  const own = {
+    "aria-haspopup": "dialog" as const,
+    "aria-expanded": dialog.open,
+    "aria-controls": dialog.open ? dialog.popupId : undefined,
+    onClick: chain((event: MouseEvent<HTMLButtonElement>) => {
+      if (event.defaultPrevented) return;
+      dialog.setOpen(!dialog.open);
+    }, onClick),
+  };
+  if (render && isValidElement(render)) {
+    const { children, ...rest } = props;
+    return cloneElement(
+      asAny(render),
+      { ...mergeProps(propsOf(render), { ...rest, ...own }), ref: mergedRef },
+      children ?? (propsOf(render).children as ReactNode),
+    );
+  }
+  return <GlassButton {...props} {...own} ref={mergedRef} specular={false} />;
+}
+
+export interface GlassDialogPopupProps extends Omit<ComponentPropsWithRef<"div">, "role"> {
+  /** Where the dialog renders. Default: the scene's root element, or document.body. */
+  container?: HTMLElement | null;
+  /** Glass material. Default: the scene's material. */
+  material?: MaterialKind;
+  /** CSS color mixed into the glass. */
+  tint?: string | null;
+  /** Light or dark glass whatever the scene's appearance. Default: the scene's. */
+  appearance?: Appearance;
+  /** Adapt to what is behind this dialog. Default: the scene's. */
+  adaptive?: boolean;
+  /** Corner radius in pixels. Default: 34. */
+  radius?: number;
+  /** Dialog width in pixels. Default: 300. */
+  width?: number;
+  /** Show a dimmed scrim behind the dialog. Default: true. */
+  backdrop?: boolean;
+  /**
+   * Center inside the scene or `container` bounds (`position: absolute`) instead of covering the
+   * whole viewport (`position: fixed`). Default: false.
+   */
+  contained?: boolean;
+  /** Move keyboard focus into the dialog when it opens. Default: true. */
+  autoFocus?: boolean;
+}
+
+/** The floating Liquid Glass dialog panel and backdrop. */
+export function GlassDialogPopup({ container, ...props }: GlassDialogPopupProps) {
+  const scene = useContext(SceneContext);
+  const target =
+    container ?? scene?.root ?? (typeof document === "undefined" ? null : document.body);
+  if (!target) return null;
+  return createPortal(
+    <GroupContext value={null}>
+      <DialogPanel {...props} />
+    </GroupContext>,
+    target,
+  );
+}
+
+function DialogPanel({
+  material,
+  tint,
+  appearance,
+  adaptive,
+  radius = 34,
+  width,
+  backdrop = true,
+  contained = false,
+  autoFocus = true,
+  style,
+  children,
+  onKeyDown,
+  ref,
+  ...props
+}: Omit<GlassDialogPopupProps, "container">) {
+  const dialog = useDialog("GlassDialogPopup");
+  const scene = useGlassScene();
+  const [shown, setShown] = useState(dialog.open);
+  const popup = useRef<HTMLDivElement | null>(null);
+  const content = useRef<HTMLDivElement | null>(null);
+  const scrim = useRef<HTMLDivElement | null>(null);
+  const motionRef = useRef<DialogMotion | null>(null);
+  const returnFocusTo = useRef<HTMLElement | null>(null);
+  const wasOpen = useRef(false);
+
+  if (dialog.open && !shown) setShown(true);
+
+  const { ref: surfaceRef, surface } = useGlassSurface({
+    body: true,
+    floating: true,
+    shadowLift: 1,
+    specular: false,
+    material,
+    tint,
+    appearance,
+    adaptive,
+    radius,
+    overhang: 28,
+    labelsInGlass: false,
+  });
+  const mergedRef = useMergedRef<HTMLDivElement>(popup, surfaceRef, ref);
+
+  // Spring entrance and exit, locked to the scene's animation clock so glass and labels stay in step.
+  useIsomorphicLayoutEffect(() => {
+    if (!shown) return;
+    const node = popup.current;
+    const inner = content.current;
+    if (!node || !inner) return;
+    const opening = dialog.open;
+    const state = (motionRef.current ??= createDialogMotion());
+    const instant = prefersReducedMotion();
+    const useGlassBody = Boolean(surface && scene && !scene.error);
+    aimDialogMotion(state, opening, instant);
+
+    const apply = () => {
+      const s = Math.max(0.01, state.scale.value);
+      const dy = state.shift.value;
+      const a = clamp01(state.alpha.value);
+      const scrimAlpha = clamp01(state.scrim.value);
+      const blur = opening ? 3.2 * (1 - a) : 0;
+
+      if (scrim.current) scrim.current.style.opacity = String(scrimAlpha);
+
+      const still = opening && Math.abs(s - 1) < 0.0005 && Math.abs(dy) < 0.05 && a >= 0.998;
+
+      if (useGlassBody) {
+        if (still) {
+          surface?.setShapes([], "dialog");
+        } else {
+          const w = surface?.size.width || node.offsetWidth;
+          const h = surface?.size.height || node.offsetHeight;
+          const bw = w * s;
+          const bh = h * s;
+          const bx = (w - bw) / 2;
+          const by = (h - bh) / 2 + dy;
+          surface?.setShapes(
+            [dialogBody({ x: bx, y: by, width: bw, height: bh }, radius * s, a)],
+            "dialog",
+          );
+        }
+        if (node.style.transform) node.style.transform = "";
+        if (node.style.opacity) node.style.opacity = "";
+        inner.style.transform = still
+          ? ""
+          : `translate3d(0,${dy.toFixed(2)}px,0) scale(${s.toFixed(4)})`;
+        inner.style.opacity = a >= 0.998 ? "" : String(a);
+        inner.style.filter = blur > 0.05 ? `blur(${blur.toFixed(2)}px)` : "";
+      } else {
+        // Fallback CSS mode or pre-engine mount: transform and fade the popup directly.
+        node.style.transform = still
+          ? ""
+          : `translate3d(0,${dy.toFixed(2)}px,0) scale(${s.toFixed(4)})`;
+        node.style.opacity = a >= 0.998 ? "" : String(a);
+        if (inner.style.transform) inner.style.transform = "";
+        if (inner.style.opacity) inner.style.opacity = "";
+        inner.style.filter = blur > 0.05 ? `blur(${blur.toFixed(2)}px)` : "";
+      }
+    };
+
+    const finish = () => {
+      if (opening) {
+        if (useGlassBody) surface?.setShapes([], "dialog");
+        if (node.style.transform) node.style.transform = "";
+        if (node.style.opacity) node.style.opacity = "";
+        if (inner.style.transform) inner.style.transform = "";
+        if (inner.style.opacity) inner.style.opacity = "";
+        if (inner.style.filter) inner.style.filter = "";
+        if (scrim.current) scrim.current.style.opacity = "1";
+        return;
+      }
+      motionRef.current = null;
+      setShown(false);
+    };
+
+    apply();
+    if (instant) {
+      finish();
+      return;
+    }
+
+    let last = performance.now();
+    const tick = (now: number) => {
+      const dt = Math.max(0, (now - last) / 1000);
+      last = Math.max(now, last);
+      const moving = stepDialogMotion(state, dt);
+      apply();
+      if (!moving || (!opening && state.alpha.value <= 0.008 && state.scrim.value <= 0.008)) {
+        finish();
+        return false;
+      }
+      return true;
+    };
+
+    return runMotion(scene, tick);
+  }, [dialog.open, shown, scene, surface, radius]);
+
+  // Focus entry and restore.
+  useEffect(() => {
+    if (dialog.open && !wasOpen.current) {
+      wasOpen.current = true;
+      const active = document.activeElement;
+      returnFocusTo.current = active instanceof HTMLElement ? active : null;
+      if (autoFocus && popup.current) {
+        const node = popup.current;
+        const explicit = node.querySelector<HTMLElement>("[autofocus]");
+        const first = explicit ?? focusablesIn(node)[0] ?? node;
+        first.focus({ preventScroll: true });
+      }
+    } else if (!dialog.open && wasOpen.current) {
+      wasOpen.current = false;
+      const node = popup.current;
+      const active = document.activeElement;
+      const inside = !node || (active instanceof Node && node.contains(active));
+      const lost = active === document.body || active === null;
+      if (inside || lost) {
+        const target =
+          (dialog.trigger.current?.isConnected ? dialog.trigger.current : null) ??
+          (returnFocusTo.current?.isConnected ? returnFocusTo.current : null);
+        target?.focus({ preventScroll: true });
+      }
+      returnFocusTo.current = null;
+    }
+  }, [dialog.open, dialog.trigger, autoFocus]);
+
+  // Escape closes the dialog (bubbling listener, so an open nested Select or Menu handles Escape first).
+  useEffect(() => {
+    if (!dialog.open || !dialog.dismissible) return;
+    const onDocKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.defaultPrevented || event.key !== "Escape") return;
+      event.preventDefault();
+      dialog.setOpen(false);
+    };
+    document.addEventListener("keydown", onDocKeyDown);
+    return () => document.removeEventListener("keydown", onDocKeyDown);
+  }, [dialog]);
+
+  if (!shown) return null;
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const node = popup.current;
+    if (event.defaultPrevented || !node) return;
+    if (event.key === "Tab") {
+      const items = focusablesIn(node);
+      if (items.length === 0) {
+        event.preventDefault();
+        node.focus({ preventScroll: true });
+        return;
+      }
+      const first = items[0]!;
+      const last = items[items.length - 1]!;
+      if (event.shiftKey) {
+        if (document.activeElement === first || !node.contains(document.activeElement)) {
+          event.preventDefault();
+          last.focus({ preventScroll: true });
+        }
+      } else if (document.activeElement === last || !node.contains(document.activeElement)) {
+        event.preventDefault();
+        first.focus({ preventScroll: true });
+      }
+    }
+  };
+
+  return (
+    <div
+      data-lg-dialog-overlay=""
+      data-contained={contained ? "" : undefined}
+      style={{ pointerEvents: dialog.open ? undefined : "none" }}
+    >
+      <div
+        ref={scrim}
+        data-lg-dialog-backdrop=""
+        data-dim={backdrop ? "" : undefined}
+        data-lg-ignore=""
+        aria-hidden="true"
+        onClick={(event) => {
+          if (dialog.open && dialog.dismissible && event.target === event.currentTarget) {
+            dialog.setOpen(false);
+          }
+        }}
+      />
+      <div
+        {...props}
+        ref={mergedRef}
+        id={dialog.popupId}
+        role={dialog.role}
+        aria-modal="true"
+        aria-labelledby={
+          props["aria-label"]
+            ? undefined
+            : (props["aria-labelledby"] ?? (dialog.hasTitle ? dialog.titleId : undefined))
+        }
+        aria-describedby={
+          props["aria-describedby"] ?? (dialog.hasDescription ? dialog.descriptionId : undefined)
+        }
+        inert={!dialog.open}
+        tabIndex={-1}
+        data-lg-dialog-popup=""
+        style={
+          {
+            width,
+            borderRadius: radius,
+            "--lg-dialog-radius": `${radius}px`,
+            ...style,
+          } as CSSProperties
+        }
+        onKeyDown={chain(handleKeyDown, onKeyDown)}
+      >
+        <SurfaceContext value={surface}>
+          <div ref={content} data-lg-dialog-content="" data-lg-ignore="">
+            {children}
+          </div>
+        </SurfaceContext>
+      </div>
+    </div>
+  );
+}
+
+export interface GlassDialogTitleProps extends ComponentPropsWithRef<"h2"> {}
+
+/** The dialog's heading, wired automatically to `aria-labelledby`. */
+export function GlassDialogTitle({ id, children, ...props }: GlassDialogTitleProps) {
+  const dialog = useDialog("GlassDialogTitle");
+  const register = dialog.registerTitle;
+  useIsomorphicLayoutEffect(() => register(), [register]);
+  return (
+    <h2 {...props} id={id ?? dialog.titleId} data-lg-dialog-title="">
+      {children}
+    </h2>
+  );
+}
+
+export interface GlassDialogDescriptionProps extends ComponentPropsWithRef<"p"> {}
+
+/** Supporting copy beneath the title, wired automatically to `aria-describedby`. */
+export function GlassDialogDescription({ id, ...props }: GlassDialogDescriptionProps) {
+  const dialog = useDialog("GlassDialogDescription");
+  const register = dialog.registerDescription;
+  useIsomorphicLayoutEffect(() => register(), [register]);
+  return <p {...props} id={id ?? dialog.descriptionId} data-lg-dialog-description="" />;
+}
+
+export interface GlassDialogActionsProps extends ComponentPropsWithRef<"div"> {
+  /** Lay action pills in a row or stacked vertically. Default: "horizontal". */
+  direction?: DialogActionsDirection;
+}
+
+/** Row or stack of capsule action pills at the bottom of the dialog. */
+export function GlassDialogActions({
+  direction = "horizontal",
+  ...props
+}: GlassDialogActionsProps) {
+  return <div {...props} data-lg-dialog-actions="" data-direction={direction} />;
+}
+
+export interface GlassDialogActionProps extends ComponentPropsWithRef<"button"> {
+  /** Visual prominence of the capsule button. Default: "secondary". */
+  variant?: DialogActionVariant;
+  /** Close the dialog after clicking unless `onClick` calls `preventDefault()`. Default: true. */
+  closeOnClick?: boolean;
+  /** Custom fill color for primary or destructive buttons. */
+  tint?: string | null;
+}
+
+/** A capsule action button inside `GlassDialogActions`. */
+export function GlassDialogAction({
+  variant = "secondary",
+  closeOnClick = true,
+  tint,
+  type = "button",
+  onClick,
+  style,
+  ...props
+}: GlassDialogActionProps) {
+  const dialog = useDialog("GlassDialogAction");
+  return (
+    <ActionButton
+      {...props}
+      type={type}
+      data-lg-dialog-action={variant}
+      style={tint ? ({ "--lg-dialog-action-bg": tint, ...style } as CSSProperties) : style}
+      onClick={(event) => {
+        onClick?.(event);
+        if (closeOnClick && !event.defaultPrevented) dialog.setOpen(false);
+      }}
+    />
+  );
+}
+
+export interface GlassDialogCloseProps extends GlassDialogActionProps {}
+
+/** A secondary button that closes the dialog. */
+export function GlassDialogClose({
+  variant = "secondary",
+  closeOnClick = true,
+  ...props
+}: GlassDialogCloseProps) {
+  return <GlassDialogAction {...props} variant={variant} closeOnClick={closeOnClick} />;
+}

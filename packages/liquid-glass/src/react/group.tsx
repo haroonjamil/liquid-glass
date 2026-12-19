@@ -183,6 +183,8 @@ export function GlassGroup({
       for (const s of own)
         shapes.push({
           ...s,
+          // The texture belongs to the whole group, never one pressed member.
+          stretchLabels: false,
           rect: { ...s.rect, x: s.rect.x + at.x, y: s.rect.y + at.y },
           // A member that shapes itself (a menu's morph) sets its own melt.
           merge:
@@ -226,12 +228,19 @@ export function GlassGroup({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [radiiOf, spacing]);
 
+  // Re-measure members when layout moves or a member updates its own shapes, sleeping when only
+  // unrelated shape-only glass elsewhere on the page animates.
+  const wake = useSurfaceMotion(
+    surface,
+    "members",
+    () => ({ shapes: compose(), moving: false }),
+    "layout",
+  );
+
   const push = useCallback(() => {
     group.current.surface?.setShapes(compose(), "members");
-  }, [compose]);
-
-  // Every frame the scene draws, members are measured again: they move with the layout.
-  useSurfaceMotion(surface, "members", () => ({ shapes: compose(), moving: false }));
+    wake();
+  }, [compose, wake]);
 
   const join = useMemo<GroupJoin>(
     () => ({

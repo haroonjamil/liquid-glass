@@ -26,14 +26,16 @@ void main() {
   float squares = 0.0;
   float bright = 0.0;
   float detail = 0.0;
-  vec2 offset = vec2(1.5) / uViewport;
+  vec2 invViewport = 1.0 / uViewport;
+  vec2 offset = 1.5 * invViewport;
+  vec2 baseUv = box.xy * invViewport;
+  vec2 stepUv = size / float(GRID) * invViewport;
   for (int y = 0; y < GRID; y += 1) {
     for (int x = 0; x < GRID; x += 1) {
       // A fixed jitter per cell (a cheap hash) keeps a regular grid from locking onto text lines.
       vec2 cell = vec2(float(x), float(y));
       vec2 jitter = fract(sin(vec2(dot(cell, vec2(12.9898, 78.233)), dot(cell, vec2(39.3468, 11.135)))) * 43758.5453);
-      vec2 at = box.xy + (cell + jitter) / float(GRID) * size;
-      vec2 uv = at / uViewport;
+      vec2 uv = baseUv + (cell + jitter) * stepUv;
       float l = dot(texture(uBackdrop, uv).rgb, LUMA);
       float across = dot(texture(uBackdrop, uv + vec2(offset.x, 0.0)).rgb, LUMA);
       float down = dot(texture(uBackdrop, uv + vec2(0.0, offset.y)).rgb, LUMA);

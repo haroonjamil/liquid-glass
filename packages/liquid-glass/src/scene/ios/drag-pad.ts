@@ -239,16 +239,22 @@ export function createDragPad(
     signal: abort.signal,
   });
 
-  const resize = new ResizeObserver(size);
-  resize.observe(host);
-  let resolution = matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+  const resize = typeof ResizeObserver !== "undefined" ? new ResizeObserver(size) : null;
+  resize?.observe(host);
+  let resolution =
+    typeof matchMedia === "function"
+      ? matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`)
+      : null;
   const onResolution = () => {
-    resolution.removeEventListener("change", onResolution);
-    resolution = matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
-    resolution.addEventListener("change", onResolution);
+    resolution?.removeEventListener?.("change", onResolution);
+    resolution =
+      typeof matchMedia === "function"
+        ? matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`)
+        : null;
+    resolution?.addEventListener?.("change", onResolution);
     size();
   };
-  resolution.addEventListener("change", onResolution);
+  resolution?.addEventListener?.("change", onResolution);
 
   size();
   recentre(true);
@@ -260,8 +266,8 @@ export function createDragPad(
     },
     destroy() {
       abort.abort();
-      resize.disconnect();
-      resolution.removeEventListener("change", onResolution);
+      resize?.disconnect();
+      resolution?.removeEventListener?.("change", onResolution);
       window.clearTimeout(timer);
       stopSampling?.();
       container.remove();

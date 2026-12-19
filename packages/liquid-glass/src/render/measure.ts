@@ -1,5 +1,14 @@
 import type { BackdropReading } from "../protocol";
-import { compileProgram, createTarget, deleteTarget, type GL, type Target, uniforms } from "./gl";
+import {
+  beginProgram,
+  createTarget,
+  deleteTarget,
+  finishProgram,
+  type GL,
+  type PendingProgram,
+  type Target,
+  uniforms,
+} from "./gl";
 import fullscreenVertex from "./shaders/fullscreen.vert.glsl?raw";
 import measureFragment from "./shaders/measure.frag.glsl?raw";
 
@@ -54,8 +63,15 @@ export class BackdropMeter {
   private gathering = false;
   private readAt = -Infinity;
 
-  constructor(private readonly gl: GL) {
-    this.program = compileProgram(gl, "measure", fullscreenVertex, measureFragment);
+  static begin(gl: GL): PendingProgram {
+    return beginProgram(gl, "measure", fullscreenVertex, measureFragment);
+  }
+
+  constructor(
+    private readonly gl: GL,
+    pending?: PendingProgram,
+  ) {
+    this.program = finishProgram(gl, pending ?? BackdropMeter.begin(gl));
     this.u = uniforms(gl, this.program, ["uBackdrop", "uViewport", "uBoxes", "uOffset"] as const);
     gl.useProgram(this.program);
     gl.uniform1i(this.u.uBackdrop, 0);
@@ -72,6 +88,19 @@ export class BackdropMeter {
   /** Whether readbacks are waiting for the GPU. */
   get busy(): boolean {
     return this.pending.length > 0 || this.waiting.size > 0;
+  }
+
+  /**
+   * Milliseconds until the worker should next call `collect()`, or -1 when idle. Avoids polling
+   * every 4 ms while waiting out the 120 ms readback gap with no in-flight GPU fence.
+   */
+  nextPollMs(pollMs: number): number {
+    if (this.pending.length > 0) return pollMs;
+    if (this.waiting.size > 0 && this.idle.length > 0) {
+      const remaining = READBACK_GAP_MS - (performance.now() - this.readAt);
+      return Math.max(pollMs, Math.ceil(remaining));
+    }
+    return -1;
   }
 
   /**
@@ -181,6 +210,7 @@ export class BackdropMeter {
   /** Readings whose readback has completed, oldest first. Never waits. */
   collect(): BackdropReading[] {
     const gl = this.gl;
+    if (gl.isContextLost()) return [];
     // Measurements that came too soon are made now, on the backdrops of the last frame drawn.
     if (
       this.waiting.size > 0 &&
@@ -196,6 +226,7 @@ export class BackdropMeter {
     const readings: BackdropReading[] = [];
     const bytes = this.bytes;
     while (this.pending.length) {
+      if (gl.isContextLost()) break;
       const readback = this.pending[0]!;
       const sync = readback.sync;
       if (sync && gl.getSyncParameter(sync, gl.SYNC_STATUS) !== gl.SIGNALED) break;

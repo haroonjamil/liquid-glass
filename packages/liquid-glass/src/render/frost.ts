@@ -1,5 +1,23 @@
-import { compileProgram, createTarget, deleteTarget, type GL, type Target, uniforms } from "./gl";
-import { expand, holding, intersect, intersects, isEmpty, type Box, type Region } from "./rect";
+import {
+  beginProgram,
+  createTarget,
+  deleteTarget,
+  finishProgram,
+  type GL,
+  type PendingProgram,
+  type Target,
+  uniforms,
+} from "./gl";
+import {
+  expand,
+  holding,
+  intersect,
+  intersects,
+  isEmpty,
+  joinExact,
+  type Box,
+  type Region,
+} from "./rect";
 import blurFragment from "./shaders/frost-blur.frag.glsl?raw";
 import downFragment from "./shaders/frost-down.frag.glsl?raw";
 import fullscreenVertex from "./shaders/fullscreen.vert.glsl?raw";
@@ -31,6 +49,20 @@ const MAX_TAPS = 16;
 export function frostCell(sigma: number): number {
   const cell = Math.min(MAX_CELL, Math.max(1, sigma / CELLS_PER_SIGMA));
   return Math.max(cell, (2.5 * sigma) / MAX_TAPS);
+}
+
+export function frostTaps(sigma: number): number {
+  return Math.min(MAX_TAPS, Math.ceil((2.5 * sigma) / frostCell(sigma)));
+}
+
+/**
+ * Extra CSS px the backdrop must be painted past a glass read so every cell of the read can
+ * blur inside `safeCells` without touching unpainted pixels, even at fractional positions.
+ */
+export function frostReach(sigma: number): number {
+  if (sigma <= 0) return 0;
+  const cell = frostCell(sigma);
+  return (frostTaps(sigma) + 2) * cell + 2;
 }
 
 export interface FrostSource {
@@ -86,9 +118,20 @@ export class FrostCache {
   private readonly scratch = new Map<string, Scratch>();
   private frame = 0;
 
-  constructor(private readonly gl: GL) {
-    this.down = compileProgram(gl, "frost downsample", fullscreenVertex, downFragment);
-    this.blur = compileProgram(gl, "frost blur", fullscreenVertex, blurFragment);
+  static begin(gl: GL): { down: PendingProgram; blur: PendingProgram } {
+    return {
+      down: beginProgram(gl, "frost downsample", fullscreenVertex, downFragment),
+      blur: beginProgram(gl, "frost blur", fullscreenVertex, blurFragment),
+    };
+  }
+
+  constructor(
+    private readonly gl: GL,
+    pending?: { down: PendingProgram; blur: PendingProgram },
+  ) {
+    const started = pending ?? FrostCache.begin(gl);
+    this.down = finishProgram(gl, started.down);
+    this.blur = finishProgram(gl, started.blur);
     this.uDown = uniforms(gl, this.down, [
       "uSource",
       "uSourceSize",
@@ -132,7 +175,7 @@ export class FrostCache {
     if (!entry) {
       const blurred = createTarget(gl, width, height);
       const scaled = sigma / cell;
-      const taps = Math.min(MAX_TAPS, Math.ceil((2.5 * sigma) / cell));
+      const taps = frostTaps(sigma);
       entry = {
         cell,
         sigma: scaled,
@@ -187,12 +230,12 @@ export class FrostCache {
     need: Box,
     viewport: { width: number; height: number },
   ): void {
-    const region = intersect(
-      expand(need, MARGIN),
-      intersect(holding(source.valid, need), [0, 0, viewport.width, viewport.height]),
-    );
+    const region = intersect(expand(need, MARGIN), [0, 0, viewport.width, viewport.height]);
     if (isEmpty(region)) return;
-    const wanted = toCells(region, entry.cell, entry);
+    const wanted = intersect(
+      toCells(region, entry.cell, entry),
+      safeCells(entry, source, need, viewport),
+    );
     if (isEmpty(wanted)) return;
     let pieces = uncovered(entry.valid, wanted);
     if (!pieces.length) return;
@@ -298,6 +341,36 @@ export function gaussianWeights(sigma: number): Float32Array {
   return weights;
 }
 
+/**
+ * The cells whose blur reads only backdrop the source holds around `need`: `compute` downsamples
+ * `taps` cells past each blurred one, so they stay that far inside the held box. A side on the
+ * viewport's edge is exempt, as the texture clamps there.
+ */
+function safeCells(
+  entry: Entry,
+  source: FrostSource,
+  need: Box,
+  viewport: { width: number; height: number },
+): Box {
+  const c = entry.cell;
+  const t = entry.taps;
+  const cells = toCells(need, c, entry);
+  // Look up the painted box that holds the full blur kernel around `need`, not just `need`
+  // itself, so an older narrower paint can't clip an edge band out of `need`.
+  const required = intersect(
+    [(cells[0] - t) * c, (cells[1] - t) * c, (cells[2] + t) * c, (cells[3] + t) * c],
+    [0, 0, viewport.width, viewport.height],
+  );
+  const held = holding(source.valid, required);
+  if (isEmpty(held)) return [0, 0, 0, 0];
+  return [
+    held[0] > 0 ? Math.ceil(held[0] / c) + t : 0,
+    held[1] > 0 ? Math.ceil(held[1] / c) + t : 0,
+    held[2] < viewport.width ? Math.floor(held[2] / c) - t : entry.width,
+    held[3] < viewport.height ? Math.floor(held[3] / c) - t : entry.height,
+  ];
+}
+
 /** The cells of the entry a CSS box touches. */
 function toCells(box: Box, cell: number, entry: { width: number; height: number }): Box {
   return intersect(
@@ -336,37 +409,6 @@ function subtract(box: Box, cut: Box, out: Box[]): void {
   if (cut[3] < y1) out.push([x0, cut[3], x1, y1]);
   if (cut[0] > x0) out.push([x0, top, cut[0], bottom]);
   if (cut[2] < x1) out.push([cut[2], top, x1, bottom]);
-}
-
-/**
- * `region` with `box` added (disjoint from it), joined only with boxes it extends into one exact
- * rectangle, so the region never claims a cell nobody blurred.
- */
-export function joinExact(region: readonly Box[], box: Box): Box[] {
-  let joined = box;
-  let apart = [...region];
-  for (let again = true; again;) {
-    again = false;
-    const rest: Box[] = [];
-    for (const other of apart) {
-      const both = exactUnion(joined, other);
-      if (both) {
-        joined = both;
-        again = true;
-      } else rest.push(other);
-    }
-    apart = rest;
-  }
-  apart.push(joined);
-  return apart;
-}
-
-function exactUnion(a: Box, b: Box): Box | null {
-  if (a[1] === b[1] && a[3] === b[3] && (a[2] === b[0] || b[2] === a[0]))
-    return [Math.min(a[0], b[0]), a[1], Math.max(a[2], b[2]), a[3]];
-  if (a[0] === b[0] && a[2] === b[2] && (a[3] === b[1] || b[3] === a[1]))
-    return [a[0], Math.min(a[1], b[1]), a[2], Math.max(a[3], b[3])];
-  return null;
 }
 
 function scissor(gl: GL, box: Box): void {

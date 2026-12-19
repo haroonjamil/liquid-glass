@@ -248,9 +248,10 @@ export async function bitmapOf(
 interface Loaded {
   readonly image: HTMLImageElement;
   state: "loading" | "ready" | "failed";
-  readonly waiting: Set<Element>;
+  readonly waiting: Map<Element, (element: Element) => void>;
 }
 
+const LOADED_LIMIT = 512;
 const loaded = new Map<string, Loaded>();
 
 /**
@@ -264,10 +265,18 @@ export function loadImage(
 ): HTMLImageElement | null {
   let entry = loaded.get(url);
   if (!entry) {
+    if (loaded.size >= LOADED_LIMIT) {
+      for (const [key, candidate] of loaded) {
+        if (candidate.state !== "loading") {
+          loaded.delete(key);
+          if (loaded.size < LOADED_LIMIT) break;
+        }
+      }
+    }
     const image = new Image();
     if (!sameOrigin(url)) image.crossOrigin = "anonymous";
     image.decoding = "async";
-    const created: Loaded = { image, state: "loading", waiting: new Set() };
+    const created: Loaded = { image, state: "loading", waiting: new Map() };
     entry = created;
     loaded.set(url, created);
     image.src = url;
@@ -275,7 +284,7 @@ export function loadImage(
       () => {
         // Decoded but unreadable (an SVG holding HTML): drawn as a placeholder, like a failure.
         created.state = imageReadable(image, url) ? "ready" : "failed";
-        for (const waiting of created.waiting) onLoad(waiting);
+        for (const [waiting, notify] of created.waiting) notify(waiting);
         created.waiting.clear();
       },
       () => {
@@ -285,11 +294,6 @@ export function loadImage(
     );
   }
   if (entry.state === "ready") return entry.image;
-  if (entry.state === "loading") entry.waiting.add(element);
+  if (entry.state === "loading") entry.waiting.set(element, onLoad);
   return null;
-}
-
-/** Whether a URL could not be loaded or read. */
-export function imageFailed(url: string): boolean {
-  return loaded.get(url)?.state === "failed";
 }

@@ -60,6 +60,12 @@ const READING_STEP = 0.02;
 let readbackTimer: ReturnType<typeof setTimeout> | undefined;
 const lastReadings = new Map<number, BackdropReading>();
 
+function scheduleReadback(): void {
+  if (readbackTimer !== undefined || !renderer || renderer.lost) return;
+  const delay = renderer.nextReadingPollMs(READBACK_POLL_MS);
+  if (delay >= 0) readbackTimer = setTimeout(pollReadings, delay);
+}
+
 /**
  * Send backdrop readings the GPU has finished, then keep polling (briefly) while more are on
  * their way. Readings that barely moved since the last one sent for that surface are dropped.
@@ -82,7 +88,7 @@ function pollReadings(): void {
     fresh.push(reading);
   }
   if (fresh.length) post({ type: "backdrop", readings: fresh });
-  if (renderer.measuring) readbackTimer = setTimeout(pollReadings, READBACK_POLL_MS);
+  scheduleReadback();
 }
 
 function post(message: WorkerMessage): void {
@@ -168,8 +174,7 @@ function draw(): void {
       fail(messageOf(error));
     }
   }
-  if (renderer?.measuring && !readbackTimer)
-    readbackTimer = setTimeout(pollReadings, READBACK_POLL_MS);
+  scheduleReadback();
   // Answer even when nothing could be drawn, so the page never waits on frames in flight.
   post({
     type: "presented",

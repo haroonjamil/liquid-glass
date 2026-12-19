@@ -56,6 +56,23 @@ export function isSurfaceVisible(
   return true;
 }
 
+/** Live computed styles (CSSOM keeps them current), so each element's is fetched once. */
+const liveStyles = new WeakMap<Element, CSSStyleDeclaration>();
+
+function liveStyle(element: Element): CSSStyleDeclaration {
+  let style = liveStyles.get(element);
+  if (!style) {
+    style = getComputedStyle(element);
+    liveStyles.set(element, style);
+  }
+  return style;
+}
+
+const opacityOf = (style: CSSStyleDeclaration): number => {
+  const own = parseFloat(style.opacity);
+  return Number.isFinite(own) ? own : 1;
+};
+
 /**
  * The product of the opacity of an element and all its ancestors. `style` is the element's own
  * computed style when the caller already has it.
@@ -65,12 +82,22 @@ export function opacityProduct(
   cache: Map<Element, number>,
   style?: CSSStyleDeclaration,
 ): number {
+  const known = cache.get(element);
+  if (known !== undefined) return known;
+  // Most surfaces share their parent with one measured before them.
+  const parent = element.parentElement;
+  const above = parent ? cache.get(parent) : 1;
+  if (above !== undefined) {
+    const product = above * opacityOf(style ?? liveStyle(element));
+    cache.set(element, product);
+    return product;
+  }
   const chain: Element[] = [];
   let product = 1;
   for (let node: Element | null = element; node; node = node.parentElement) {
-    const known = cache.get(node);
-    if (known !== undefined) {
-      product = known;
+    const cached = cache.get(node);
+    if (cached !== undefined) {
+      product = cached;
       break;
     }
     chain.push(node);
@@ -78,8 +105,7 @@ export function opacityProduct(
   // Fill the cache from the top down so siblings share their ancestors' work.
   for (let i = chain.length - 1; i >= 0; i -= 1) {
     const node = chain[i]!;
-    const own = parseFloat((i === 0 && style ? style : getComputedStyle(node)).opacity);
-    product *= Number.isFinite(own) ? own : 1;
+    product *= opacityOf(i === 0 && style ? style : liveStyle(node));
     cache.set(node, product);
   }
   return product;

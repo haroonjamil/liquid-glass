@@ -20,11 +20,15 @@
   "type": "module",
   "scripts": {
     "prepare": "vp config --no-agent",
-    "dev": "vp run --filter @liquid-glass/lab dev",
+    "dev": "vp run --filter @moerat/site dev",
+    "api": "vp run --filter @moerat/site api",
+    "build": "vp run -r build",
     "check": "vp check",
     "fmt": "vp fmt",
     "lint": "vp lint",
-    "build": "vp run -r build"
+    "test": "vp test run",
+    "typecheck": "vp run -r typecheck",
+    "pack:check": "bun pm pack --cwd packages/liquid-glass --dry-run"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",
