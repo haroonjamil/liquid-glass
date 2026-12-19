@@ -2,6 +2,14 @@
 import { renderToString } from "react-dom/server";
 import { expect, test, vi } from "vite-plus/test";
 import {
+  GlassActionSheet,
+  GlassActionSheetTrigger,
+  GlassActionSheetPopup,
+  GlassMorph,
+  GlassPageControl,
+  GlassPopover,
+  GlassPopoverTrigger,
+  GlassPopoverPopup,
   GlassButton,
   GlassCallout,
   GlassColorPicker,
@@ -63,6 +71,22 @@ test("all exported components render cleanly under Node SSR with zero warnings",
 
     const html = renderToString(
       <GlassScene appearance="auto" material="regular">
+        <GlassMorph expanded={false}>
+          <GlassButton>Tools</GlassButton>
+          <GlassButton>Draw</GlassButton>
+        </GlassMorph>
+        <GlassPageControl count={7} />
+        <GlassPopover>
+          <GlassPopoverTrigger>Settings</GlassPopoverTrigger>
+          <GlassPopoverPopup aria-label="Settings" />
+        </GlassPopover>
+        <GlassActionSheet>
+          <GlassActionSheetTrigger>Actions</GlassActionSheetTrigger>
+          <GlassActionSheetPopup aria-label="Actions" />
+        </GlassActionSheet>
+        <GlassTabBar defaultMinimized defaultValue="one">
+          <GlassTab icon="1" value="one" label="First" />
+        </GlassTabBar>
         <GlassSurface>Surface</GlassSurface>
         <GlassButton tint="#007aff">Button</GlassButton>
         <GlassSlider defaultValue={40} ticks name="volume" />

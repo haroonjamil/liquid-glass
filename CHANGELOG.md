@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Added `GlassMorph`, `GlassPageControl`, `GlassPopover` and `GlassActionSheet`.
+- Added manual and scroll-driven minimization to `GlassTabBar`.
+
 ## 0.1.0
 
 Initial `@moerat/liquid-glass` release.

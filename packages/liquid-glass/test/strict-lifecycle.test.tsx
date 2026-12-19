@@ -179,10 +179,30 @@ test("scene preserves consumer inline isolation style and tracks shape-only moti
     expect(scene.layoutChanged).toBe(false);
     stopShape();
 
-    const stopLayout = scene.animate(() => true, { movesLayout: true });
+    // A group registers before its children move. It must see this frame's
+    // transform, even on the first frame after the layout was still.
+    let position = 0;
+    let measured = 0;
+    const stopGroup = scene.animate(
+      () => {
+        if (scene.layoutChanged) measured = position;
+        return false;
+      },
+      { movesLayout: false },
+    );
+    const stopLayout = scene.animate(
+      () => {
+        position++;
+        return true;
+      },
+      { movesLayout: true },
+    );
     drainRaf(base + 40);
     expect(scene.layoutChanged).toBe(true);
+    expect(measured).toBeGreaterThan(0);
+    expect(measured).toBe(position);
     stopLayout();
+    stopGroup();
   } finally {
     scene.destroy();
     if (prevMatchMedia !== undefined) globalThis.matchMedia = prevMatchMedia;

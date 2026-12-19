@@ -208,7 +208,11 @@ export function LibraryMain({
         <div
           className="stage-shell"
           data-mode-phase={modePhase}
-          data-tall={entry.id === "menu" ? "" : undefined}
+          data-tall={
+            entry.id === "menu" || entry.id === "popover" || entry.id === "action-sheet"
+              ? ""
+              : undefined
+          }
           data-in=""
           style={
             { "--stage-h": `${entry.stageHeight ?? 340}px`, ...enter(160, 8) } as CSSProperties

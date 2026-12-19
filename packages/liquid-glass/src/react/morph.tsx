@@ -1,0 +1,90 @@
+import { Children, useRef } from "react";
+import { GlassGroup, morphScale, type GlassGroupProps } from "./group";
+import { useGlassScene, useIsomorphicLayoutEffect, useMergedRef } from "./hooks";
+import { useGlassTransition } from "./transition";
+
+export interface GlassMorphProps extends GlassGroupProps {
+  /** Split the first piece into a group, or gather the group back into the first piece. */
+  expanded: boolean;
+  /** Distance between the expanded pieces in pixels. Default: 16. */
+  gap?: number;
+  /** Axis along which pieces spread out. Default: "horizontal". */
+  orientation?: "horizontal" | "vertical";
+}
+
+/** Lay out glass children in a stable footprint. The first is also the collapsed control. */
+export function GlassMorph({
+  expanded,
+  gap = 16,
+  orientation = "horizontal",
+  spacing = 12,
+  style,
+  children,
+  ref,
+  ...props
+}: GlassMorphProps) {
+  const host = useRef<HTMLDivElement>(null);
+  const merged = useMergedRef(host, ref);
+  const scene = useGlassScene();
+  const offsets = useRef<{ piece: HTMLElement; x: number; y: number }[]>([]);
+  const draw = (progress: number) => {
+    const root = host.current;
+    if (!root) return;
+    const folded = 1 - Math.min(1, Math.max(0, progress));
+    const scale = 1 - folded * folded;
+    const fade = Math.max(0, Math.min(1, (progress - 0.25) * 2));
+    morphScale.set(root, scale);
+    for (const [i, { piece, x, y }] of offsets.current.entries()) {
+      piece.style.transform = `translate(${x * (1 - progress)}px,${y * (1 - progress)}px) scale(${i === 0 ? 1 : scale})`;
+      piece.style.opacity = i === 0 ? "1" : String(fade * fade * (3 - 2 * fade));
+    }
+  };
+  const spring = useGlassTransition(expanded, expanded, draw, {
+    openResponse: 0.46,
+    openDamping: 0.91,
+    closeResponse: 0.42,
+  });
+  useIsomorphicLayoutEffect(() => {
+    const root = host.current;
+    if (!root) return;
+    const pieces = root.querySelectorAll<HTMLElement>(":scope > [data-lg-piece]");
+    const layout = () => {
+      // Measure the resting layout together; transforms never change these offsets.
+      const x = root.clientWidth / 2,
+        y = root.clientHeight / 2;
+      offsets.current = Array.from(pieces, (piece) => ({
+        piece,
+        x: x - piece.offsetLeft - piece.offsetWidth / 2,
+        y: y - piece.offsetTop - piece.offsetHeight / 2,
+      }));
+      draw(spring.current.value);
+      scene?.requestFrame();
+    };
+    layout();
+    if (typeof ResizeObserver === "undefined") return;
+    const resize = new ResizeObserver(layout);
+    resize.observe(root);
+    for (const item of pieces) resize.observe(item);
+    return () => resize.disconnect();
+  }, [children, gap, orientation, scene, spring]);
+  return (
+    <GlassGroup
+      {...props}
+      ref={merged}
+      spacing={spacing}
+      data-lg-morph=""
+      data-expanded={expanded}
+      style={{ gap, flexDirection: orientation === "horizontal" ? "row" : "column", ...style }}
+    >
+      {Children.toArray(children).map((child, i) => (
+        <div
+          key={typeof child === "object" && "key" in child ? child.key : i}
+          data-lg-piece=""
+          inert={!expanded && i > 0}
+        >
+          {child}
+        </div>
+      ))}
+    </GlassGroup>
+  );
+}

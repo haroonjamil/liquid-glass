@@ -1,8 +1,28 @@
-import { Children, type CSSProperties, type ReactNode } from "react";
+import {
+  Children,
+  useRef,
+  isValidElement,
+  useEffect,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
+import { useControllable, useMergedRef, useIsomorphicLayoutEffect } from "./hooks";
 import { GlassSegmented, GlassSegmentedItem } from "./segmented";
 import type { GlassSegmentedItemProps, GlassSegmentedProps } from "./segmented";
 
-export interface GlassTabBarProps extends Omit<GlassSegmentedProps, "kind" | "floating"> {}
+export interface GlassTabBarProps extends Omit<GlassSegmentedProps, "kind" | "floating"> {
+  /** Show only the selected tab. Activate it to request expansion. */
+  minimized?: boolean;
+  /** Start in the compact state. Default: false. */
+  defaultMinimized?: boolean;
+  /** Reports changes requested by scrolling or activating the compact bar. */
+  onMinimizedChange?: (minimized: boolean) => void;
+  /** Minimize on downward scroll and expand on upward scroll. Default: false. */
+  minimizeOnScroll?: boolean;
+  /** Element to watch for scrolling. Defaults to the window. */
+  scrollTarget?: HTMLElement | null;
+}
 
 /**
  * The floating tab bar of iOS 26, sized and moving like it: a 58 px capsule of regular glass,
@@ -13,21 +33,102 @@ export interface GlassTabBarProps extends Omit<GlassSegmentedProps, "kind" | "fl
  * shrink evenly when that is more than the room the bar has, so two tabs make a short bar and
  * five fill a phone's width. Give the bar a `width` to have it fill a space instead.
  */
-export function GlassTabBar({ material = "regular", ...props }: GlassTabBarProps) {
+export function GlassTabBar({
+  material = "regular",
+  minimized,
+  defaultMinimized = false,
+  onMinimizedChange,
+  minimizeOnScroll = false,
+  scrollTarget,
+  value,
+  defaultValue = null,
+  onValueChange,
+  children,
+  onClick,
+  ...props
+}: GlassTabBarProps) {
+  const host = useRef<HTMLDivElement>(null);
+  const merged = useMergedRef(host, props.ref);
+  const [selected, select] = useControllable(value, defaultValue, (next) => {
+    if (next !== null) onValueChange?.(next);
+  });
+  const [compact, setCompact] = useControllable(minimized, defaultMinimized, onMinimizedChange);
+  useEffect(() => {
+    if (!minimizeOnScroll) return;
+    const target = scrollTarget ?? window;
+    const read = () => Math.max(0, scrollTarget?.scrollTop ?? window.scrollY);
+    let last = read();
+    const update = () => {
+      const y = read();
+      if (y > 0 && Math.abs(y - last) < 12) return;
+      setCompact(y > last && y > 12);
+      last = y;
+    };
+    target.addEventListener("scroll", update, { passive: true });
+    return () => target.removeEventListener("scroll", update);
+  }, [minimizeOnScroll, scrollTarget, setCompact]);
+  const tabs = Children.toArray(children);
+  const items = tabs.filter((item) => isValidElement<GlassTabProps>(item));
+  const active =
+    items.find((item) => item.props.value === selected && !item.props.disabled) ??
+    items.find((item) => !item.props.disabled);
+  const folded = compact && !!active;
+  // Show native icons and text together while the columns are moving. Only
+  // capture them into the glass once the texture can use the final layout.
+  const [nativeLabels, setNativeLabels] = useState(folded);
+  useIsomorphicLayoutEffect(() => {
+    if (folded) {
+      setNativeLabels(true);
+      return;
+    }
+    if (!nativeLabels) return;
+    const transition = host.current
+      ?.getAnimations?.()
+      .find((a) => "transitionProperty" in a && a.transitionProperty === "width");
+    if (!transition) {
+      setNativeLabels(folded);
+      return;
+    }
+    let current = true;
+    const finish = () => {
+      if (current) setNativeLabels(folded);
+    };
+    void transition.finished.then(finish, finish);
+    return () => {
+      current = false;
+    };
+  }, [folded, nativeLabels]);
+
   return (
     <GlassSegmented
       {...props}
+      ref={merged}
       material={material}
+      value={folded ? active.props.value : selected}
+      onValueChange={folded ? undefined : select}
+      data-minimizable={
+        minimizeOnScroll || minimized !== undefined || defaultMinimized || undefined
+      }
+      data-minimized={folded || undefined}
+      data-expanding={(!folded && nativeLabels) || undefined}
+      onClick={(event) => {
+        onClick?.(event);
+        if (folded && !props.disabled && !event.defaultPrevented) setCompact(false);
+      }}
+      labelsInGlass={!folded && !nativeLabels && (props.labelsInGlass ?? true)}
       style={
         {
-          "--lg-tab-count": Children.toArray(props.children).length,
+          "--lg-tab-count": tabs.length,
           ...props.style,
+          ...(folded ? { width: 58 } : {}),
         } as CSSProperties
       }
       kind="tabs"
       floating
       data-lg-tabbar=""
-    />
+    >
+      {folded ? [active] : tabs}
+    </GlassSegmented>
   );
 }
 

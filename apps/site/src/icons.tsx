@@ -41,6 +41,20 @@ const RAIL_PATHS: Record<ComponentId, ReactNode> = {
       <circle cx="10" cy="8" r="3.75" />
     </>
   ),
+  morph: (
+    <>
+      <circle cx="4.25" cy="8" r="3.1" />
+      <circle cx="11.75" cy="8" r="3.1" />
+    </>
+  ),
+  "page-control": <path d="M3 8h.1M8 8h.1M13 8h.1" strokeWidth="2.6" />,
+  popover: <path d="M3 5h3l2-2 2 2h3q1 0 1 1v6q0 1-1 1H3q-1 0-1-1V6q0-1 1-1ZM5 8h6M5 10.5h3" />,
+  "action-sheet": (
+    <>
+      <rect x="2" y="2" width="12" height="8" rx="3" />
+      <path d="M4 13h8M5 6h6" />
+    </>
+  ),
   button: <rect x="1.75" y="5" width="12.5" height="6" rx="3" />,
   switch: (
     <>

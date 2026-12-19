@@ -32,6 +32,8 @@ export interface SceneContextValue {
 }
 
 export const SceneContext = createContext<SceneContextValue | null>(null);
+/** Fixed menu portals that must move with their containing popover. */
+export const PopoverPortals = createContext<Set<HTMLElement> | null>(null);
 export const SurfaceContext = createContext<GlassSurfaceHandle | null>(null);
 
 /**
@@ -513,4 +515,27 @@ export function useDragPad(
     };
   }, [scene, element, enabled]);
   return active;
+}
+
+export function runMotion(
+  scene: ReturnType<typeof useGlassScene>,
+  tick: (now: number) => boolean,
+  movesLayout = false,
+) {
+  if (scene && !scene.error) {
+    const stop = scene.animate(
+      (now) => {
+        const moving = tick(now);
+        if (!moving) stop();
+        return moving;
+      },
+      { movesLayout },
+    );
+    return stop;
+  }
+  let frame = requestAnimationFrame(step);
+  function step(now: number) {
+    if (tick(now)) frame = requestAnimationFrame(step);
+  }
+  return () => cancelAnimationFrame(frame);
 }

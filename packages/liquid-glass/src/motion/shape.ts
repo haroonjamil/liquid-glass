@@ -43,6 +43,7 @@ export function sameShapes(a: readonly Shape[], b: readonly Shape[], epsilon = 1
       p.tint !== q.tint ||
       p.selectionColor !== q.selectionColor ||
       p.stretchLabels !== q.stretchLabels ||
+      p.taperMerge !== q.taperMerge ||
       p.smoothing !== q.smoothing
     )
       return false;

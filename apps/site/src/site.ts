@@ -2,6 +2,10 @@ export type ComponentId =
   | "overview"
   | "surface"
   | "materials"
+  | "morph"
+  | "page-control"
+  | "popover"
+  | "action-sheet"
   | "button"
   | "switch"
   | "slider"
@@ -47,6 +51,10 @@ export const COMPONENT_IDS: ReadonlySet<string> = new Set<ComponentId>([
   "overview",
   "surface",
   "materials",
+  "morph",
+  "page-control",
+  "popover",
+  "action-sheet",
   "button",
   "switch",
   "slider",

@@ -46,10 +46,10 @@ option, plus use without React.
 | ![A tab bar whose selected tab is magnified by a glass lens while dragged](.github/assets/tab-bar.webp)<br>**Tab bar** | ![A slider whose thumb has turned into a clear lens while dragged](.github/assets/slider.webp)<br>**Slider** |
 | ![A glass dialog with Cancel and OK buttons over a colorful backdrop](.github/assets/dialog.webp)<br>**Dialog**        | ![An open glass select listing fruits and vegetables](.github/assets/select.webp)<br>**Select**              |
 
-- **Foundations:** `GlassScene`, `GlassSurface`, `GlassGroup`, `GlassHighlight`
-- **Controls:** `GlassButton`, `GlassSwitch`, `GlassSlider`, `GlassSegmented`, `GlassColorPicker`
+- **Foundations:** `GlassScene`, `GlassSurface`, `GlassGroup`, `GlassMorph`, `GlassHighlight`
+- **Controls:** `GlassButton`, `GlassSwitch`, `GlassSlider`, `GlassSegmented`, `GlassPageControl`, `GlassColorPicker`
 - **Bars:** `GlassToolbar`, `GlassTabBar`
-- **Overlays:** `GlassMenu`, `GlassContextMenu`, `GlassSelect`, `GlassDialog`, `GlassCallout`
+- **Overlays:** `GlassMenu`, `GlassContextMenu`, `GlassSelect`, `GlassDialog`, `GlassActionSheet`, `GlassPopover`, `GlassCallout`
 - **Fields:** `GlassSearchField`, `GlassComposer`, `GlassNotice`
 
 ## How it works

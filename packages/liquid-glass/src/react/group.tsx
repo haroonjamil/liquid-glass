@@ -35,6 +35,9 @@ export interface GlassGroupProps extends ComponentPropsWithRef<"div"> {
 /** The merge radius for a spacing: 24 px at the default 7.33. */
 const MERGE_PER_SPACING = 24 / 7.33;
 
+/** Fraction of the merge radius remaining as the satellite pieces fold in. */
+export const morphScale = new WeakMap<HTMLElement, number>();
+
 interface Member {
   readonly id: number;
   readonly element: HTMLElement;
@@ -157,21 +160,25 @@ export function GlassGroup({
   const compose = useCallback((): Shape[] => {
     const host = group.current.element;
     if (!host) return [];
-    const merge = Math.max(0, spacing) * MERGE_PER_SPACING;
+    // A full smooth-min radius inflates the last body even when the other
+    // shapes are nearly points. Taper it before those shapes disappear.
+    const merge = Math.max(0, spacing) * MERGE_PER_SPACING * (morphScale.get(host) ?? 1);
     const shapes: Shape[] = [];
+    const morph = host.hasAttribute("data-lg-morph");
     for (const member of members.current.values()) {
       // A member another part draws for a while (a menu's button while it morphs) is skipped.
       if (!member.element.isConnected || member.element.hasAttribute("data-lg-hidden")) continue;
       const at = rectIn(member.element, host);
+      // Morph pieces scale around their centers. Their local press shapes and radii
+      // need the same transform as the DOM labels, in the group's coordinate space.
+      const scale = morph ? at.width / (member.element.offsetWidth || 1) : 1;
+      if (scale <= 0.001) continue;
       const own = [...member.layers.values()].flat();
-      if (
-        (member.options.body ?? true) &&
-        !member.element.hasAttribute("data-lg-group-shaped") &&
-        !own.some((s) => s.role === "body")
-      )
+      const groupedBody = !member.element.hasAttribute("data-lg-group-shaped");
+      if ((member.options.body ?? true) && groupedBody && !own.some((s) => s.role === "body"))
         own.unshift({
           role: "body",
-          rect: { x: 0, y: 0, width: at.width, height: at.height },
+          rect: { x: 0, y: 0, width: at.width / scale, height: at.height / scale },
           radii: radiiOf(member),
           lift: 0,
           magnify: 1,
@@ -185,12 +192,19 @@ export function GlassGroup({
           ...s,
           // The texture belongs to the whole group, never one pressed member.
           stretchLabels: false,
-          rect: { ...s.rect, x: s.rect.x + at.x, y: s.rect.y + at.y },
+          taperMerge: morph && groupedBody && s.role === "body",
+          rect: {
+            x: s.rect.x * scale + at.x,
+            y: s.rect.y * scale + at.y,
+            width: s.rect.width * scale,
+            height: s.rect.height * scale,
+          },
+          radii:
+            scale === 1
+              ? s.radii
+              : [s.radii[0] * scale, s.radii[1] * scale, s.radii[2] * scale, s.radii[3] * scale],
           // A member that shapes itself (a menu's morph) sets its own melt.
-          merge:
-            s.role === "body" && !member.element.hasAttribute("data-lg-group-shaped")
-              ? merge
-              : s.merge,
+          merge: s.role === "body" && groupedBody ? merge : s.merge,
         });
     }
     // Keep room on the canvas for everything drawn, in steps so it rarely resizes. A member that

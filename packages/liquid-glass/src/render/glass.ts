@@ -127,6 +127,15 @@ function mergeRadius(a: Shape, b: Shape): number {
     Math.abs(a.rect.y + a.rect.height / 2 - (b.rect.y + b.rect.height / 2)) -
     (a.rect.height + b.rect.height) / 2;
   const gap = Math.max(dx, dy);
+  if (a.taperMerge && b.taperMerge && gap > 0) {
+    // At the midpoint the smooth minimum is gap/2 - radius/4. The bridge
+    // breaks at radius = 2*gap. Approach that threshold quadratically so
+    // its width shrinks steadily, then ease the detached tips back to round.
+    const pinch = start * 0.8;
+    if (gap < pinch) return 2 * gap + largest * (1 - gap / pinch) ** 2;
+    const remaining = Math.max(0, (start - gap) / (start - pinch));
+    return 2 * pinch * remaining * remaining * (3 - 2 * remaining);
+  }
   const t = Math.min(1, Math.max(0, (start - gap) / start));
   return largest * t * t * (3 - 2 * t);
 }

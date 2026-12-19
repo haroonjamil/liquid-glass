@@ -26,6 +26,7 @@ import { ActionButton, GlassButton } from "./button";
 import type { GlassButtonProps } from "./button";
 import { mergeProps } from "./surface";
 import {
+  runMotion,
   GroupContext,
   SceneContext,
   SurfaceContext,
@@ -63,18 +64,23 @@ interface DialogMotion {
   readonly scrim: Spring;
 }
 
-function createDialogMotion(): DialogMotion {
+function createDialogMotion(shiftFrom = SHIFT_FROM): DialogMotion {
   return {
     scale: createSpring(SCALE_FROM),
-    shift: createSpring(SHIFT_FROM),
+    shift: createSpring(shiftFrom),
     alpha: createSpring(0),
     scrim: createSpring(0),
   };
 }
 
-function aimDialogMotion(motion: DialogMotion, opening: boolean, instant: boolean) {
+function aimDialogMotion(
+  motion: DialogMotion,
+  opening: boolean,
+  instant: boolean,
+  shiftExit = SHIFT_EXIT,
+) {
   springTo(motion.scale, opening ? 1 : SCALE_EXIT, opening ? SCALE_OPEN : SCALE_CLOSE);
-  springTo(motion.shift, opening ? 0 : SHIFT_EXIT, opening ? SHIFT_OPEN : SHIFT_CLOSE);
+  springTo(motion.shift, opening ? 0 : shiftExit, opening ? SHIFT_OPEN : SHIFT_CLOSE);
   springTo(motion.alpha, opening ? 1 : 0, opening ? ALPHA_OPEN : ALPHA_CLOSE);
   springTo(motion.scrim, opening ? 1 : 0, opening ? SCRIM_OPEN : SCRIM_CLOSE);
   if (instant) {
@@ -110,33 +116,10 @@ function dialogBody(rect: Rect, radius: number, alpha: number): Shape {
   };
 }
 
-function runMotion(
-  scene: ReturnType<typeof useGlassScene>,
-  tick: (now: number) => boolean,
-  movesLayout = false,
-) {
-  if (scene && !scene.error) {
-    const stop = scene.animate(
-      (now) => {
-        const moving = tick(now);
-        if (!moving) stop();
-        return moving;
-      },
-      { movesLayout },
-    );
-    return stop;
-  }
-  let frame = requestAnimationFrame(step);
-  function step(now: number) {
-    if (tick(now)) frame = requestAnimationFrame(step);
-  }
-  return () => cancelAnimationFrame(frame);
-}
-
 const FOCUSABLE =
   'button:not(:disabled),[href],input:not(:disabled),select:not(:disabled),textarea:not(:disabled),[tabindex]:not([tabindex="-1"])';
 
-function focusablesIn(root: HTMLElement): HTMLElement[] {
+export function focusablesIn(root: HTMLElement): HTMLElement[] {
   return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
     (el) => !el.hasAttribute("inert") && el.getAttribute("aria-hidden") !== "true",
   );
@@ -163,7 +146,7 @@ interface DialogContext {
 }
 
 const Context = createContext<DialogContext | null>(null);
-const useDialog = (part: string) => {
+export const useDialog = (part: string) => {
   const context = useContext(Context);
   if (!context) throw new Error(`${part} must be inside a GlassDialog.`);
   return context;
@@ -287,6 +270,8 @@ export interface GlassDialogPopupProps extends Omit<ComponentPropsWithRef<"div">
   adaptive?: boolean;
   /** Corner radius in pixels. Default: 34. */
   radius?: number;
+  /** Place the dialog at the lower edge with a slide transition. Default: "center". */
+  placement?: "center" | "bottom";
   /** Dialog width in pixels. Default: 300. */
   width?: number;
   /** Show a dimmed scrim behind the dialog. Default: true. */
@@ -320,6 +305,7 @@ function DialogPanel({
   appearance,
   adaptive,
   radius = 34,
+  placement = "center",
   width,
   backdrop = true,
   contained = false,
@@ -364,13 +350,15 @@ function DialogPanel({
     const inner = content.current;
     if (!node || !inner) return;
     const opening = dialog.open;
-    const state = (motionRef.current ??= createDialogMotion());
+    const sheet = placement === "bottom";
+    const travel = sheet ? node.offsetHeight + 40 : undefined;
+    const state = (motionRef.current ??= createDialogMotion(travel));
     const instant = prefersReducedMotion();
     const useGlassBody = Boolean(surface && scene && !scene.error);
-    aimDialogMotion(state, opening, instant);
+    aimDialogMotion(state, opening, instant, travel);
 
     const apply = () => {
-      const s = Math.max(0.01, state.scale.value);
+      const s = sheet ? 1 : Math.max(0.01, state.scale.value);
       const dy = state.shift.value;
       const a = clamp01(state.alpha.value);
       const scrimAlpha = clamp01(state.scrim.value);
@@ -380,7 +368,7 @@ function DialogPanel({
 
       const still = opening && Math.abs(s - 1) < 0.0005 && Math.abs(dy) < 0.05 && a >= 0.998;
 
-      if (useGlassBody) {
+      if (useGlassBody && !sheet) {
         if (still) {
           surface?.setShapes([], "dialog");
         } else {
@@ -403,7 +391,7 @@ function DialogPanel({
         inner.style.opacity = a >= 0.998 ? "" : String(a);
         inner.style.filter = blur > 0.05 ? `blur(${blur.toFixed(2)}px)` : "";
       } else {
-        // Fallback CSS mode or pre-engine mount: transform and fade the popup directly.
+        // A sheet travels beyond the canvas, so move the whole surface as in CSS fallback.
         node.style.transform = still
           ? ""
           : `translate3d(0,${dy.toFixed(2)}px,0) scale(${s.toFixed(4)})`;
@@ -448,8 +436,8 @@ function DialogPanel({
       return true;
     };
 
-    return runMotion(scene, tick);
-  }, [dialog.open, shown, scene, surface, radius]);
+    return runMotion(scene, tick, sheet);
+  }, [dialog.open, shown, scene, surface, radius, placement]);
 
   // Focus entry and restore.
   useEffect(() => {
@@ -520,6 +508,7 @@ function DialogPanel({
   return (
     <div
       data-lg-dialog-overlay=""
+      data-placement={placement}
       data-contained={contained ? "" : undefined}
       style={{ pointerEvents: dialog.open ? undefined : "none" }}
     >

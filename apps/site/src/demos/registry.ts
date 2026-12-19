@@ -2,6 +2,10 @@ import { glassTint } from "./tint";
 import type { ComponentType } from "react";
 import type { Backdrop, ComponentId } from "../site";
 import {
+  MorphDemo,
+  PageControlDemo,
+  PopoverDemo,
+  ActionSheetDemo,
   ButtonDemo,
   CalloutDemo,
   ComposerDemo,
@@ -186,6 +190,32 @@ export function App() {
     },
   },
   {
+    id: "morph",
+    group: "foundations",
+    name: "Morph",
+    exportName: "GlassMorph",
+    summary: "Tap the first button to merge the tools or spread them apart.",
+    icon: "morph",
+    color: "",
+    Demo: MorphDemo,
+    controls: [
+      {
+        key: "axis",
+        label: "Axis",
+        options: [
+          { value: "horizontal", label: "Horizontal" },
+          { value: "vertical", label: "Vertical" },
+        ],
+      },
+    ],
+    code: (v) => `const [expanded, setExpanded] = useState(true);
+<GlassMorph expanded={expanded} orientation="${v.axis}"${propsLine([tintProp(v)])}>
+  <GlassButton aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>Tools</GlassButton>
+  <GlassButton>Draw</GlassButton>
+  <GlassButton>Erase</GlassButton>
+</GlassMorph>`,
+  },
+  {
     id: "button",
     group: "controls",
     name: "Button",
@@ -314,6 +344,25 @@ export function App() {
     },
   },
   {
+    id: "page-control",
+    group: "controls",
+    name: "Page Control",
+    exportName: "GlassPageControl",
+    summary: "Tap a dot or drag across the capsule to move between pages.",
+    icon: "page-control",
+    color: "",
+    Demo: PageControlDemo,
+    controls: [
+      {
+        key: "pages",
+        label: "Pages",
+        options: ["5", "7", "12"].map((value) => ({ value, label: value })),
+      },
+    ],
+    code: (v) =>
+      `<GlassPageControl count={${v.pages}} aria-label="Gallery page" onValueChange={setPage}${propsLine([tintProp(v)])} />`,
+  },
+  {
     id: "toolbar",
     group: "bars",
     name: "Toolbar",
@@ -394,7 +443,8 @@ export function App() {
         v.tabs === "3"
           ? '<GlassTab value="profile" icon={profile} label="Profile" />'
           : '<GlassTab value="library" icon={library} label="Library" />\n  <GlassTab value="settings" icon={settings} label="Settings" />';
-      return `<GlassTabBar defaultValue="home"${extra} aria-label="Sections">
+      return `const [minimized, setMinimized] = useState(false);
+<GlassTabBar minimized={minimized} onMinimizedChange={setMinimized} minimizeOnScroll defaultValue="home"${extra} aria-label="Sections">
   <GlassTab value="home" icon={home} label="Home" />
   <GlassTab value="search" icon={search} label="Search" />
   ${remaining}
@@ -715,6 +765,63 @@ export function App() {
   </GlassDialogPopup>
 </GlassDialog>`;
     },
+  },
+  {
+    id: "popover",
+    group: "overlays",
+    name: "Popover",
+    exportName: "GlassPopover",
+    summary: "A floating settings panel anchored to its button.",
+    icon: "popover",
+    color: "",
+    stageHeight: 420,
+    Demo: PopoverDemo,
+    controls: [
+      {
+        key: "arrow",
+        label: "Arrow",
+        options: [
+          { value: "on", label: "On" },
+          { value: "off", label: "Off" },
+        ],
+      },
+    ],
+    code: (v) => `<GlassPopover>
+  <GlassPopoverTrigger>Settings</GlassPopoverTrigger>
+  <GlassPopoverPopup aria-label="Settings"${propsLine([tintProp(v), v.arrow === "off" && "arrow={false}"])}>
+    <label>Notifications <GlassSwitch defaultChecked /></label>
+  </GlassPopoverPopup>
+</GlassPopover>`,
+  },
+  {
+    id: "action-sheet",
+    group: "overlays",
+    name: "Action Sheet",
+    exportName: "GlassActionSheet",
+    summary: "A stack of choices that slides up from the bottom edge.",
+    icon: "action-sheet",
+    color: "",
+    stageHeight: 420,
+    Demo: ActionSheetDemo,
+    controls: [
+      {
+        key: "backdrop",
+        label: "Dim backdrop",
+        options: [
+          { value: "on", label: "On" },
+          { value: "off", label: "Off" },
+        ],
+      },
+    ],
+    code: (v) => `<GlassActionSheet>
+  <GlassActionSheetTrigger>Close draft</GlassActionSheetTrigger>
+  <GlassActionSheetPopup${propsLine([tintProp(v), v.backdrop === "off" && "backdrop={false}"])}>
+    <GlassActionSheetTitle>Keep this draft?</GlassActionSheetTitle>
+    <GlassActionSheetAction onClick={saveDraft}>Save Draft</GlassActionSheetAction>
+    <GlassActionSheetAction variant="destructive" onClick={deleteDraft}>Delete Draft</GlassActionSheetAction>
+    <GlassActionSheetAction variant="cancel">Cancel</GlassActionSheetAction>
+  </GlassActionSheetPopup>
+</GlassActionSheet>`,
   },
   {
     id: "callout",

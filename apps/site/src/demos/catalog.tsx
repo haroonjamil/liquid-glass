@@ -1,4 +1,14 @@
 import {
+  GlassMorph,
+  GlassPageControl,
+  GlassPopover,
+  GlassPopoverTrigger,
+  GlassPopoverPopup,
+  GlassActionSheet,
+  GlassActionSheetTrigger,
+  GlassActionSheetTitle,
+  GlassActionSheetPopup,
+  GlassActionSheetAction,
   GlassButton,
   GlassCallout,
   GlassComposer,
@@ -301,6 +311,7 @@ const TAB_LABELS: Record<string, string> = {
 };
 
 export function TabBarDemo({ values }: DemoProps) {
+  const [minimized, setMinimized] = useState(false);
   const [tab, setTab] = useState("home");
   const showFour = values.tabs !== "3";
   const material = values.material === "clear" ? "clear" : "regular";
@@ -311,9 +322,14 @@ export function TabBarDemo({ values }: DemoProps) {
   return (
     <div className="demo-tabbar-stage">
       <div className="demo-tabbar-current demo-stage-dim">{TAB_LABELS[activeTab] ?? activeTab}</div>
+      <GlassButton className="demo-toggle-bar" onClick={() => setMinimized(!minimized)}>
+        {minimized ? "Expand" : "Minimize"}
+      </GlassButton>
       <div className="demo-tabbar-dock">
         <GlassTabBar
           tint={glassTint(values)}
+          minimized={minimized}
+          onMinimizedChange={setMinimized}
           value={activeTab}
           onValueChange={setTab}
           material={material}
@@ -330,6 +346,171 @@ export function TabBarDemo({ values }: DemoProps) {
         </GlassTabBar>
       </div>
     </div>
+  );
+}
+
+export function MorphDemo({ values }: DemoProps) {
+  const [expanded, setExpanded] = useState(true);
+  const [selected, setSelected] = useState("home");
+  return (
+    <GlassMorph
+      expanded={expanded}
+      orientation={values.axis === "vertical" ? "vertical" : "horizontal"}
+      tint={glassTint(values)}
+      className="demo-morph"
+    >
+      <GlassButton
+        aria-label={expanded ? "Collapse tools" : "Expand tools"}
+        aria-expanded={expanded}
+        onClick={() => setExpanded(!expanded)}
+      >
+        <PlusIcon size={24} />
+      </GlassButton>
+      {(
+        [
+          ["home", HomeTabIcon],
+          ["library", LibraryTabIcon],
+          ["profile", ProfileTabIcon],
+        ] as const
+      ).map(([item, Icon]) => (
+        <GlassButton
+          key={item}
+          aria-label={TAB_LABELS[item]}
+          aria-pressed={selected === item}
+          onClick={() => setSelected(item)}
+        >
+          <Icon />
+        </GlassButton>
+      ))}
+    </GlassMorph>
+  );
+}
+
+export function PageControlDemo({ values }: DemoProps) {
+  const count = Number(values.pages);
+  const [page, setPage] = useState(0);
+  const index = Math.min(count - 1, page);
+  return (
+    <div className="demo-pages">
+      <output className="demo-stage-dim">
+        {index + 1} / {count}
+      </output>
+      <GlassPageControl
+        count={count}
+        value={index}
+        onValueChange={setPage}
+        tint={glassTint(values)}
+        aria-label="Gallery page"
+      />
+    </div>
+  );
+}
+
+export function PopoverDemo({ values }: DemoProps) {
+  const [side, setSide] = useState<"auto" | "top" | "bottom">("bottom");
+  const [align, setAlign] = useState<"start" | "center" | "end">("center");
+  const [replace, setReplace] = useState(false);
+  const [material, setMaterial] = useState<"regular" | "clear">("regular");
+  const row = <T extends string>(
+    label: string,
+    options: T[],
+    value: T,
+    change: (next: T) => void,
+  ) => (
+    <div className="demo-option">
+      <span>{label}</span>
+      <GlassSelect
+        value={value}
+        onValueChange={(next) => {
+          const option = options.find((item) => item === next);
+          if (option) change(option);
+        }}
+      >
+        <GlassSelectTrigger aria-label={label} />
+        <GlassSelectPopup width={150}>
+          {options.map((option) => (
+            <GlassSelectOption key={option} value={option}>
+              {option[0]!.toUpperCase() + option.slice(1)}
+            </GlassSelectOption>
+          ))}
+        </GlassSelectPopup>
+      </GlassSelect>
+    </div>
+  );
+  return (
+    <div className="demo-popover" data-side={side}>
+      <GlassPopover defaultOpen>
+        <GlassPopoverTrigger className="menu-more" aria-label="Display settings">
+          <svg
+            width="22"
+            height="22"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            aria-hidden="true"
+          >
+            <path d="M3 7h4m5 0h9M3 17h9m5 0h4" />
+            <circle cx="9.5" cy="7" r="2.5" />
+            <circle cx="14.5" cy="17" r="2.5" />
+          </svg>
+        </GlassPopoverTrigger>
+        <GlassPopoverPopup
+          aria-label="Display settings"
+          width={284}
+          autoFocus={false}
+          side={side}
+          align={align}
+          replaceTrigger={replace}
+          arrow={values.arrow !== "off"}
+          material={material}
+          tint={glassTint(values)}
+        >
+          {row("Material", ["regular", "clear"], material, setMaterial)}
+          {row("Side", ["auto", "top", "bottom"], side, setSide)}
+          {row("Align", ["start", "center", "end"], align, setAlign)}
+          <div className="demo-option">
+            <span>Replace trigger</span>
+            <GlassSwitch
+              aria-label="Replace trigger"
+              checked={replace}
+              onCheckedChange={setReplace}
+            />
+          </div>
+        </GlassPopoverPopup>
+      </GlassPopover>
+    </div>
+  );
+}
+
+export function ActionSheetDemo({ values }: DemoProps) {
+  const [status, setStatus] = useState("");
+  const [interacted, setInteracted] = useState(false);
+  return (
+    <GlassActionSheet defaultOpen onOpenChange={() => setInteracted(true)}>
+      <div className="demo-pages demo-sheet-trigger">
+        <GlassActionSheetTrigger>Close draft</GlassActionSheetTrigger>
+        <output className="demo-stage-dim">{status}</output>
+      </div>
+      <GlassActionSheetPopup
+        contained
+        autoFocus={interacted}
+        tint={glassTint(values)}
+        backdrop={values.backdrop !== "off"}
+      >
+        <GlassActionSheetTitle>Keep this draft?</GlassActionSheetTitle>
+        <GlassActionSheetAction onClick={() => setStatus("Draft saved")}>
+          Save Draft
+        </GlassActionSheetAction>
+        <GlassActionSheetAction variant="destructive" onClick={() => setStatus("Draft deleted")}>
+          Delete Draft
+        </GlassActionSheetAction>
+        <GlassActionSheetAction variant="cancel" onClick={() => setStatus("")}>
+          Cancel
+        </GlassActionSheetAction>
+      </GlassActionSheetPopup>
+    </GlassActionSheet>
   );
 }
 

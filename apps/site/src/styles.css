@@ -1639,11 +1639,39 @@ section.rows ul {
   margin-top: var(--s-1);
 }
 
+/* Filters also establish a containing block for fixed panels. Keep the rail's
+   dimming, but never start (or finish) a blur transition above a live portal. */
+.lib-main-slot:has(
+  [data-lg-popover],
+  [data-lg-menu-popup],
+  [data-lg-dialog-overlay]:not([data-contained])
+) {
+  filter: none !important;
+  transition: opacity 260ms var(--ease-out);
+}
+.site[data-engaged]
+  .lib-main-slot:has(
+    [data-lg-popover],
+    [data-lg-menu-popup],
+    [data-lg-dialog-overlay]:not([data-contained])
+  ) {
+  opacity: 0.45;
+}
+
 /* A transformed ancestor would place the fixed menu or dialog relative to the preview. */
-.stage-shell:has([data-lg-menu-popup], [data-lg-dialog-overlay]:not([data-contained])),
-.lib-content:has([data-lg-menu-popup], [data-lg-dialog-overlay]:not([data-contained])) {
+.stage-shell:has(
+  [data-lg-popover],
+  [data-lg-menu-popup],
+  [data-lg-dialog-overlay]:not([data-contained])
+),
+.lib-content:has(
+  [data-lg-popover],
+  [data-lg-menu-popup],
+  [data-lg-dialog-overlay]:not([data-contained])
+) {
   transform: none !important;
   filter: none !important;
+  animation-name: fade-in !important;
 }
 
 /* Preview <-> Code: two rich views in one box, so they sequence. A light blur on both sides
@@ -2506,7 +2534,64 @@ section.rows ul {
   font-feature-settings: "tnum";
 }
 
+.demo-morph [data-lg-button] {
+  width: 50px;
+  height: 50px;
+  padding: 0;
+}
+.demo-morph [aria-pressed="true"] {
+  color: #0088ff;
+}
+.demo-morph [aria-expanded="true"] svg {
+  transform: rotate(45deg);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .demo-morph [aria-expanded] svg {
+    transition: transform 240ms ease-out;
+  }
+}
+.demo-sheet-trigger {
+  position: absolute;
+  top: 15%;
+  left: 50%;
+  transform: translateX(-50%);
+}
+.demo-pages {
+  display: grid;
+  justify-items: center;
+  gap: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.demo-popover {
+  height: 100%;
+  padding-block: 58px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+}
+.demo-popover[data-side="top"] {
+  justify-content: flex-end;
+}
+.demo-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 34px;
+}
+.demo-option [data-lg-select-trigger] {
+  width: 52%;
+  min-width: 0;
+}
+.demo-toggle-bar {
+  margin-bottom: 20px;
+}
+.demo-tabbar-dock {
+  max-width: 100%;
+}
 .demo-tabbar-stage {
+  /* Let the bar shrink within the preview instead of widening the grid mid-transition. */
+  contain: inline-size;
   width: 100%;
   height: 100%;
   display: flex;
@@ -2547,7 +2632,7 @@ section.rows ul {
   padding-top: 44px;
   user-select: none;
 }
-.stage:has([data-lg-menu-popup]:not([inert])) {
+.stage:has(:is([data-lg-menu-popup], [data-lg-popover]):not([inert])) {
   z-index: 45;
 }
 .stage .menu-more {

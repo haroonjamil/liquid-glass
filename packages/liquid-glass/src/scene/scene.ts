@@ -1330,14 +1330,23 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
   const stepMotion = (now: number, dt: number): { moving: boolean; layoutMoving: boolean } => {
     let stillMoving = false;
     let stillLayoutMoving = false;
-    for (const [callback, movesLayout] of animations) {
-      try {
-        if (callback(now, dt)) {
-          stillMoving = true;
-          if (movesLayout) stillLayoutMoving = true;
+    // Write transforms before shape-only callbacks measure them. A group can
+    // register before the spring moving its children, leaving the glass a frame
+    // behind the icons if we only follow registration order.
+    for (const layoutPhase of [true, false]) {
+      for (const [callback, movesLayout] of animations) {
+        if (movesLayout !== layoutPhase) continue;
+        try {
+          if (callback(now, dt)) {
+            stillMoving = true;
+            if (movesLayout) {
+              stillLayoutMoving = true;
+              layoutMoving = true;
+            }
+          }
+        } catch (thrown) {
+          console.error(thrown);
         }
-      } catch (thrown) {
-        console.error(thrown);
       }
     }
     moving = stillMoving;

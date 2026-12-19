@@ -217,6 +217,8 @@ export interface Shape {
   readonly magnify: number;
   readonly alpha: number;
   readonly merge: number;
+  /** Gradually narrow the glass joining two moving morph pieces. */
+  readonly taperMerge?: boolean;
   readonly tint: Rgba | null;
   /** Tint of labels seen through this bar's selection pill and moving lens. */
   readonly selectionColor?: Rgba;

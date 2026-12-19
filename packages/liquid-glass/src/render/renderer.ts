@@ -1806,6 +1806,7 @@ function hashShape(h: Hash, shape: Shape): void {
   h.json(shape.magnify);
   h.json(shape.alpha);
   h.json(shape.merge);
+  h.flag(!!shape.taperMerge);
   h.numbers(shape.tint);
   if (shape.selectionColor) h.numbers(shape.selectionColor);
   h.flag(!!shape.stretchLabels);

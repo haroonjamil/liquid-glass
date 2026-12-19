@@ -58,6 +58,58 @@ export function Root({ children }: { children: React.ReactNode }) {
   --lg-label-dark: #f5f5f4;
 }`,
   },
+  morph: {
+    importLine: 'import { GlassMorph, GlassButton } from "@moerat/liquid-glass/react";',
+    noteTitle: "Splitting and merging",
+    noteParagraphs: [
+      "Use one glass control per child. The first stays available when collapsed, and the group reserves its expanded space so surrounding content stays still.",
+      "Set `gap` above `spacing` for separate pieces at rest. Reverse the transition at any point by changing `expanded`.",
+    ],
+    exampleFile: "Tools.tsx",
+    exampleCode: `<GlassMorph expanded={open} gap={18} spacing={12}>
+  <GlassButton onClick={() => setOpen(!open)}>Edit</GlassButton>
+  <GlassButton onClick={undo}>Undo</GlassButton>
+</GlassMorph>`,
+  },
+  "page-control": {
+    importLine: 'import { GlassPageControl } from "@moerat/liquid-glass/react";',
+    noteTitle: "Paging",
+    noteParagraphs: [
+      "The index starts at zero. Use `value` to synchronize a gallery and its dots. Home, End and the arrow keys move the selection. Smaller dots indicate more pages beyond the visible window.",
+    ],
+    exampleFile: "Pages.tsx",
+    exampleCode: `<GlassPageControl count={photos.length} value={index}
+  onValueChange={setIndex} hidesForSinglePage aria-label="Photos" />`,
+  },
+  popover: {
+    importLine:
+      'import { GlassPopover, GlassPopoverTrigger, GlassPopoverPopup, GlassSwitch } from "@moerat/liquid-glass/react";',
+    noteTitle: "Anchoring",
+    noteParagraphs: [
+      "Use `side` and `align` to position the panel. It flips when the preferred side runs out of space. Set `replaceTrigger` to open over the button without an arrow.",
+      "Give the popup an accessible name with `aria-label` or `GlassPopoverTitle`. Escape and outside clicks dismiss it.",
+    ],
+    exampleFile: "Preferences.tsx",
+    exampleCode: `<GlassPopover open={open} onOpenChange={setOpen}>
+  <GlassPopoverTrigger>Settings</GlassPopoverTrigger>
+  <GlassPopoverPopup side="bottom" align="end" aria-label="Settings">
+    <GlassSwitch aria-label="Automatic updates" />
+  </GlassPopoverPopup>
+</GlassPopover>`,
+  },
+  "action-sheet": {
+    importLine:
+      'import { GlassActionSheet, GlassActionSheetTrigger, GlassActionSheetPopup, GlassActionSheetTitle, GlassActionSheetAction } from "@moerat/liquid-glass/react";',
+    noteTitle: "Actions and cancellation",
+    noteParagraphs: [
+      "Use a title or an accessible label. Each action closes the sheet unless its handler prevents the default or you set `closeOnClick={false}`. Place the cancel action last.",
+      "The sheet covers the viewport by default. Use `contained` for a positioned scene like this preview.",
+    ],
+    exampleFile: "Draft.tsx",
+    exampleCode: `<GlassActionSheetAction variant="destructive" onClick={deleteDraft}>
+  Delete Draft
+</GlassActionSheetAction>`,
+  },
   button: {
     importLine: 'import { GlassButton } from "@moerat/liquid-glass/react";',
     noteTitle: "Press & styling",
@@ -144,6 +196,7 @@ export function Root({ children }: { children: React.ReactNode }) {
     noteTitle: "Floating dock",
     noteParagraphs: [
       "`GlassTabBar` sizes each tab automatically and stretches at its edges when you drag past the first or last item.",
+      "Set `minimizeOnScroll` to collapse on downward scroll and expand on upward scroll. Pass a `scrollTarget` for a nested scroller. The selected tab expands the compact bar on activation. Use `minimized` and `onMinimizedChange` for controlled state.",
       "Customize icon size and active accent color through `--lg-tab-icon-size`, `--lg-tab-width`, and `--lg-tab-selected-color`.",
     ],
     exampleFile: "styles.css",

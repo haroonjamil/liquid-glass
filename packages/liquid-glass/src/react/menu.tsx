@@ -28,7 +28,9 @@ import { GlassButton, useActionPress } from "./button";
 import type { GlassButtonProps } from "./button";
 import { mergeProps } from "./surface";
 import {
+  runMotion,
   GroupContext,
+  PopoverPortals,
   SceneContext,
   SurfaceContext,
   chain,
@@ -450,7 +452,7 @@ interface Placement {
  * beside its row). It moves to the other side when that has more room than it needs and this one
  * hasn't, and is as tall as the room it has.
  */
-function placePanel(
+export function placePanel(
   anchor: Rect,
   size: { width: number; height: number },
   side: Side,
@@ -564,29 +566,6 @@ function resetTrigger(trigger: HTMLElement) {
   trigger.style.removeProperty("--lg-menu-icon-transform");
 }
 
-function runMotion(
-  scene: ReturnType<typeof useGlassScene>,
-  tick: (now: number) => boolean,
-  movesLayout: boolean,
-) {
-  if (scene && !scene.error) {
-    const stop = scene.animate(
-      (now) => {
-        const moving = tick(now);
-        if (!moving) stop();
-        return moving;
-      },
-      { movesLayout },
-    );
-    return stop;
-  }
-  let frame = requestAnimationFrame(step);
-  function step(now: number) {
-    if (tick(now)) frame = requestAnimationFrame(step);
-  }
-  return () => cancelAnimationFrame(frame);
-}
-
 function MenuPanel({
   side = "bottom",
   align = "start",
@@ -698,6 +677,9 @@ function MenuPanel({
     const cs = getComputedStyle(trigger);
     host.style.left = `${button.x}px`;
     host.style.top = `${button.y}px`;
+    // The portal no longer inherits the trigger's layout constraints (e.g. a
+    // narrow select inside a popover). Its measured border box is authoritative.
+    host.style.minWidth = host.style.minHeight = "0";
     host.style.width = `${button.width}px`;
     host.style.height = `${button.height}px`;
     host.style.padding = cs.padding;
@@ -857,6 +839,16 @@ function MenuPanel({
     syncProxy,
     syncScrollCue,
   ]);
+
+  const portals = useContext(PopoverPortals);
+  useIsomorphicLayoutEffect(() => {
+    const node = panel.current;
+    if (!shown || !portals || !node || menu.point) return;
+    portals.add(node);
+    return () => {
+      portals.delete(node);
+    };
+  }, [shown, portals, menu.point]);
 
   // Placed before it paints, and again whenever the page under it moves or it changes size.
   useIsomorphicLayoutEffect(() => {

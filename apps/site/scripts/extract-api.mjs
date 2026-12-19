@@ -20,6 +20,17 @@ const PAGES = {
   materials: [
     ["GlassScene", "GlassSceneProps", ["material", "tintAmount", "adaptive", "appearance"]],
   ],
+  morph: [["GlassMorph", "GlassMorphProps"]],
+  "page-control": [["GlassPageControl", "GlassPageControlProps"]],
+  popover: [
+    ["GlassPopover", "GlassDialogProps"],
+    ["GlassPopoverPopup", "GlassPopoverPopupProps"],
+  ],
+  "action-sheet": [
+    ["GlassActionSheet", "GlassDialogProps"],
+    ["GlassActionSheetPopup", "GlassActionSheetPopupProps"],
+    ["GlassActionSheetAction", "GlassActionSheetActionProps"],
+  ],
   button: [["GlassButton", "GlassButtonProps"]],
   switch: [["GlassSwitch", "GlassSwitchProps"]],
   slider: [["GlassSlider", "GlassSliderProps"]],

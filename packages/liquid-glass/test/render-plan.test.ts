@@ -159,6 +159,24 @@ test("shapes are arranged bodies, then lenses and thumbs, then pills, visible on
   expect(set.merge[3]).toBe(0);
 });
 
+test("morph bridges narrow continuously before release and ordinary groups keep their falloff", () => {
+  const mergeAt = (gap: number, taperMerge: boolean) => {
+    const left = { ...shape("body", 0), taperMerge };
+    const right = { ...shape("body", 20 + gap), taperMerge };
+    return arrangeShapes(frame([left, right])).merge[1];
+  };
+  // The smooth-min field at the midpoint crosses zero at twice the gap.
+  const neck = (gap: number) => mergeAt(gap, true) - 2 * gap;
+  expect(mergeAt(0, true)).toBe(24);
+  expect(neck(4)).toBeGreaterThan(neck(5));
+  expect(neck(5)).toBeGreaterThan(0);
+  expect(mergeAt(5, false)).toBeLessThan(10);
+  expect(neck(5.8)).toBeGreaterThan(0);
+  expect(neck(5.8)).toBeLessThan(0.01);
+  expect(neck(6)).toBeLessThan(0);
+  expect(mergeAt(7.33, true)).toBeCloseTo(0);
+});
+
 test("one body alone, or hidden, arranges like any other set", () => {
   const body = shape("body", 0);
   expect(arrangeShapes(frame([body]))).toEqual({
