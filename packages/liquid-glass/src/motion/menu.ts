@@ -161,3 +161,20 @@ export function morphFrame(
     anchorRest: `50% ${edge * 100}%`,
   };
 }
+
+/**
+ * CSS filter for content fading in as a menu or dialog opens. The radius snaps to whole
+ * pixels so the blurred layer is rasterized again on a few frames of the fade, not on
+ * every frame, where it stalls the compositor and the glass worker sharing the GPU.
+ * Content too faint to see skips the filter.
+ */
+export function contentBlur(radius: number, alpha: number): string {
+  if (alpha < 0.01) return "";
+  const px = Math.round(radius);
+  return px > 0 ? `blur(${px}px)` : "";
+}
+
+/** Writes a filter only when it changes, so a held radius never invalidates the layer. */
+export function setFilter(element: HTMLElement, filter: string) {
+  if (element.style.filter !== filter) element.style.filter = filter;
+}

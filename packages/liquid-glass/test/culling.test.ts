@@ -167,7 +167,7 @@ function setup(ids: number[]) {
     return renderer.render(frame);
   };
   const copies = (id: number) => placeholders.get(id)?.copies ?? [];
-  return { render, copies, snapshots: () => snapshots };
+  return { renderer, render, copies, snapshots: () => snapshots };
 }
 
 /** Whether a copy fills the placeholder: from its origin, at its full size. */
@@ -288,4 +288,16 @@ test("the page's viewport test counts the bleed, the scale, shapes past the box 
   // Frost reads well past the shapes.
   expect(reachesViewport(at(10, -60), size, [0, 0, 0, 0], shapes, 0, VIEW)).toBe(false);
   expect(reachesViewport(at(10, -60), size, [0, 0, 0, 0], shapes, 10, VIEW)).toBe(true);
+});
+
+test("renderer.reset() clears scene state so a pooled worker serves a new scene cleanly", () => {
+  const { renderer, render, copies } = setup([1]);
+  expect(render([surface(1, 10, 10)]).surfaces).toBe(1);
+  expect(copies(1)).toHaveLength(1);
+  renderer.reset();
+  // Re-attach fresh surface id 1 after reset: draws whole again with zero stale signatures.
+  const next = placeholder();
+  renderer.attach(1, next.canvas);
+  expect(render([surface(1, 10, 10)]).surfaces).toBe(1);
+  expect(whole(next.copies[0], 140, 80)).toBe(true);
 });

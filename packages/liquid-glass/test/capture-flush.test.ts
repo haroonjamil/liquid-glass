@@ -537,3 +537,152 @@ test("glassRects skips surfaces whose host.surfaceRect returns a zero-size rect 
 
   capture.destroy();
 });
+
+test("a surface's own content is recaptured on flush only for glass painted after that surface", () => {
+  const env = setupCaptureEnv();
+  // A menu's trigger, and the popup that opened from it over the trigger's corner.
+  const trigger = new FakeHTMLElement("div", { x: 0, y: 0, width: 120, height: 40 });
+  const popup = new FakeHTMLElement("div", { x: 0, y: 48, width: 200, height: 160 });
+  const item = new FakeHTMLElement(
+    "div",
+    { x: 10, y: 56, width: 180, height: 32 },
+    "rgb(20, 30, 40)",
+  );
+  popup.append(item);
+  // Glass that may come to paint over the popup.
+  const above = new FakeHTMLElement("div", { x: 600, y: 600, width: 100, height: 40 });
+  env.root.append(trigger, popup, above);
+
+  const ranks = new Map<FakeElement, number | undefined>([
+    [trigger, 1],
+    [popup, 2],
+    [above, 3],
+  ]);
+  const ids = new Map<FakeElement, number>([
+    [trigger, 1],
+    [popup, 2],
+    [above, 3],
+  ]);
+  const patches: DisplayListPatch[] = [];
+  const host: CaptureHost = {
+    surfaceOf(element) {
+      const fake = element as unknown as FakeElement;
+      const id = ids.get(fake);
+      return id ? { id, labelsInGlass: false, body: true, rank: ranks.get(fake) } : null;
+    },
+    surfaces: () => [...ids.keys()] as unknown as Element[],
+    surfaceRect: (element) => (element as unknown as FakeElement).rect,
+    scriptedAnimations: () => [],
+    send(patch) {
+      patches.push(patch);
+    },
+    requestFrame() {},
+    telemetry: createTelemetry({ enabled: false }),
+  };
+  const capture = createCapture(env.root as unknown as HTMLElement, host, {
+    backdrop: [0, 0, 0, 1],
+  });
+  capture.flush();
+  patches.length = 0;
+  const restyle = (color: string) => {
+    env.root.dispatch("transitionrun", item);
+    item.backgroundColor = color;
+    env.root.dispatch("transitionend", item);
+    capture.flush();
+  };
+
+  // The trigger is under the popup in paint order: the popup's items are no backdrop of it.
+  restyle("rgb(200, 0, 0)");
+  expect(patches).toHaveLength(0);
+
+  // Glass painted after the popup, over its items, sees them: captured at once.
+  above.rect = { x: 0, y: 60, width: 100, height: 40 };
+  restyle("rgb(0, 200, 0)");
+  expect(patches).toHaveLength(1);
+  above.rect = { x: 600, y: 600, width: 100, height: 40 };
+  patches.length = 0;
+
+  // Where paint order isn't known, any glass over them still counts.
+  ranks.set(popup, undefined);
+  restyle("rgb(0, 0, 200)");
+  expect(patches).toHaveLength(1);
+  capture.destroy();
+});
+
+test("idle-time capture of content no glass shows waits while the scene animates, up to a second", () => {
+  const env = setupCaptureEnv();
+  const surface = new FakeHTMLElement("div", { x: 0, y: 0, width: 100, height: 40 });
+  const offBox = new FakeHTMLElement(
+    "div",
+    {
+      x: 600,
+      y: 600,
+      width: 80,
+      height: 40,
+    },
+    "rgb(255, 0, 0)",
+  );
+  env.root.append(surface, offBox);
+  let busy = true;
+  let clock = 1000;
+  const realNow = Object.getOwnPropertyDescriptor(performance, "now");
+  Object.defineProperty(performance, "now", { value: () => clock, configurable: true });
+  const patches: DisplayListPatch[] = [];
+  const host: CaptureHost = {
+    surfaceOf: (element) =>
+      element === (surface as unknown as Element)
+        ? { id: 1, labelsInGlass: false, body: true }
+        : null,
+    surfaces: () => [surface as unknown as Element],
+    surfaceRect: () => surface.rect,
+    scriptedAnimations: () => [],
+    send(patch) {
+      patches.push(patch);
+    },
+    requestFrame() {},
+    busy: () => busy,
+    telemetry: createTelemetry({ enabled: false }),
+  };
+  try {
+    const capture = createCapture(env.root as unknown as HTMLElement, host, {
+      backdrop: [0, 0, 0, 1],
+    });
+    // The first capture runs in idle time even while the scene animates.
+    env.runIdle();
+    expect(patches).toHaveLength(1);
+    patches.length = 0;
+
+    const restyle = (color: string) => {
+      env.root.dispatch("transitionrun", offBox);
+      offBox.backgroundColor = color;
+      env.root.dispatch("transitionend", offBox);
+    };
+    restyle("rgb(0, 0, 255)");
+    capture.flush();
+    // Not under glass: left for idle time, which waits for the motion.
+    expect(patches).toHaveLength(0);
+    clock += 100;
+    env.runIdle();
+    expect(patches).toHaveLength(0);
+    busy = false;
+    clock += 16;
+    env.runIdle();
+    expect(patches).toHaveLength(1);
+    patches.length = 0;
+
+    // Motion that doesn't end holds it back for a second at most.
+    busy = true;
+    restyle("rgb(0, 128, 0)");
+    env.runIdle();
+    clock += 900;
+    env.runIdle();
+    expect(patches).toHaveLength(0);
+    clock += 200;
+    env.runIdle();
+    expect(patches).toHaveLength(1);
+    capture.destroy();
+  } finally {
+    if (realNow) Object.defineProperty(performance, "now", realNow);
+    else Reflect.deleteProperty(performance, "now");
+  }
+});

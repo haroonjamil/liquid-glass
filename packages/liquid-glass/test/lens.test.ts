@@ -182,7 +182,7 @@ test("the segmented lens clears both edges without moving the bar or resizing it
   expect(run(1).pill).toEqual(segment(0));
 });
 
-test("a held tab lifts a 116 by 72 lens without expanding in proportion to tab width", () => {
+test("a held tab adds a 10 px outset independently of the column width", () => {
   for (const extra of [0, 60]) {
     const wide = {
       ...tabs,
@@ -195,12 +195,64 @@ test("a held tab lifts a 116 by 72 lens without expanding in proportion to tab w
     machine.press(1, { x: wide.bar.width / 2, y: 29 }, 0);
     for (let i = 1; i < hz; i++) machine.advance(1 / hz, (1000 * i) / hz);
     const held = machine.advance(1 / hz, 1000);
-    expect(held.lens.width).toBeCloseTo(116 + extra);
-    expect(held.lens.height).toBeCloseTo(72);
+    expect(held.lens.width).toBeCloseTo(108 + extra);
+    expect(held.lens.height).toBeCloseTo(70);
     expect(held.bar.width / wide.bar.width).toBeCloseTo(1.047, 3);
     expect(held).toMatchObject({ lensAlpha: 1, pillAlpha: 0, magnify: 1.12, moving: false });
     expect(centreOf(held.lens)).toBeCloseTo(wide.bar.width / 2);
   }
+});
+
+// On the slower switches the lens is still travelling at peak width.
+// It reaches the destination as the glass fades, then the pill rebounds.
+for (const rate of [60, 120, 165]) {
+  for (const distance of [1, 2]) {
+    test(`a ${distance}-tab tap carries momentum into the resting pill at ${rate} Hz`, () => {
+      const machine = createLensMachine(tabs, 0, { profile: "tabBar" });
+      const target = 49 + 80 * distance;
+      machine.press(distance, { x: target, y: 29 }, 0);
+      let frame = machine.advance(0, 0);
+      let tick = 0;
+      const at = (ms: number) => {
+        while (tick < Math.round((ms * rate) / 1000))
+          frame = machine.advance(1 / rate, (++tick * 1000) / rate);
+        return frame;
+      };
+      const progress = (lens: Rect) => (centreOf(lens) - 49) / (target - 49);
+      expect(progress(at(100).lens)).toBeCloseTo(0.53, 1);
+      machine.release(true, 100);
+      const wide = at(200);
+      expect(progress(wide.lens)).toBeCloseTo(0.89, 1);
+      expect(Math.abs(wide.lens.width - (distance === 1 ? 115 : 121))).toBeLessThan(2);
+      expect(Math.abs(wide.lens.height - (distance === 1 ? 61 : 54))).toBeLessThan(2);
+      expect(Math.abs(centreOf(at(300).lens) - target)).toBeLessThan(3);
+      const landing = at(433);
+      expect(landing.lensAlpha).toBe(0);
+      expect(landing.moving).toBe(true);
+      expect(centreOf(landing.pill) - target).toBeCloseTo(4 * distance, 0);
+      expect(Math.abs(landing.pill.width - (88 - 6 * distance))).toBeLessThan(2);
+      expect(centreOf(at(600).pill)).toBeLessThan(centreOf(landing.pill));
+      expect(at(1000)).toMatchObject({ pill: tabs.segments[distance], moving: false });
+    });
+  }
+}
+
+test("a second press can reverse the landing without resetting the contour", () => {
+  const machine = createLensMachine(tabs, 0, { profile: "tabBar" });
+  machine.press(2, { x: 209, y: 29 }, 0);
+  let frame = machine.advance(0, 0);
+  for (let i = 1; i <= 24; i++) {
+    frame = machine.advance(1 / 60, (1000 * i) / 60);
+    if (i === 6) machine.release(true, 100);
+  }
+  machine.press(0, { x: 49, y: 29 }, 400);
+  expect(machine.advance(0, 400).pill).toEqual(frame.pill);
+  for (let i = 25; i <= 90; i++) {
+    frame = machine.advance(1 / 60, (1000 * i) / 60);
+    if (i === 30) machine.release(true, 500);
+    if (i === 48) expect(centreOf(frame.pill)).toBeLessThan(45);
+  }
+  expect(frame).toMatchObject({ pill: tabs.segments[0], moving: false });
 });
 
 test("travel and deformation agree at 60 and 120 Hz, including a mid-drag reversal", () => {

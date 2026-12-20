@@ -1,4 +1,10 @@
-import type { BackdropReading, FrameMessage, PageMessage, WorkerMessage } from "../protocol";
+import type {
+  BackdropReading,
+  FrameMessage,
+  PageMessage,
+  PreparedMotion,
+  WorkerMessage,
+} from "../protocol";
 import { Renderer, type Timings } from "./renderer";
 
 /**
@@ -13,6 +19,20 @@ const scope = globalThis as unknown as DedicatedWorkerGlobalScope;
 /** Slightly under a 120 Hz period, so timing jitter never makes the worker skip a refresh. */
 const MIN_GAP_MS = 6.25;
 const TELEMETRY_EVERY_MS = 250;
+/** How often startup asks whether its shaders have linked, where it can without waiting. */
+const START_POLL_MS = 2;
+/**
+ * Glass variants a scene may draw later are linked ahead of use (see `Renderer.warm`) from this
+ * long after the first frame is presented, so they never hold back the first frames.
+ */
+const WARM_AFTER_MS = 32;
+/** How often background links are looked in on. */
+const WARM_POLL_MS = 16;
+/**
+ * Where links can't be watched, warming holds the worker for each link: it waits until no frame
+ * has been drawn for this long (nothing is moving), and leaves as long between links.
+ */
+const WARM_IDLE_MS = 300;
 
 const CONTEXT = {
   antialias: false,
@@ -28,9 +48,16 @@ let renderer: Renderer | null = null;
 let canvas: OffscreenCanvas | null = null;
 let desynchronized = false;
 let telemetry = false;
+let epoch = 0;
 let latest: FrameMessage | null = null;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let lastDraw = -Infinity;
+let startTimer: ReturnType<typeof setTimeout> | undefined;
+let warmTimer: ReturnType<typeof setTimeout> | undefined;
+/** Whether this scene has presented a frame (warming starts after it). */
+let presentedOnce = false;
+/** What the page says its surfaces can show (see `PreparedMotion`). */
+let prepared: readonly PreparedMotion[] = [];
 /**
  * The browser presents placeholder canvases in tasks of its own after a frame's task (WebKit
  * copies each canvas there), invisible to the timings above. A message posted at the end of a
@@ -73,8 +100,15 @@ function scheduleReadback(): void {
 function pollReadings(): void {
   readbackTimer = undefined;
   if (!renderer || renderer.lost) return;
+  let readings: BackdropReading[];
+  try {
+    readings = renderer.readings();
+  } catch (error) {
+    fail(messageOf(error));
+    return;
+  }
   const fresh: BackdropReading[] = [];
-  for (const reading of renderer.readings()) {
+  for (const reading of readings) {
     const last = lastReadings.get(reading.id);
     if (
       last &&
@@ -87,7 +121,7 @@ function pollReadings(): void {
     lastReadings.set(reading.id, reading);
     fresh.push(reading);
   }
-  if (fresh.length) post({ type: "backdrop", readings: fresh });
+  if (fresh.length) post({ type: "backdrop", readings: fresh, epoch });
   scheduleReadback();
 }
 
@@ -98,12 +132,13 @@ function post(message: WorkerMessage): void {
 function fail(message: string): void {
   if (reported.has(message)) return;
   reported.add(message);
-  post({ type: "error", message });
+  post({ type: "error", message, epoch });
 }
 
-function start(options: { desynchronized: boolean; telemetry: boolean }): void {
+function start(options: { desynchronized: boolean; telemetry: boolean; epoch?: number }): void {
   desynchronized = options.desynchronized;
   telemetry = options.telemetry;
+  epoch = options.epoch ?? 0;
   if (typeof OffscreenCanvas === "undefined") {
     fail("OffscreenCanvas is not available in workers here, so glass cannot be drawn");
     return;
@@ -118,6 +153,11 @@ function start(options: { desynchronized: boolean; telemetry: boolean }): void {
     // Without preventDefault the context would never be restored.
     event.preventDefault();
     renderer?.lose();
+    // The restored context links its programs afresh: warm them again after its first frame.
+    presentedOnce = false;
+    if (warmTimer) clearTimeout(warmTimer);
+    warmTimer = undefined;
+    post({ type: "lost", epoch });
   });
   canvas.addEventListener("webglcontextrestored", () => {
     const restored = canvas?.getContext("webgl2", { ...CONTEXT, desynchronized }) ?? null;
@@ -128,11 +168,8 @@ function start(options: { desynchronized: boolean; telemetry: boolean }): void {
       fail(messageOf(error));
       return;
     }
-    // Draw the last frame again so every surface shows its glass without waiting for motion.
-    if (lastFrame) {
-      latest = lastFrame;
-      schedule();
-    }
+    // The page requests a fresh frame, including any input received during recovery.
+    post({ type: "ready", epoch });
   });
   try {
     renderer = new Renderer(canvas, gl, desynchronized);
@@ -140,11 +177,80 @@ function start(options: { desynchronized: boolean; telemetry: boolean }): void {
     fail(messageOf(error));
     return;
   }
-  post({ type: "ready" });
+  pollStart();
 }
 
-/** The last frame drawn, kept to redraw after a restored context. */
-let lastFrame: FrameMessage | null = null;
+/**
+ * Ready once the startup shaders have linked. Where links can be watched, the worker keeps
+ * handling messages meanwhile (canvases, display lists and their uploads) instead of blocking.
+ */
+function pollStart(): void {
+  startTimer = undefined;
+  const starting = renderer;
+  if (!starting) return;
+  let started: boolean;
+  try {
+    started = starting.start();
+  } catch (error) {
+    renderer = null;
+    starting.dispose();
+    fail(messageOf(error));
+    return;
+  }
+  if (!started) {
+    // A lost context drops what was linking; its restore reports ready instead.
+    if (starting.startPending) startTimer = setTimeout(pollStart, START_POLL_MS);
+    return;
+  }
+  post({ type: "ready", epoch });
+}
+
+/** Link what the scene may draw next, after its first frame, without holding back any frame. */
+function scheduleWarm(delay: number): void {
+  if (warmTimer !== undefined || !presentedOnce || !renderer || renderer.lost) return;
+  warmTimer = setTimeout(warm, delay);
+}
+
+function warm(): void {
+  warmTimer = undefined;
+  if (!renderer || renderer.lost) return;
+  if (!renderer.linksInBackground) {
+    // Each link holds the worker: only while nothing is moving, and one at a time.
+    const idle = performance.now() - lastDraw;
+    if (latest || timer !== undefined || idle < WARM_IDLE_MS) {
+      scheduleWarm(Math.max(WARM_POLL_MS, WARM_IDLE_MS - idle));
+      return;
+    }
+  }
+  let more: boolean;
+  try {
+    more = renderer.warm(prepared);
+  } catch (error) {
+    fail(messageOf(error));
+    return;
+  }
+  if (more) scheduleWarm(renderer.linksInBackground ? WARM_POLL_MS : WARM_IDLE_MS);
+}
+
+/** Reset scene state while keeping the WebGL2 context and compiled shaders warm for reuse. */
+function reset(nextEpoch: number): void {
+  epoch = nextEpoch;
+  if (timer) clearTimeout(timer);
+  timer = undefined;
+  if (readbackTimer) clearTimeout(readbackTimer);
+  readbackTimer = undefined;
+  latest = null;
+  lastDraw = -Infinity;
+  if (warmTimer) clearTimeout(warmTimer);
+  warmTimer = undefined;
+  // What was linked stays linked; the next scene says what it needs.
+  presentedOnce = false;
+  prepared = [];
+  lastReadings.clear();
+  reported.clear();
+  setTelemetry(false);
+  renderer?.reset();
+}
 
 function schedule(): void {
   if (timer) return;
@@ -165,7 +271,6 @@ function draw(): void {
   if (!frame) return;
   const started = performance.now();
   lastDraw = started;
-  lastFrame = frame;
   let timings: Timings | null = null;
   if (renderer && !renderer.lost) {
     try {
@@ -175,24 +280,28 @@ function draw(): void {
     }
   }
   scheduleReadback();
-  // Answer even when nothing could be drawn, so the page never waits on frames in flight.
+  // Acknowledging a blank frame would hide the CSS body and native labels.
+  if (!timings || renderer?.lost) return;
   post({
     type: "presented",
     sequence: frame.sequence,
     at: performance.timeOrigin + performance.now(),
+    epoch,
   });
+  if (!presentedOnce) {
+    presentedOnce = true;
+    scheduleWarm(WARM_AFTER_MS);
+  }
   if (telemetry) {
     probeCommit();
     count("worker.present", performance.now() - started);
-    if (timings) {
-      count("worker.underlay", timings.underlay);
-      count("worker.frost", timings.frost);
-      count("worker.glass", timings.glass, timings.surfaces);
-      count("worker.copy", timings.copy, timings.surfaces);
-      // Counts only: placeholders redrawn in part, and kilopixels redrawn.
-      if (timings.partial) count("worker.partial", 0, timings.partial);
-      count("worker.kpx", 0, Math.round(timings.pixels / 1000));
-    }
+    count("worker.underlay", timings.underlay);
+    count("worker.frost", timings.frost);
+    count("worker.glass", timings.glass, timings.surfaces);
+    count("worker.copy", timings.copy, timings.surfaces);
+    // Counts only: placeholders redrawn in part, and kilopixels redrawn.
+    if (timings.partial) count("worker.partial", 0, timings.partial);
+    count("worker.kpx", 0, Math.round(timings.pixels / 1000));
     if (!telemetryTimer) telemetryTimer = setTimeout(report, TELEMETRY_EVERY_MS);
   }
 }
@@ -211,7 +320,7 @@ function report(): void {
   const out: Record<string, { count: number; ms: number }> = {};
   for (const [name, entry] of counters) out[name] = { count: entry.count, ms: entry.ms };
   counters.clear();
-  post({ type: "telemetry", counters: out });
+  post({ type: "telemetry", counters: out, epoch });
 }
 
 /** Count, or stop counting and drop what was counted, as someone starts or stops reading it. */
@@ -226,6 +335,8 @@ function setTelemetry(enabled: boolean): void {
 
 function dispose(): void {
   if (timer) clearTimeout(timer);
+  if (startTimer) clearTimeout(startTimer);
+  if (warmTimer) clearTimeout(warmTimer);
   if (telemetryTimer) clearTimeout(telemetryTimer);
   if (readbackTimer) clearTimeout(readbackTimer);
   renderer?.dispose();
@@ -264,10 +375,23 @@ function handle(message: PageMessage): void {
     case "telemetry":
       setTelemetry(message.enabled);
       return;
+    case "prepare":
+      prepared = message.motion;
+      scheduleWarm(WARM_POLL_MS);
+      return;
+    case "reset":
+      reset(message.epoch);
+      return;
     case "dispose":
       dispose();
       return;
   }
 }
 
-scope.addEventListener("message", (event: MessageEvent<PageMessage>) => handle(event.data));
+scope.addEventListener("message", (event: MessageEvent<PageMessage>) => {
+  try {
+    handle(event.data);
+  } catch (error) {
+    fail(messageOf(error));
+  }
+});

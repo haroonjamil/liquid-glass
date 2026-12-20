@@ -3,8 +3,9 @@
  * containing one (a dialog scaling in, a sheet sliding up). While any runs, every frame
  * re-measures every surface; otherwise their last measurement is reused.
  *
- * CSS transitions and animations announce themselves with events. Animations started from
- * script (`element.animate()`, and libraries built on it) don't, so they are looked up with
+ * CSS transitions and animations announce themselves with events, unless they began before the
+ * scene was there to listen (a page entrance, on a slow load). Those, and animations started
+ * from script (`element.animate()`, and libraries built on it), are looked up with
  * `document.getAnimations()`: at most once per 16 ms while the loop runs, and immediately on the
  * next frame after press, click, key, or DOM mutation. The same scan also feeds the page capture
  * so `getAnimations()` runs at most once.
@@ -32,15 +33,15 @@ export interface Activity {
 /** Script animations are looked up at most this often (ms) while active. */
 export const SCAN_EVERY_MS = 16;
 /** Script animations are looked up at most this often (ms) while idle without input or mutations. */
-export const IDLE_SCAN_MS = 16;
+export const IDLE_SCAN_MS = 250;
 
 export function createActivity(doc: Document, onChange: () => void): Activity {
   const running = new Map<Element, Set<string>>();
-  /** Script animations that move a surface and were running at the last scan. */
-  const scripted = new Set<Animation>();
+  /** Animations of any kind that move a surface and were running at the last scan. */
+  const scanned = new Set<Animation>();
   /** All running non-CSS animations found at the last scan (shared with page capture). */
   let allRunningScripted: Animation[] = [];
-  /** Whether each script animation seen so far moves a surface (its target doesn't change). */
+  /** Whether each animation seen so far moves a surface (its target doesn't change). */
   const seen = new WeakMap<Animation, boolean>();
   const abort = new AbortController();
   const options = { capture: true, passive: true, signal: abort.signal } as const;
@@ -74,7 +75,7 @@ export function createActivity(doc: Document, onChange: () => void): Activity {
   };
 
   const settle = (animation: Animation) => {
-    if (!scripted.delete(animation)) return;
+    if (!scanned.delete(animation)) return;
     // One more frame at the final place.
     onChange();
   };
@@ -85,32 +86,31 @@ export function createActivity(doc: Document, onChange: () => void): Activity {
       // Elements removed mid-animation never send an end event.
       for (const element of running.keys()) if (!element.isConnected) running.delete(element);
     }
-    if (scripted.size > 0) {
+    if (scanned.size > 0) {
       // Paused ones and ones whose element left the page stop counting.
-      for (const animation of scripted) {
+      for (const animation of scanned) {
         const target = animation.effect instanceof KeyframeEffect ? animation.effect.target : null;
-        if (animation.playState !== "running" || !target?.isConnected) scripted.delete(animation);
+        if (animation.playState !== "running" || !target?.isConnected) scanned.delete(animation);
       }
     }
-    return running.size > 0 || scripted.size > 0;
+    return running.size > 0 || scanned.size > 0;
   };
 
-  /** Look for script animations that move surfaces. Returns whether a new one was found. */
+  /** Look for animations that move surfaces. Returns whether a new one was found. */
   const scan = (): boolean => {
     scannedAt = performance.now();
     dirtyScan = false;
     allRunningScripted = [];
     if (typeof doc.getAnimations !== "function") {
-      scripted.clear();
+      scanned.clear();
       return false;
     }
     let found = false;
     for (const animation of doc.getAnimations()) {
-      // CSS animations and transitions are tracked by their events.
-      if ("animationName" in animation || "transitionProperty" in animation) continue;
       if (animation.playState !== "running") continue;
-      allRunningScripted.push(animation);
-      if (scripted.has(animation)) continue;
+      if (!("animationName" in animation || "transitionProperty" in animation))
+        allRunningScripted.push(animation);
+      if (scanned.has(animation)) continue;
       let moving = seen.get(animation);
       if (moving === undefined) {
         const target = animation.effect instanceof KeyframeEffect ? animation.effect.target : null;
@@ -124,13 +124,13 @@ export function createActivity(doc: Document, onChange: () => void): Activity {
         }
       }
       if (!moving) continue;
-      scripted.add(animation);
+      scanned.add(animation);
       found = true;
     }
     // Paused ones and ones whose element left the page stop counting.
-    for (const animation of scripted) {
+    for (const animation of scanned) {
       const target = animation.effect instanceof KeyframeEffect ? animation.effect.target : null;
-      if (animation.playState !== "running" || !target?.isConnected) scripted.delete(animation);
+      if (animation.playState !== "running" || !target?.isConnected) scanned.delete(animation);
     }
     return found;
   };
@@ -192,7 +192,7 @@ export function createActivity(doc: Document, onChange: () => void): Activity {
       cancelAnimationFrame(inputFrame);
       inputFrame = 0;
       running.clear();
-      scripted.clear();
+      scanned.clear();
       allRunningScripted = [];
     },
   };

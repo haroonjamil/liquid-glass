@@ -22,6 +22,7 @@ import type {
 import { createPortal } from "react-dom";
 import type { Appearance, MaterialKind, Rect, Shape } from "../protocol";
 import { createSpring, springSet, springTo, stepSpring, type Spring } from "../core/spring";
+import { contentBlur, setFilter } from "../motion/menu";
 import { ActionButton, GlassButton } from "./button";
 import type { GlassButtonProps } from "./button";
 import { mergeProps } from "./surface";
@@ -143,6 +144,9 @@ interface DialogContext {
   readonly registerTitle: () => () => void;
   readonly registerDescription: () => () => void;
   readonly trigger: React.RefObject<HTMLElement | null>;
+  /** A replacing popover carries the button face on top of the moving glass. */
+  readonly faceHost: HTMLDivElement | null;
+  readonly setFaceHost: (host: HTMLDivElement | null) => void;
 }
 
 const Context = createContext<DialogContext | null>(null);
@@ -181,6 +185,7 @@ export function GlassDialog({
   const [open, setOpen] = useControllable(openProp, defaultOpen, onOpenChange);
   const id = useId();
   const trigger = useRef<HTMLElement | null>(null);
+  const [faceHost, setFaceHost] = useState<HTMLDivElement | null>(null);
   const [titleCount, setTitleCount] = useState(0);
   const [descCount, setDescCount] = useState(0);
 
@@ -207,6 +212,8 @@ export function GlassDialog({
       registerTitle,
       registerDescription,
       trigger,
+      faceHost,
+      setFaceHost,
     }),
     [
       open,
@@ -218,6 +225,7 @@ export function GlassDialog({
       descCount,
       registerTitle,
       registerDescription,
+      faceHost,
     ],
   );
 
@@ -254,7 +262,18 @@ export function GlassDialogTrigger({ render, ref, onClick, ...props }: GlassDial
       children ?? (propsOf(render).children as ReactNode),
     );
   }
-  return <GlassButton {...props} {...own} ref={mergedRef} specular={false} />;
+  return (
+    <GlassButton
+      {...props}
+      {...own}
+      ref={mergedRef}
+      specular={false}
+      data-lg-face-proxied={dialog.faceHost ? "" : undefined}
+    >
+      {props.children}
+      {dialog.faceHost && createPortal(props.children, dialog.faceHost)}
+    </GlassButton>
+  );
 }
 
 export interface GlassDialogPopupProps extends Omit<ComponentPropsWithRef<"div">, "role"> {
@@ -389,7 +408,7 @@ function DialogPanel({
           ? ""
           : `translate3d(0,${dy.toFixed(2)}px,0) scale(${s.toFixed(4)})`;
         inner.style.opacity = a >= 0.998 ? "" : String(a);
-        inner.style.filter = blur > 0.05 ? `blur(${blur.toFixed(2)}px)` : "";
+        setFilter(inner, contentBlur(blur, a));
       } else {
         // A sheet travels beyond the canvas, so move the whole surface as in CSS fallback.
         node.style.transform = still
@@ -398,7 +417,7 @@ function DialogPanel({
         node.style.opacity = a >= 0.998 ? "" : String(a);
         if (inner.style.transform) inner.style.transform = "";
         if (inner.style.opacity) inner.style.opacity = "";
-        inner.style.filter = blur > 0.05 ? `blur(${blur.toFixed(2)}px)` : "";
+        setFilter(inner, contentBlur(blur, a));
       }
     };
 

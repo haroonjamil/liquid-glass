@@ -56,8 +56,10 @@ test("surfaces over the same backdrop are measured in one draw, one texel each",
     { scissor: [0, 0, 3, 1], offset: 0, boxes: 3 },
     { scissor: [3, 0, 2, 1], offset: 3, boxes: 2 },
   ]);
-  // The readback buffers were made once, not per readback.
-  expect(recording.named("bufferData")).toHaveLength(3);
+  // Buffers are created once at startup and orphaned on flush so Chromium keeps its async
+  // shadow-copy readback without warning about overwriting a fenced READ buffer.
+  expect(recording.named("createBuffer")).toHaveLength(3);
+  expect(recording.named("bufferData")).toHaveLength(1);
   const readings = meter.collect();
   expect(readings.map((reading) => [reading.id, Math.round(reading.luma * 255)])).toEqual([
     [1, 0],
@@ -66,6 +68,9 @@ test("surfaces over the same backdrop are measured in one draw, one texel each",
     [4, 3],
     [5, 4],
   ]);
+  meter.reset();
+  expect(meter.busy).toBe(false);
+  expect(meter.nextPollMs(4)).toBe(-1);
 });
 
 test("more surfaces than a readback holds are measured later, none dropped", () => {
@@ -126,4 +131,35 @@ test("nextPollMs waits out the readback gap instead of polling at 4 ms when only
   expect(meter.nextPollMs(4)).toBe(4);
   expect(meter.collect().map((reading) => reading.id)).toEqual([1]);
   expect(meter.nextPollMs(4)).toBe(-1);
+});
+
+test("measurements wait for the meter's program to link instead of holding the frame", () => {
+  const COMPLETION = 0x91b1;
+  let linked = false;
+  const recording = recordingGl({
+    getExtension: (name: never) =>
+      name === "KHR_parallel_shader_compile" ? { COMPLETION_STATUS_KHR: COMPLETION } : null,
+    getProgramParameter: (_program: never, name: never) => (name === COMPLETION ? linked : true),
+  });
+  const meter = new BackdropMeter(recording.gl);
+  const statusChecks = () =>
+    recording.named("getProgramParameter").filter((call) => call.args[1] !== COMPLETION);
+  meter.measure(1, {}, box(1), VIEW);
+  meter.flush();
+  // Nothing drawn, read back or waited for; the measurement is kept for later.
+  expect(recording.named("drawArrays")).toHaveLength(0);
+  expect(recording.named("readPixels")).toHaveLength(0);
+  expect(statusChecks()).toHaveLength(0);
+  expect(meter.busy).toBe(true);
+  expect(meter.nextPollMs(4)).toBe(4);
+  expect(meter.collect()).toEqual([]);
+
+  linked = true;
+  clock += 4;
+  // Measured as soon as it links (this stub's fence has always passed, so read back at once).
+  expect(meter.collect().map((reading) => reading.id)).toEqual([1]);
+  expect(statusChecks()).toHaveLength(1);
+  expect(recording.named("drawArrays")).toHaveLength(1);
+  expect(recording.named("readPixels")).toHaveLength(1);
+  meter.dispose();
 });

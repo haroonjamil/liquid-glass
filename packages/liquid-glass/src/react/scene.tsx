@@ -72,12 +72,14 @@ const loadEngine = (): Promise<Engine> =>
  */
 export const preloadGlassEngine = (): void => {
   if (typeof window === "undefined") return;
-  loadEngine()
-    .then(() => import("../render/client"))
-    .then((render) => render.warmRenderWorker())
-    .catch(() => {
-      // The scene loads it again when it mounts, and reports what fails.
-    });
+  // The initial load already warms a worker. A scene can adopt it before this promise
+  // resolves, in which case warming twice would compile a second, unused GL context.
+  const warm = loadedEngine
+    ? import("../render/client").then((render) => render.warmRenderWorker())
+    : loadEngine();
+  warm.catch(() => {
+    // The scene loads it again when it mounts, and reports what fails.
+  });
 };
 
 type SceneOptions = Parameters<Scene["configure"]>[0];
@@ -117,7 +119,6 @@ export function GlassScene({
 }: GlassSceneProps) {
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   const [loaded, setLoaded] = useState<{ scene: Scene; engine: Engine } | null>(null);
-  const [failed, setFailed] = useState(false);
   const mergedRef = useMergedRef<HTMLDivElement>(setRoot, ref);
   const options = { material, appearance, tintAmount, backdrop, telemetry, adaptive, specular };
   const latest = useRef(options);
@@ -154,14 +155,12 @@ export function GlassScene({
         (error: unknown) => {
           if (!live) return;
           console.error("liquid-glass: the engine failed to load", error);
-          setFailed(true);
         },
       );
     return () => {
       live = false;
       created?.destroy();
       setLoaded(null);
-      setFailed(false);
     };
   }, [root, captureRoot, captureClosest]);
 
@@ -175,7 +174,7 @@ export function GlassScene({
     scene.configure(next);
   }, [scene, material, appearance, tintAmount, backdrop, telemetry, adaptive, specular]);
 
-  const failedAppearance: Appearance | null = !failed
+  const fallbackAppearance: Appearance | null = scene
     ? null
     : appearance === "auto"
       ? typeof matchMedia === "function" && matchMedia("(prefers-color-scheme: dark)").matches
@@ -183,8 +182,8 @@ export function GlassScene({
         : "light"
       : appearance;
   const context = useMemo<SceneContextValue>(
-    () => ({ scene, engine: loaded?.engine ?? null, failed: failedAppearance, root }),
-    [scene, loaded, failedAppearance, root],
+    () => ({ scene, engine: loaded?.engine ?? null, fallback: fallbackAppearance, root }),
+    [scene, loaded, fallbackAppearance, root],
   );
 
   return (

@@ -1,10 +1,13 @@
 import type { BackdropReading } from "../protocol";
 import {
+  abortProgram,
   beginProgram,
+  completionQuery,
   createTarget,
   deleteTarget,
   finishProgram,
   type GL,
+  linkDone,
   type PendingProgram,
   type Target,
   uniforms,
@@ -33,6 +36,8 @@ const WIDTH = 64;
 const BUFFERS = 3;
 /** The least time between readbacks, ms. */
 const READBACK_GAP_MS = 120;
+/** While its program links, whether it has is asked at most this often, ms. */
+const LINK_POLL_MS = 4;
 
 interface Waiting {
   readonly backdrop: WebGLTexture;
@@ -46,9 +51,18 @@ interface Readback {
   ids: number[];
 }
 
+const UNIFORMS = ["uBackdrop", "uViewport", "uBoxes", "uOffset"] as const;
+
 export class BackdropMeter {
-  private readonly program: WebGLProgram;
-  private readonly u;
+  /**
+   * Null while the program links: measurements wait meanwhile (see `measure`), so the first frame
+   * never waits for the meter where links can be watched.
+   */
+  private program: WebGLProgram | null = null;
+  private u: Record<(typeof UNIFORMS)[number], WebGLUniformLocation | null> | null = null;
+  private linking: PendingProgram | null;
+  private readonly completion: number | null;
+  private linkPolledAt = -Infinity;
   private readonly target: Target;
   private readonly idle: Readback[] = [];
   private readonly pending: Readback[] = [];
@@ -71,18 +85,37 @@ export class BackdropMeter {
     private readonly gl: GL,
     pending?: PendingProgram,
   ) {
-    this.program = finishProgram(gl, pending ?? BackdropMeter.begin(gl));
-    this.u = uniforms(gl, this.program, ["uBackdrop", "uViewport", "uBoxes", "uOffset"] as const);
-    gl.useProgram(this.program);
-    gl.uniform1i(this.u.uBackdrop, 0);
+    this.linking = pending ?? BackdropMeter.begin(gl);
+    this.completion = completionQuery(gl);
     this.target = createTarget(gl, WIDTH, 1);
     for (let i = 0; i < BUFFERS; i += 1) {
       const buffer = gl.createBuffer();
-      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
-      gl.bufferData(gl.PIXEL_PACK_BUFFER, WIDTH * 4, gl.STREAM_READ);
       this.idle.push({ buffer, sync: null, ids: [] });
     }
-    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+  }
+
+  /**
+   * Whether the program has linked, taking it in once it has; never waits where links can be
+   * watched. Where they can't, the first measurement finishes the link.
+   */
+  private linked(): boolean {
+    if (this.program) return true;
+    const pending = this.linking;
+    if (!pending) return false;
+    if (this.completion !== null) {
+      const now = performance.now();
+      if (now - this.linkPolledAt < LINK_POLL_MS) return false;
+      this.linkPolledAt = now;
+      if (!linkDone(this.gl, pending, this.completion)) return false;
+    }
+    this.linking = null;
+    const gl = this.gl;
+    const program = finishProgram(gl, pending);
+    this.program = program;
+    this.u = uniforms(gl, program, UNIFORMS);
+    gl.useProgram(program);
+    gl.uniform1i(this.u.uBackdrop, 0);
+    return true;
   }
 
   /** Whether readbacks are waiting for the GPU. */
@@ -96,6 +129,7 @@ export class BackdropMeter {
    */
   nextPollMs(pollMs: number): number {
     if (this.pending.length > 0) return pollMs;
+    if (this.waiting.size > 0 && !this.program) return pollMs;
     if (this.waiting.size > 0 && this.idle.length > 0) {
       const remaining = READBACK_GAP_MS - (performance.now() - this.readAt);
       return Math.max(pollMs, Math.ceil(remaining));
@@ -115,7 +149,11 @@ export class BackdropMeter {
   ): void {
     if (box[2] - box[0] < 1 || box[3] - box[1] < 1) return;
     if (!this.gathering) {
-      if (performance.now() - this.readAt < READBACK_GAP_MS || this.idle.length === 0) {
+      if (
+        performance.now() - this.readAt < READBACK_GAP_MS ||
+        this.idle.length === 0 ||
+        !this.linked()
+      ) {
         this.waiting.set(id, { backdrop, box, viewport });
         return;
       }
@@ -154,6 +192,9 @@ export class BackdropMeter {
     this.draw();
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.target.framebuffer);
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, readback.buffer);
+    // Orphan storage before packing so Chromium keeps its async readback shadow copy without
+    // warning about overwriting a previously fenced READ buffer.
+    gl.bufferData(gl.PIXEL_PACK_BUFFER, WIDTH * 4, gl.STREAM_READ);
     // The whole row, read back whole: a partial read leaves the driver's readback copy unused.
     gl.readPixels(0, 0, WIDTH, 1, gl.RGBA, gl.UNSIGNED_BYTE, 0);
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
@@ -168,11 +209,18 @@ export class BackdropMeter {
   private draw(): void {
     const gl = this.gl;
     const queued = this.queued;
+    const program = this.program;
+    const u = this.u;
+    // Measurements are gathered only once the program has linked (see `measure`).
+    if (!program || !u) {
+      queued.length = 0;
+      return;
+    }
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.target.framebuffer);
     gl.viewport(0, 0, WIDTH, 1);
     gl.enable(gl.SCISSOR_TEST);
     gl.disable(gl.BLEND);
-    gl.useProgram(this.program);
+    gl.useProgram(program);
     gl.activeTexture(gl.TEXTURE0);
     for (let start = 0; start < queued.length;) {
       const first = queued[start]!;
@@ -198,9 +246,9 @@ export class BackdropMeter {
       }
       gl.scissor(start, 0, count, 1);
       gl.bindTexture(gl.TEXTURE_2D, first.backdrop);
-      gl.uniform2f(this.u.uViewport, first.viewport.width, first.viewport.height);
-      gl.uniform1i(this.u.uOffset, start);
-      gl.uniform4fv(this.u.uBoxes, this.boxes, 0, count * 4);
+      gl.uniform2f(u.uViewport, first.viewport.width, first.viewport.height);
+      gl.uniform1i(u.uOffset, start);
+      gl.uniform4fv(u.uBoxes, this.boxes, 0, count * 4);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       start = end;
     }
@@ -251,6 +299,20 @@ export class BackdropMeter {
     return readings;
   }
 
+  /** Clear queued and in-flight measurements when reusing the GL context for a new scene. */
+  reset(): void {
+    const gl = this.gl;
+    this.forget();
+    this.readAt = -Infinity;
+    for (const readback of this.pending) {
+      if (readback.sync) gl.deleteSync(readback.sync);
+      readback.sync = null;
+      readback.ids = [];
+      this.idle.push(readback);
+    }
+    this.pending.length = 0;
+  }
+
   dispose(): void {
     const gl = this.gl;
     for (const readback of [...this.idle, ...this.pending]) {
@@ -260,6 +322,9 @@ export class BackdropMeter {
     this.idle.length = 0;
     this.pending.length = 0;
     deleteTarget(gl, this.target);
-    gl.deleteProgram(this.program);
+    if (this.program) gl.deleteProgram(this.program);
+    abortProgram(gl, this.linking);
+    this.program = null;
+    this.linking = null;
   }
 }

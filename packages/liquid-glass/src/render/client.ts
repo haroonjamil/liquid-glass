@@ -3,6 +3,7 @@ import type {
   DisplayListPatch,
   FrameUpdate,
   PageMessage,
+  PreparedMotion,
   WorkerMessage,
 } from "../protocol";
 import type { Telemetry } from "../scene/telemetry";
@@ -16,17 +17,41 @@ const supported = (): boolean =>
   "transferControlToOffscreen" in HTMLCanvasElement.prototype;
 
 /**
- * A worker started before any scene needed it, so its GL context and shaders are ready by the
- * time the first scene arrives. It's kept with what it said before then: that it was ready, or
- * a failure to start.
+ * A worker started before any scene needed it (or recycled from a disposed scene), so its GL
+ * context and compiled shaders are ready by the time the next scene arrives.
  */
 let warm: {
   worker: Worker;
   desynchronized: boolean;
   ready: boolean;
+  epoch: number;
   failure: string | null;
   detach: () => void;
+  idleTimer?: ReturnType<typeof setTimeout>;
 } | null = null;
+
+/** How long a recycled worker waits for a new scene before freeing its WebGL2 context. */
+const RECYCLE_IDLE_MS = 15_000;
+/** A worker can silently stop before startup or between frames, e.g. after GPU loss. */
+const RESPONSE_TIMEOUT_MS = 15_000;
+let nextEpoch = 1;
+let unloadBound = false;
+
+function disposeWarm(): void {
+  if (!warm) return;
+  const target = warm;
+  warm = null;
+  if (target.idleTimer !== undefined) clearTimeout(target.idleTimer);
+  target.detach();
+  const msg: PageMessage = { type: "dispose" };
+  target.worker.postMessage(msg, []);
+}
+
+function bindUnload(): void {
+  if (unloadBound || typeof window === "undefined") return;
+  unloadBound = true;
+  window.addEventListener("pagehide", disposeWarm, { passive: true });
+}
 
 /** Marks, once per page, when the first renderer was ready to draw. */
 let readyMarked = false;
@@ -49,6 +74,7 @@ export function warmRenderWorker(): void {
     const worker = new RenderWorker({ name: "liquid-glass" });
     const onMessage = (event: MessageEvent<WorkerMessage>) => {
       if (event.data.type === "error") started.failure = event.data.message;
+      if (event.data.type === "lost") started.ready = false;
       if (event.data.type === "ready") {
         started.ready = true;
         markReady();
@@ -58,10 +84,12 @@ export function warmRenderWorker(): void {
       event.preventDefault();
       started.failure = event.message || "The glass worker failed to start";
     };
+    const epoch = nextEpoch++;
     const started = {
       worker,
       desynchronized,
       ready: false,
+      epoch,
       failure: null as string | null,
       detach: () => {
         worker.removeEventListener("message", onMessage);
@@ -71,9 +99,10 @@ export function warmRenderWorker(): void {
     worker.addEventListener("message", onMessage);
     worker.addEventListener("error", onError);
     // Counting starts once a client that wants it adopts the worker (see createRenderClient).
-    const start: PageMessage = { type: "start", desynchronized, telemetry: false };
+    const start: PageMessage = { type: "start", desynchronized, telemetry: false, epoch };
     worker.postMessage(start, []);
     warm = started;
+    bindUnload();
   } catch {
     // The render client tries again, and reports what fails.
   }
@@ -84,6 +113,8 @@ export interface RenderClient {
   detach(surface: number): void;
   display(patch: DisplayListPatch, transfer: Transferable[]): void;
   frame(frame: Omit<FrameUpdate, "type">): void;
+  /** Tell the worker what the scene's surfaces can show, to link its shaders ahead of use. */
+  prepare(motion: readonly PreparedMotion[]): void;
   /**
    * Frames posted and not yet presented; unbounded until the worker is ready. A frame posted
    * while it compiles would be drawn when it's done, showing the page as it was then.
@@ -101,8 +132,7 @@ export interface RenderClient {
  * presented so the pacer can keep at most a couple in flight.
  *
  * When the worker cannot draw (no OffscreenCanvas, no WebGL2 in workers, a shader that fails),
- * `onError` is called once and the client goes quiet: frames are dropped and nothing is ever
- * in flight, so the scene can show its fallback without stalling.
+ * `onError` is called once and the client stops accepting frames until the scene detaches it.
  */
 export function createRenderClient(options: {
   desynchronized: boolean;
@@ -110,6 +140,7 @@ export function createRenderClient(options: {
   onError(message: string): void;
   /** The worker can draw: frames posted from now on show the page as it is. */
   onReady(): void;
+  onLost(): void;
 }): RenderClient {
   const listeners = new Set<(sequence: number, at: number) => void>();
   const backdropListeners = new Set<(readings: readonly BackdropReading[]) => void>();
@@ -118,12 +149,15 @@ export function createRenderClient(options: {
   let worker: Worker | null = null;
   let failed = false;
   let ready = false;
+  let clientEpoch = 0;
   let unwatchTelemetry: (() => void) | null = null;
   let detachListeners: (() => void) | null = null;
+  let watchdog: ReturnType<typeof setTimeout> | undefined;
 
   const fail = (message: string) => {
     if (failed) return;
     failed = true;
+    clearTimeout(watchdog);
     pending.length = 0;
     detachListeners?.();
     detachListeners = null;
@@ -132,10 +166,20 @@ export function createRenderClient(options: {
     options.onError(message);
   };
 
+  const expectResponse = () => {
+    clearTimeout(watchdog);
+    watchdog = setTimeout(() => fail("The glass worker stopped responding"), RESPONSE_TIMEOUT_MS);
+  };
+
   const post = (message: PageMessage, transfer: Transferable[] = []) => {
     if (!worker || failed) return false;
-    worker.postMessage(message, transfer);
-    return true;
+    try {
+      worker.postMessage(message, transfer);
+      return true;
+    } catch (error) {
+      fail(error instanceof Error ? error.message : String(error));
+      return false;
+    }
   };
 
   if (!supported()) {
@@ -153,6 +197,7 @@ export function createRenderClient(options: {
       if (warm) {
         const candidate = warm;
         warm = null;
+        if (candidate.idleTimer !== undefined) clearTimeout(candidate.idleTimer);
         candidate.detach();
         if (candidate.desynchronized === options.desynchronized) adopted = candidate;
         else candidate.worker.terminate();
@@ -160,12 +205,17 @@ export function createRenderClient(options: {
       const created = adopted?.worker ?? new RenderWorker({ name: "liquid-glass" });
       worker = created;
       ready = adopted?.ready ?? false;
+      if (!ready) expectResponse();
+      clientEpoch = adopted ? adopted.epoch : nextEpoch++;
       if (adopted?.failure) queueMicrotask(() => fail(adopted.failure ?? ""));
       const onMessage = (event: MessageEvent<WorkerMessage>) => {
         const message = event.data;
+        if (message.epoch !== undefined && message.epoch !== clientEpoch) return;
         switch (message.type) {
           case "presented": {
             while (pending.length && (pending[0] ?? Infinity) <= message.sequence) pending.shift();
+            if (pending.length) expectResponse();
+            else clearTimeout(watchdog);
             // The worker stamps time on its own clock; bring it onto the page's.
             const at = message.at - performance.timeOrigin;
             for (const listener of listeners) listener(message.sequence, at);
@@ -180,7 +230,14 @@ export function createRenderClient(options: {
           case "error":
             fail(message.message);
             return;
+          case "lost":
+            ready = false;
+            pending.length = 0;
+            expectResponse();
+            options.onLost();
+            return;
           case "ready":
+            clearTimeout(watchdog);
             ready = true;
             markReady();
             options.onReady();
@@ -205,6 +262,7 @@ export function createRenderClient(options: {
           type: "start",
           desynchronized: options.desynchronized,
           telemetry: telemetry.workerWanted,
+          epoch: clientEpoch,
         });
       unwatchTelemetry = telemetry.watchWorkerWanted((enabled) =>
         post({ type: "telemetry", enabled }),
@@ -236,10 +294,18 @@ export function createRenderClient(options: {
       }
     },
     frame(frame) {
-      if (post({ type: "frame", ...frame })) pending.push(frame.sequence);
+      if (post({ type: "frame", ...frame })) {
+        if (!pending.length) expectResponse();
+        pending.push(frame.sequence);
+      }
+    },
+    prepare(motion) {
+      post({ type: "prepare", motion });
     },
     inFlight() {
-      return ready || failed ? pending.length : Number.POSITIVE_INFINITY;
+      // The scene handles errors in a microtask. A draw already queued before it
+      // must not start DOM capture on a browser missing OffscreenCanvas.
+      return ready && !failed ? pending.length : Number.POSITIVE_INFINITY;
     },
     onPresented(listener) {
       listeners.add(listener);
@@ -250,8 +316,9 @@ export function createRenderClient(options: {
       return () => backdropListeners.delete(listener);
     },
     dispose() {
+      clearTimeout(watchdog);
       const closing = worker;
-      post({ type: "dispose" });
+      const canRecycle = closing !== null && !failed && ready && warm === null;
       detachListeners?.();
       detachListeners = null;
       unwatchTelemetry?.();
@@ -261,8 +328,46 @@ export function createRenderClient(options: {
       pending.length = 0;
       listeners.clear();
       backdropListeners.clear();
-      // If the worker was mid-compile or wedged before processing "dispose", ensure it terminates.
-      if (closing && !ready) setTimeout(() => closing.terminate(), 2000);
+      if (canRecycle) {
+        const recycledEpoch = nextEpoch++;
+        const onMessage = (event: MessageEvent<WorkerMessage>) => {
+          if (event.data.epoch !== undefined && event.data.epoch !== recycledEpoch) return;
+          if (event.data.type === "error") pooled.failure = event.data.message;
+          if (event.data.type === "lost") pooled.ready = false;
+          if (event.data.type === "ready") pooled.ready = true;
+        };
+        const onError = (event: ErrorEvent) => {
+          event.preventDefault();
+          pooled.failure = event.message || "The glass worker failed";
+        };
+        const pooled: NonNullable<typeof warm> = {
+          worker: closing,
+          desynchronized: options.desynchronized,
+          ready: true,
+          epoch: recycledEpoch,
+          failure: null,
+          detach: () => {
+            closing.removeEventListener("message", onMessage);
+            closing.removeEventListener("error", onError);
+          },
+          idleTimer: setTimeout(() => {
+            if (warm === pooled) disposeWarm();
+          }, RECYCLE_IDLE_MS),
+        };
+        closing.addEventListener("message", onMessage);
+        closing.addEventListener("error", onError);
+        const resetMessage: PageMessage = { type: "reset", epoch: recycledEpoch };
+        closing.postMessage(resetMessage, []);
+        warm = pooled;
+        bindUnload();
+        return;
+      }
+      if (closing) {
+        const disposeMessage: PageMessage = { type: "dispose" };
+        closing.postMessage(disposeMessage, []);
+        // If the worker was mid-compile or wedged before processing "dispose", ensure it terminates.
+        if (!ready) setTimeout(() => closing.terminate(), 2000);
+      }
     },
   };
 }

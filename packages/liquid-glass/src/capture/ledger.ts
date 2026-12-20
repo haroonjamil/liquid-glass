@@ -28,13 +28,17 @@ export class Ledger {
     if (previous && !Number.isFinite(draft.order)) draft.order = previous.order;
     this.touched.set(draft.key, draft);
     if (draft.kind === "bitmap") this.store.acquire(draft.res);
-    this.structural = true;
+    if (!previous || !Number.isFinite(draft.order)) this.structural = true;
   }
 
   retire(draft: Draft): void {
     if (this.touched.get(draft.key) === draft) this.touched.delete(draft.key);
     this.retired.add(draft.key);
     if (draft.kind === "bitmap") this.released.push(draft.res);
+  }
+
+  /** Paint order may have changed (children, keys, or stacking attributes changed). */
+  markStructural(): void {
     this.structural = true;
   }
 

@@ -24,7 +24,10 @@ import {
   GlassSelectOption,
 } from "../src/react";
 
+import { GlassSwitch } from "../src/react";
+import * as engine from "../src/react/engine";
 import { morphScale } from "../src/react/group";
+import { SceneContext } from "../src/react/hooks";
 
 const reducedMotion = { matches: true };
 beforeAll(() => {
@@ -81,6 +84,38 @@ function pointer(el: Element, type: string, x = 0) {
     el.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x }));
   });
 }
+
+test("a switch tap toggles once, whenever its click arrives", () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "performance"] });
+  try {
+    render(
+      <SceneContext value={{ scene: null, engine, fallback: null, root: null }}>
+        <GlassSwitch />
+      </SceneContext>,
+    );
+    const control = get("[role=switch]");
+    const on = () => control.getAttribute("aria-checked") === "true";
+    let expected = false;
+    for (const late of [0, 5, 50, 300]) {
+      pointer(control, "pointerdown");
+      pointer(control, "pointerup");
+      expected = !expected;
+      expect(on()).toBe(expected);
+      // A touch's click comes in a later task, a mouse's in the same one.
+      if (late) vi.advanceTimersByTime(late);
+      click("[role=switch]");
+      expect(on()).toBe(expected);
+    }
+    // A drag has no click: one from the keyboard later on still toggles.
+    pointer(control, "pointerdown");
+    pointer(control, "pointerup");
+    vi.advanceTimersByTime(1000);
+    click("[role=switch]");
+    expect(on()).toBe(expected);
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 test("morph keeps the first tool usable and makes folded children inert", () => {
   const tools = (expanded: boolean) => (

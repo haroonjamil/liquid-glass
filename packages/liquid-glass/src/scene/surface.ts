@@ -114,6 +114,9 @@ export function opacityProduct(
 /** The placeholder canvas a surface is drawn into: first child, behind the surface's content. */
 export function createSurfaceCanvas(element: HTMLElement): HTMLCanvasElement {
   const canvas = element.ownerDocument.createElement("canvas");
+  // Avoid a default 300×150 box before placement. The first worker copy resizes
+  // this placeholder, which lets the page tell when that copy has reached it.
+  canvas.width = canvas.height = 1;
   canvas.setAttribute("data-lg-canvas", "");
   canvas.setAttribute("aria-hidden", "true");
   canvas.setAttribute("data-lg-ignore", "");

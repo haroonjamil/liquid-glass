@@ -67,6 +67,31 @@ export function GlassCallout({
   children,
   ...rest
 }: GlassCalloutProps) {
+  const { merged, surface } = useCalloutSurface({
+    pointAt,
+    radius,
+    material,
+    tint,
+    appearance,
+    adaptive,
+    ref,
+  });
+  return (
+    <div {...rest} ref={merged}>
+      <SurfaceContext value={surface}>{children}</SurfaceContext>
+    </div>
+  );
+}
+
+export function useCalloutSurface({
+  pointAt,
+  radius = 22,
+  material,
+  tint,
+  appearance,
+  adaptive,
+  ref,
+}: GlassCalloutProps) {
   const {
     ref: surfaceRef,
     element,
@@ -87,8 +112,10 @@ export function GlassCallout({
   // Both parts share a field so the rim runs continuously around the tip. The tip is placed again
   // each frame the layout may have moved, so it follows the panel as it moves, flips and scales
   // in; otherwise it stays where it is.
+  // Without a tip the default surface body suffices. A replacing popover
+  // can then drive its own shapes without a second, stationary rectangle.
   useSurfaceMotion(
-    surface,
+    pointAt ? surface : null,
     "callout",
     (_now, _dt, s) => {
       const { width: w, height: h } = s.size;
@@ -118,9 +145,5 @@ export function GlassCallout({
     { anchor: pointAt },
   );
 
-  return (
-    <div {...rest} ref={merged}>
-      <SurfaceContext value={surface}>{children}</SurfaceContext>
-    </div>
-  );
+  return { merged, surface };
 }

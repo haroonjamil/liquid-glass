@@ -23,6 +23,7 @@ const shape: Required<Shape> = {
   taperMerge: true,
   tint: [1, 0.5, 0.25, 0.1],
   stretchLabels: true,
+  tabLens: true,
   selectionColor: [0, 0.57, 1, 1],
   light: 0.2,
 };

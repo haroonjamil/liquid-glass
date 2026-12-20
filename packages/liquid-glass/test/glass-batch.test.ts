@@ -1,6 +1,14 @@
 import { expect, test } from "vite-plus/test";
 import type { Material, Shape, SurfaceFrame } from "../src/protocol";
-import { arrangeShapes, GlassPass, readBounds, type GlassDraw } from "../src/render/glass";
+import {
+  arrangeShapes,
+  GlassPass,
+  GlassVariant,
+  readBounds,
+  variantOf,
+  warmOrder,
+  type GlassDraw,
+} from "../src/render/glass";
 import { recordingGl } from "./gl-stub";
 
 const material: Material = {
@@ -100,7 +108,7 @@ test("a batch of glass sets shared state once and uploads only the shapes drawn"
   const page = {};
   glass.beginBatch();
   glass.draw(draw([shape(0, [1, 0, 0, 0.5])], page));
-  glass.draw(draw([shape(0), shape(50)], page));
+  glass.draw(draw([shape(50)], page));
   glass.draw(draw([shape(10)], page));
   glass.endBatch();
   expect(samplers()).toEqual([]);
@@ -114,12 +122,23 @@ test("a batch of glass sets shared state once and uploads only the shapes drawn"
   const tints = recording
     .named("uniform4fv")
     .filter((call) => recording.uniformName(call.args[0]) === "uShapeTint");
-  expect(tints.map((call) => call.args[3])).toEqual([4, 8, 4]);
+  expect(tints.map((call) => call.args[3])).toEqual([4, 4, 4]);
   // A shape without a tint after one with: its slot is cleared, not left as it was.
   const last = tints.at(-1)?.args[1] as Float32Array;
   expect(Array.from(last.subarray(0, 4))).toEqual([0, 0, 0, 0]);
   // The batch leaves blending off, as a single draw does.
   expect(recording.named("disable").at(-1)?.args).toEqual([recording.gl.BLEND]);
+
+  // Multi-body draws also batch together and upload only their shape count.
+  recording.calls.length = 0;
+  glass.beginBatch();
+  glass.draw(draw([shape(0), shape(50)], page));
+  glass.draw(draw([shape(0), shape(30), shape(60)], page));
+  glass.endBatch();
+  const multiTints = recording
+    .named("uniform4fv")
+    .filter((call) => recording.uniformName(call.args[0]) === "uShapeTint");
+  expect(multiTints.map((call) => call.args[3])).toEqual([8, 12]);
 });
 
 test("a batch sets a material once for surfaces whose materials are equal copies", () => {
@@ -160,20 +179,266 @@ test("draws outside a batch set everything each time", () => {
   expect(recording.named("bindTexture")).toHaveLength(6);
 });
 
-test("extended glass starts linking upfront without blocking startup LINK_STATUS, and cleans up on dispose", () => {
-  const recording = recordingGl();
+/**
+ * A driver with `KHR_parallel_shader_compile`: links finish only when the test says so, and
+ * programs are known by the variant their fragment shader defines.
+ */
+function parallelGl(options: { failing?: string } = {}) {
+  const COMPLETION = 0x91b1;
+  const sources = new Map<object, string>();
+  const variants = new Map<object, string>();
+  const done = new Set<string>();
+  const recording = recordingGl({
+    getExtension: (name: never) =>
+      name === "KHR_parallel_shader_compile" ? { COMPLETION_STATUS_KHR: COMPLETION } : null,
+    shaderSource: (shader: never, source: never) => {
+      sources.set(shader, source);
+    },
+    attachShader: (program: never, shader: never) => {
+      const define = /#define (GLASS_\w+)/.exec(sources.get(shader) ?? "")?.[1];
+      if (define) variants.set(program, define);
+    },
+    getProgramParameter: (program: never, name: never) => {
+      const variant = variants.get(program) ?? "";
+      if (name === COMPLETION) return variant === "GLASS_SINGLE" || done.has(variant);
+      return variant !== options.failing;
+    },
+  });
+  const statusChecks = () =>
+    recording.named("getProgramParameter").filter((call) => call.args[1] !== COMPLETION);
+  const linked = () =>
+    recording.named("linkProgram").map((call) => variants.get(call.args[0] as object));
+  const used = () =>
+    recording.named("useProgram").map((call) => variants.get(call.args[0] as object));
+  return { recording, done, statusChecks, linked, used };
+}
+
+test("startup links only the single-body variant; the rest link in the background after it", () => {
+  const { recording, done, statusChecks, linked } = parallelGl();
   const pending = GlassPass.begin(recording.gl);
-  // Both shaders were kicked off via linkProgram before any LINK_STATUS query.
+  // Startup kicks off only the lightweight single-body shader without stalling on LINK_STATUS.
+  expect(linked()).toEqual(["GLASS_SINGLE"]);
+  expect(statusChecks()).toHaveLength(0);
+  const glass = new GlassPass(recording.gl, pending);
+  expect(statusChecks()).toHaveLength(1);
+
+  // A menu's morph (several bodies) links first, then a settled menu's highlight, then the
+  // general variant. Nothing waits for any of them.
+  const order = warmOrder([]);
+  expect(glass.warmNext(order)).toBe(true);
+  expect(linked()).toEqual(["GLASS_SINGLE", "GLASS_MULTI"]);
+  expect(glass.settle()).toBe(true);
+  expect(glass.isLinked(GlassVariant.Multi)).toBe(false);
+  expect(statusChecks()).toHaveLength(1);
+
+  done.add("GLASS_MULTI");
+  expect(glass.settle()).toBe(false);
+  expect(glass.isLinked(GlassVariant.Multi)).toBe(true);
+  expect(statusChecks()).toHaveLength(2);
+
+  // The first open draws with the linked program: no new link, no wait.
+  glass.draw(draw([shape(0), shape(50)], {}));
+  expect(linked()).toHaveLength(2);
+  expect(statusChecks()).toHaveLength(2);
+
+  expect(glass.warmNext(order)).toBe(true);
+  expect(glass.warmNext(order)).toBe(true);
+  expect(linked()).toEqual(["GLASS_SINGLE", "GLASS_MULTI", "GLASS_PILLS", "GLASS_EXTENDED"]);
+  // Everything asked for has started.
+  expect(glass.warmNext(order)).toBe(false);
+
+  // Disposing releases the programs still linking and their shaders.
+  recording.calls.length = 0;
+  glass.dispose();
+  expect(recording.named("deleteProgram")).toHaveLength(4);
+  expect(recording.named("deleteShader")).toHaveLength(4);
+});
+
+test("a set whose variant is still linking draws with the general variant instead of waiting", () => {
+  const { recording, done, statusChecks, used } = parallelGl();
+  const glass = new GlassPass(recording.gl);
+  glass.warmNext([GlassVariant.Extended]);
+  done.add("GLASS_EXTENDED");
+  glass.settle();
+  recording.calls.length = 0;
+
+  const pill: Shape = { ...shape(0), role: "pill" };
+  const job = draw([shape(0), pill], {});
+  glass.prepare(job.set);
+  glass.draw(job);
+  // `Pills` started linking; the frame drew with `Extended` and checked no link status.
+  expect(statusChecks()).toHaveLength(0);
+  expect(used().at(-1)).toBe("GLASS_EXTENDED");
+
+  done.add("GLASS_PILLS");
+  glass.draw(job);
+  expect(statusChecks()).toHaveLength(1);
+  expect(used().at(-1)).toBe("GLASS_PILLS");
+  glass.dispose();
+});
+
+test("a variant that fails to link ahead of use fails only the frame that draws with it", () => {
+  const { recording, done } = parallelGl({ failing: "GLASS_MULTI" });
+  const glass = new GlassPass(recording.gl);
+  glass.warmNext([GlassVariant.Multi]);
+  done.add("GLASS_MULTI");
+  expect(() => glass.settle()).not.toThrow();
+  // It isn't started again, and the scene draws on while it doesn't need it.
+  expect(glass.warmNext([GlassVariant.Multi])).toBe(false);
+  expect(() => glass.draw(draw([shape(0)], {}))).not.toThrow();
+  expect(() => glass.draw(draw([shape(0), shape(50)], {}))).toThrow(/did not link/);
+  glass.dispose();
+});
+
+test("where links can't be watched, each warm step links one variant to the end", () => {
+  const recording = recordingGl();
+  const glass = new GlassPass(recording.gl);
+  recording.calls.length = 0;
+  const order = warmOrder(["lens"]);
+  // Bar and Pills share the compact program there.
+  expect(glass.warmNext(order)).toBe(true);
+  expect(recording.named("linkProgram")).toHaveLength(1);
+  expect(recording.named("getProgramParameter")).toHaveLength(1);
+  expect(glass.isLinked(GlassVariant.Bar)).toBe(true);
+  expect(glass.isLinked(GlassVariant.Pills)).toBe(true);
+  expect(glass.warmNext(order)).toBe(true);
+  expect(glass.isLinked(GlassVariant.TabDispersion)).toBe(true);
+  expect(glass.warmNext(order)).toBe(true);
+  expect(glass.isLinked(GlassVariant.Multi)).toBe(true);
+  expect(glass.warmNext(order)).toBe(true);
+  expect(glass.warmNext(order)).toBe(false);
+  expect(recording.named("linkProgram")).toHaveLength(4);
+  glass.dispose();
+});
+
+test("warm order puts what mounted controls show first, then menus and the general variant", () => {
+  expect(warmOrder([])).toEqual([GlassVariant.Multi, GlassVariant.Pills, GlassVariant.Extended]);
+  expect(warmOrder(["thumb"])).toEqual([
+    GlassVariant.Switch,
+    GlassVariant.Slider,
+    GlassVariant.Multi,
+    GlassVariant.Pills,
+    GlassVariant.Extended,
+  ]);
+  expect(warmOrder(["lens", "thumb"])).toEqual([
+    GlassVariant.Bar,
+    GlassVariant.Pills,
+    GlassVariant.TabDispersion,
+    GlassVariant.Switch,
+    GlassVariant.Slider,
+    GlassVariant.Multi,
+    GlassVariant.Extended,
+  ]);
+});
+
+test("synchronous drivers reuse the resting bar program on first drag", () => {
+  const recording = recordingGl();
+  const glass = new GlassPass(recording.gl);
+  recording.calls.length = 0;
+  const body = shape(0);
+  const pill: Shape = { ...shape(5), role: "pill" };
+  const lens: Shape = { ...shape(10), role: "lens" };
+  for (const shapes of [
+    [body, pill],
+    [body, lens, pill],
+    [body, lens],
+  ]) {
+    const job = draw(shapes, {});
+    glass.prepare(job.set);
+    glass.draw(job);
+  }
+  expect(recording.named("linkProgram")).toHaveLength(1);
+  glass.dispose();
+});
+
+test("only lifted tabs resolve dispersion and share one scratch texture across draws", () => {
+  const recording = recordingGl();
+  const glass = new GlassPass(recording.gl);
+  const lens: Shape = { ...shape(10), role: "lens", lift: 1 };
+  const tab = { ...lens, tabLens: true };
+  glass.beginBatch();
+  for (const selection of [tab, tab, { ...tab, lift: 0 }, lens]) {
+    glass.draw({ ...draw([shape(0), selection], {}), fragToLocal: [1, -1, 0, 40] });
+  }
+  glass.endBatch();
+  const kinds = recording
+    .named("uniform1i")
+    .filter((call) => recording.uniformName(call.args[0]) === "uLensKind")
+    .map((call) => call.args[1]);
+  expect(kinds).toEqual([3, 0]);
+  // Two passes per lifted tab, one each for the resting tab and segmented lens.
+  expect(recording.named("drawArrays")).toHaveLength(6);
+  expect(recording.named("texStorage2D")).toHaveLength(1);
+  expect(recording.named("readPixels")).toHaveLength(0);
+  expect(recording.named("createFramebuffer")).toHaveLength(1);
+  glass.dispose();
+  expect(recording.named("deleteFramebuffer")).toHaveLength(1);
+});
+
+test("a clipped tab samples across tile boundaries and applies opacity only on resolve", () => {
+  const recording = recordingGl();
+  const glass = new GlassPass(recording.gl);
+  const tab: Shape = { ...shape(10), role: "lens", lift: 1, tabLens: true };
+  const job = draw([shape(0), tab], {});
+  glass.draw({
+    ...job,
+    scissor: [30, 10, 60, 35],
+    fragToLocal: [1, -1, 0, 40],
+    opacity: 0.6,
+    blend: true,
+  });
+  const values = (method: string, uniform: string) =>
+    recording
+      .named(method)
+      .filter((call) => recording.uniformName(call.args[0]) === uniform)
+      .map((call) => call.args.slice(1));
+  // The lens ends at x=50. Only the other three edges need four extra pixels.
+  expect(values("uniform2f", "uOrigin")).toEqual([[26, 6]]);
+  expect(values("uniform4f", "uFragToLocal")).toEqual([
+    [1, -1, 26, 34],
+    [1, -1, 0, 40],
+  ]);
+  expect(values("uniform1f", "uOpacity")).toEqual([[1], [0.6]]);
+  expect(recording.named("scissor").map((call) => call.args)).toEqual([
+    [0, 0, 34, 33],
+    [30, 10, 30, 25],
+  ]);
+  // A tile missing the lens entirely needs just the base draw.
+  glass.draw({ ...job, scissor: [65, 0, 100, 40], fragToLocal: [1, 1, 0, 0] });
+  expect(recording.named("drawArrays")).toHaveLength(3);
+  glass.dispose();
+});
+
+test("first-frame variants start linking together and are reused on draw", () => {
+  const recording = recordingGl();
+  const glass = new GlassPass(recording.gl);
+  recording.calls.length = 0;
+  const slider = draw([{ ...shape(0), role: "slider" }], {});
+  const thumb = draw([{ ...shape(0), role: "thumb" }], {});
+  for (const job of [slider, thumb, slider]) glass.prepare(job.set);
   expect(recording.named("linkProgram")).toHaveLength(2);
   expect(recording.named("getProgramParameter")).toHaveLength(0);
-
-  const glass = new GlassPass(recording.gl, pending);
-  // Startup only validates the body program; the extended variant waits until first use.
-  expect(recording.named("getProgramParameter")).toHaveLength(1);
+  glass.draw(slider);
+  glass.draw(thumb);
+  expect(recording.named("linkProgram")).toHaveLength(2);
+  expect(recording.named("getProgramParameter")).toHaveLength(2);
   glass.dispose();
-  // Disposing before any extended draw still releases the pending program and its shaders.
-  expect(recording.named("deleteProgram")).toHaveLength(2);
-  expect(recording.named("deleteShader")).toHaveLength(4);
+});
+
+test("variantOf selects the smallest specialized shader for every shape composition", () => {
+  const page = {};
+  const body = shape(0);
+  const pill: Shape = { ...shape(0), role: "pill" };
+  const lens: Shape = { ...shape(0), role: "lens" };
+  const slider: Shape = { ...shape(0), role: "slider" };
+  const thumb: Shape = { ...shape(0), role: "thumb" };
+  expect(variantOf(draw([body], page).set)).toBe(GlassVariant.Single);
+  expect(variantOf(draw([body, pill], page).set)).toBe(GlassVariant.Pills);
+  expect(variantOf(draw([slider], page).set)).toBe(GlassVariant.Slider);
+  expect(variantOf(draw([thumb], page).set)).toBe(GlassVariant.Switch);
+  expect(variantOf(draw([body, lens, pill], page).set)).toBe(GlassVariant.Bar);
+  expect(variantOf(draw([body, shape(50)], page).set)).toBe(GlassVariant.Multi);
+  expect(variantOf(draw([body, shape(50), lens], page).set)).toBe(GlassVariant.Extended);
 });
 
 test("selection ink and label coordinates follow the bar without leaking into other draws", () => {

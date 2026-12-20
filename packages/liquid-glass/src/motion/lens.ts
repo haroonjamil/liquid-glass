@@ -21,7 +21,8 @@ import {
   segmentedLens,
   segmentedSquashAcross,
   stretch,
-  deform,
+  tabDrag,
+  tabTap,
   tabSquashAcross,
   tunedHz,
 } from "./constants";
@@ -93,6 +94,8 @@ interface State {
     readonly light: PressLight;
   };
   readonly deform: Deform;
+  /** Signed momentum carried from the lifted tab into the resting pill. */
+  readonly landing: Spring;
   /** The segment under a hovering pointer, and its pill's opacity and centre along the bar. */
   readonly hover: { index: number | null; readonly alpha: Spring; readonly x: Spring };
   /** When the last press began, ms. */
@@ -214,6 +217,7 @@ export function createLensMachine(
       light: createPressLight(),
     },
     deform: createDeform(),
+    landing: createSpring(),
     hover: { index: null, alpha: createSpring(0), x: createSpring(centre(selected)) },
     pressedAt: 0,
     liftHoldUntil: null,
@@ -224,6 +228,41 @@ export function createLensMachine(
   const releaseLift = () => {
     state.liftHoldUntil = null;
     liftRelease(state.lift, springs.lift);
+  };
+
+  const stepLanding = (speed: number, dt: number) => {
+    const { landing } = state;
+    const { lag, spring } = config.landing;
+    // Never clamp to a moving target. Doing so would discard momentum
+    // whenever a frame happens to straddle the falling velocity curve.
+    if (speed !== 0 || landing.target !== 0) springTo(landing, speed * lag, spring);
+    if (!landing.active) return;
+    const previous = landing.value;
+    stepSpring(landing, dt);
+    if (speed !== 0) return;
+    const crossed = previous * landing.value < 0;
+    const settled = Math.abs(landing.value) < 0.005 && Math.abs(landing.velocity) < 0.1;
+    if (crossed || settled) springSet(landing, 0);
+  };
+
+  const stepTab = (dt: number, at: number) => {
+    if (state.liftHoldUntil !== null && at + dt * 1000 >= state.liftHoldUntil) {
+      const rise = Math.max(0, (state.liftHoldUntil - at) / 1000);
+      stepLift(state.lift, rise, config.lift);
+      releaseLift();
+      stepLift(state.lift, dt - rise, config.lift);
+    } else stepLift(state.lift, dt, config.lift);
+    stepSpring(state.x, dt);
+    const speed = state.lift.value.value > 0 ? state.x.velocity : 0;
+    stepLanding(speed, dt);
+    // Once the glass is gone, only the pill's landing remains visible.
+    if (state.lift.phase === "resting") {
+      state.deform.stretch = state.deform.rate = state.deform.pace = 0;
+      return;
+    }
+    const held = state.touch.phase === "pressed" && at >= state.pressedAt + minLiftMs;
+    const tap = state.x.params === config.tap && !held;
+    stepDeform(state.deform, speed, tap ? tabTap : tabDrag, dt);
   };
 
   /** The bar follows the finger outside its edges. */
@@ -373,6 +412,7 @@ export function createLensMachine(
       if (!animate || reduced()) {
         state.selected = index;
         springSet(state.x, centre(index));
+        springSet(state.landing, 0);
         return;
       }
       if (index === state.selected && state.x.target === centre(index)) return;
@@ -386,26 +426,27 @@ export function createLensMachine(
         state.lift.phase = "resting";
         springSet(state.lift.value, 0);
         springSet(state.x, state.x.target);
+        springSet(state.landing, 0);
         springSet(state.bar.grow, 0);
         springSet(state.bar.pull.x, 0);
         springSet(state.bar.pull.y, 0);
         state.deform.stretch = state.deform.rate = state.deform.pace = 0;
       }
-      if (state.liftHoldUntil !== null && now >= state.liftHoldUntil) releaseLift();
-      stepLift(state.lift, dt, springs.lift);
-      const lift = clamp(state.lift.value.value, 0, 1);
+      if (quiet) {
+        if (state.liftHoldUntil !== null && now >= state.liftHoldUntil) releaseLift();
+        stepLift(state.lift, dt, springs.lift);
+      }
       // Resolve the travel and deformation together at up to 1/120 s per step.
       // A missed frame must not turn a braking impulse into a large shape jump.
       for (let left = Math.min(dt, 0.1); left > 0; left -= 1 / tunedHz) {
         const h = Math.min(left, 1 / tunedHz);
-        stepSpring(state.x, h);
-        stepDeform(
-          state.deform,
-          lift > 0 ? state.x.velocity : 0,
-          quiet ? segmentedDeform : deform,
-          h,
-        );
+        if (quiet) {
+          stepSpring(state.x, h);
+          const speed = state.lift.value.value > 0 ? state.x.velocity : 0;
+          stepDeform(state.deform, speed, segmentedDeform, h);
+        } else stepTab(h, now - left * 1000);
       }
+      const lift = clamp(state.lift.value.value, 0, 1);
       if (state.touch.phase === "settling" && !state.x.active) state.touch = { phase: "idle" };
       stepLight(state.bar.light, dt);
       stepHover(dt);
@@ -418,7 +459,7 @@ export function createLensMachine(
       const height = face.height * (1 + 2 * outsetAcross * lift);
       // Crossfade early in the lift. The outgoing pill shares the lens centre and
       // its expanding contour, so there is no second, smaller outline inside it.
-      const lensAlpha = clamp(lift / 0.32, 0, 1);
+      const lensAlpha = clamp((lift - (quiet ? 0 : 0.1)) / 0.32, 0, 1);
       const pillAlpha = clamp(1 - lift / 0.55, 0, 1);
 
       stepSpring(state.bar.grow, dt);
@@ -442,11 +483,15 @@ export function createLensMachine(
       // Use the same mapping as the label texture, even while the bar is
       // rebounding. Only the extra pull beyond press growth strains the lens.
       const edge = quiet ? state.bar.pull.x.value : 0;
+      const { maxOffset, compress } = config.landing;
+      const limit = Math.min(maxOffset, face.width * 0.1, face.height * 0.16);
+      const offset = clamp(state.landing.value, -limit, limit) * (1 - lift);
+      const squash = Math.abs(offset);
       const selection = fromBox({
-        x: shown.x + (x - barCx) * sx + edge / 2,
+        x: shown.x + (x - barCx + offset) * sx + edge / 2,
         y: shown.y + (face.y - barCy) * sy,
-        width: width * (1 + stretchAlong) * (sx / growX) + Math.abs(edge),
-        height: height * (1 - squeeze * stretchAlong) * (sy / growY),
+        width: (width * (1 + stretchAlong) - squash * compress) * (sx / growX) + Math.abs(edge),
+        height: (height * (1 - squeeze * stretchAlong) + squash) * (sy / growY),
       });
       const hoverX = state.hover.x.value;
       const hoverFace = faceAt(hoverX);
@@ -463,6 +508,7 @@ export function createLensMachine(
         state.bar.grow.active ||
         liftMoving(state.lift) ||
         state.x.active ||
+        state.landing.active ||
         lightMoving(state.bar.light) ||
         deformMoving(state.deform) ||
         state.liftHoldUntil !== null ||
@@ -493,7 +539,13 @@ export function createLensMachine(
  */
 export function lensShapes(
   frame: LensFrame,
-  radius: { bar: RadiusSpec; segment: RadiusSpec | null; restBar: Rect; selectionColor?: Rgba },
+  radius: {
+    bar: RadiusSpec;
+    segment: RadiusSpec | null;
+    restBar: Rect;
+    selectionColor?: Rgba;
+    tabBar?: boolean;
+  },
 ): Shape[] {
   // Numeric corners scale with the bar's growth so its shape is kept; capsules stay capsules.
   const barRadii =
@@ -534,6 +586,7 @@ export function lensShapes(
         alpha: frame.lensAlpha,
         lift: frame.lift,
         magnify: frame.magnify,
+        tabLens: radius.tabBar,
       }),
     );
   return shapes;
@@ -564,7 +617,7 @@ export function lensRoom(
   const bar = layout.bar;
   const floating = profile === "tabBar";
   const { outsetAcross, outsetAlong } = floating ? config : segmentedLens;
-  const deformation = floating ? deform : segmentedDeform;
+  const deformation = floating ? tabDrag : segmentedDeform;
   const squashAcross = floating ? tabSquashAcross : segmentedSquashAcross;
   const lens = pill * (1 + 2 * outsetAcross);
   const tallest = lens * (1 - squashAcross * deformation.narrowest);

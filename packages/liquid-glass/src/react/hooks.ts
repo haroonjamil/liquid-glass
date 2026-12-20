@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -23,10 +24,9 @@ export interface SceneContextValue {
   /** The loaded engine, set together with `scene`. */
   readonly engine: Engine | null;
   /**
-   * The scene's appearance once the engine failed to load, else null. Surfaces then fall back
-   * to CSS, as they do when the renderer fails.
+   * CSS appearance while the engine is loading or if its import failed.
    */
-  readonly failed: Appearance | null;
+  readonly fallback: Appearance | null;
   /** The scene's root element, where popups render over the page. */
   readonly root: HTMLElement | null;
 }
@@ -62,6 +62,30 @@ export function capturePointer(element: Element, pointerId: number): void {
   } catch {
     // Pointer may have already ended or been synthetic.
   }
+}
+
+/** A touch's click follows its release in a later task: how long it may take, ms. */
+const CLICK_WAIT_MS = 500;
+
+/**
+ * Tells the click that ends a pointer press, which the release already acted on, from a
+ * keyboard or assistive one. `mark` it on release; `consume` is then true for one click.
+ */
+export function useClickGuard(): { mark(): void; consume(): boolean } {
+  const releasedAt = useRef(-Infinity);
+  return useMemo(
+    () => ({
+      mark() {
+        releasedAt.current = performance.now();
+      },
+      consume() {
+        const follows = performance.now() - releasedAt.current < CLICK_WAIT_MS;
+        releasedAt.current = -Infinity;
+        return follows;
+      },
+    }),
+    [],
+  );
 }
 
 let motionQuery: MediaQueryList | null | undefined;
@@ -105,7 +129,7 @@ export function useGlassSurface(options: SurfaceOptions): {
 } {
   const context = useContext(SceneContext);
   const scene = context?.scene ?? null;
-  const failed = context?.failed ?? null;
+  const fallback = context?.fallback ?? null;
   // Inside a `GlassGroup`, the group draws this glass: it joins the group instead of the scene.
   const group = useContext(GroupContext);
   const [element, setElement] = useState<HTMLElement | null>(null);
@@ -148,18 +172,19 @@ export function useGlassSurface(options: SurfaceOptions): {
     appearance,
     adaptive,
     specular,
+    steady,
   } = options;
 
   // Without an engine there is no scene to mark the fallback, so mark it here.
   useIsomorphicLayoutEffect(() => {
-    if (!failed || !element) return;
+    if (!fallback || !element || body === false) return;
     element.setAttribute("data-lg-fallback", "");
-    element.setAttribute("data-lg-appearance", appearance ?? failed);
+    element.setAttribute("data-lg-appearance", appearance ?? fallback);
     return () => {
       element.removeAttribute("data-lg-fallback");
       element.removeAttribute("data-lg-appearance");
     };
-  }, [failed, element, appearance]);
+  }, [fallback, element, appearance, body]);
 
   const radiusKey = radiusKeyOf(radius);
   useIsomorphicLayoutEffect(() => {
@@ -185,6 +210,7 @@ export function useGlassSurface(options: SurfaceOptions): {
     appearance,
     adaptive,
     specular,
+    steady,
   ]);
 
   const ref = useCallback((node: HTMLElement | null) => setElement(node), []);
@@ -209,6 +235,7 @@ const optionKeys = [
   "appearance",
   "adaptive",
   "specular",
+  "steady",
 ] as const;
 
 /** Whether updating a surface made with `a` to `b` would change nothing. */

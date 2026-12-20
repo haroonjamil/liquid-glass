@@ -14,6 +14,7 @@ import {
   fitFace,
   pointIn,
   prefersReducedMotion,
+  useClickGuard,
   useControllable,
   useDragPad,
   useGlassEngine,
@@ -111,7 +112,7 @@ export function GlassSwitch({
     [engine],
   );
   const pointer = useRef<number | null>(null);
-  const clickHandled = useRef(false);
+  const clickGuard = useClickGuard();
   const applied = useRef({ offset: NaN, face: NaN, on: checked });
 
   // At rest the thumb sleeps; input, layout and new props wake it.
@@ -216,10 +217,7 @@ export function GlassSwitch({
       // Controlled switches can decline a change. Follow the prop until it updates.
       if (checkedProp !== undefined) machine.setChecked(checkedProp);
     }
-    clickHandled.current = true;
-    setTimeout(() => {
-      clickHandled.current = false;
-    }, 0);
+    clickGuard.mark();
     wake();
   };
 
@@ -251,10 +249,7 @@ export function GlassSwitch({
         data-lg-on={checked || undefined}
         onClick={chain((event: MouseEvent<HTMLButtonElement>) => {
           // A pointer press already decided; keyboard and assistive clicks toggle here.
-          if (clickHandled.current) {
-            clickHandled.current = false;
-            return;
-          }
+          if (clickGuard.consume()) return;
           if (!event.defaultPrevented) setChecked(!checked);
         }, onClick)}
         onPointerDown={chain((event: PointerEvent<HTMLButtonElement>) => {

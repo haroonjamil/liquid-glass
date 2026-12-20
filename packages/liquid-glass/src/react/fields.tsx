@@ -10,6 +10,7 @@ import {
 } from "./hooks";
 import { createSpring, springSet, springTo, stepSpring } from "../core/spring";
 import { GlassSurface, type GlassSurfaceOwnProps } from "./surface";
+import { fitSearchRing } from "./search-ring";
 
 interface Common extends Pick<
   GlassSurfaceOwnProps,
@@ -30,6 +31,8 @@ interface FieldProps extends Common {
 
 export interface GlassSearchFieldProps extends FieldProps {
   expandable?: boolean;
+  /** Show a focus ring with a softer outer edge around the search field. @default true */
+  focusRing?: boolean;
 }
 
 export interface GlassComposerProps extends FieldProps {
@@ -64,9 +67,10 @@ function SymbolIcon({ path }: { path: string }) {
 const cross = "M6 6l12 12M6 18 18 6";
 
 // Keep the canvas and text layout fixed. Only the glass body's right end moves.
-function SearchBody({ open }: { open: boolean }) {
+function SearchBody({ open, ring }: { open: boolean; ring: boolean }) {
   const scene = useGlassScene();
   const surface = useGlassSurfaceContext();
+  const outline = useRef<SVGSVGElement>(null);
   const progress = useRef(createSpring(Number(open)));
   const wake = useSurfaceMotion(
     surface,
@@ -82,6 +86,10 @@ function SearchBody({ open }: { open: boolean }) {
       const height = s.size.height || s.element.offsetHeight;
       if (!height || !width) return { shapes: [], moving: false };
       const r = height / 2;
+      const bodyWidth = height + (width - height) * Math.max(0, spring.value);
+      if (outline.current) fitSearchRing(outline.current, bodyWidth, height);
+      // The surface already supplies the full-width capsule.
+      if (open && !moving) return { shapes: [], moving: false };
       return {
         moving,
         shapes: [
@@ -90,7 +98,7 @@ function SearchBody({ open }: { open: boolean }) {
             rect: {
               x: 0,
               y: 0,
-              width: height + (width - height) * Math.max(0, spring.value),
+              width: bodyWidth,
               height,
             },
             radii: [r, r, r, r],
@@ -107,9 +115,16 @@ function SearchBody({ open }: { open: boolean }) {
     "still",
   );
   useIsomorphicLayoutEffect(() => {
-    if (progress.current.target !== Number(open)) wake();
-  }, [wake, open]);
-  return null;
+    if (progress.current.target !== Number(open) || (ring && !outline.current?.style.clipPath))
+      wake();
+  }, [wake, open, ring]);
+  return ring ? (
+    <svg ref={outline} data-lg-search-ring="" aria-hidden="true" width="0" height="0" fill="none">
+      <path strokeWidth="8" opacity=".32" />
+      <path strokeWidth="4.4" />
+      <path strokeWidth="3" />
+    </svg>
+  ) : null;
 }
 
 function Field({
@@ -123,6 +138,7 @@ function Field({
   onSend,
   sendLabel = "Send",
   expandable = false,
+  focusRing = true,
   ...glass
 }: GlassSearchFieldProps & Partial<Pick<GlassComposerProps, "onSend" | "sendLabel">>) {
   const [text, change] = useControllable(value, defaultValue, onValueChange);
@@ -154,26 +170,24 @@ function Field({
       data-lg-expand={expandable ? String(open) : undefined}
       data-lg-field={onSend ? "composer" : "search"}
     >
+      {!onSend && (expandable || focusRing) && <SearchBody open={open} ring={focusRing} />}
       {expandable ? (
-        <>
-          <SearchBody open={open} />
-          <ActionButton
-            type="button"
-            ref={toggle}
-            disabled={disabled}
-            aria-label={open ? "Close search" : label}
-            aria-expanded={open}
-            onClick={() => {
-              if (open) close();
-              else {
-                setExpanded(true);
-                input.current?.focus();
-              }
-            }}
-          >
-            {icon}
-          </ActionButton>
-        </>
+        <ActionButton
+          type="button"
+          ref={toggle}
+          disabled={disabled}
+          aria-label={open ? "Close search" : label}
+          aria-expanded={open}
+          onClick={() => {
+            if (open) close();
+            else {
+              setExpanded(true);
+              input.current?.focus();
+            }
+          }}
+        >
+          {icon}
+        </ActionButton>
       ) : (
         !onSend && icon
       )}

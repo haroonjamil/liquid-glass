@@ -133,9 +133,8 @@ function useFont(context: OffscreenCanvasRenderingContext2D, style: TextStyle): 
   // Optional canvas text properties: assigning an unsupported one is a harmless no-op.
   context.fontKerning =
     style.kerning === "none" ? "none" : style.kerning === "normal" ? "normal" : "auto";
-  if (style.stretch !== "normal") context.fontStretch = style.stretch as CanvasFontStretch;
-  if (style.caps !== "normal" && style.caps !== "small-caps")
-    context.fontVariantCaps = style.caps as CanvasFontVariantCaps;
+  context.fontStretch = style.stretch as CanvasFontStretch;
+  if (style.caps !== "small-caps") context.fontVariantCaps = style.caps as CanvasFontVariantCaps;
   context.letterSpacing = `${style.letterSpacing}px`;
   context.wordSpacing = `${style.wordSpacing}px`;
 }
@@ -521,11 +520,26 @@ export function runKey(run: Run): string {
 
 let drawCanvas: OffscreenCanvas | null = null;
 let drawContext: OffscreenCanvasRenderingContext2D | null = null;
+let sheetCanvas: OffscreenCanvas | null = null;
+let sheetContext: OffscreenCanvasRenderingContext2D | null = null;
 /** Bitmaps wider or taller than this are scaled down. */
 const MAX_SIDE = 8192;
 
-/** Draw one run into a bitmap. */
-export function drawRun(run: Run): { image: ImageBitmap; meta: RunMeta } | null {
+export interface RunLayout {
+  readonly scale: number;
+  readonly width: number;
+  readonly height: number;
+  readonly left: number;
+  readonly phase: number;
+  readonly baseline: number;
+  readonly ascent: number;
+  readonly pixelWidth: number;
+  readonly pixelHeight: number;
+  readonly meta: RunMeta;
+}
+
+/** Compute bitmap dimensions and baseline metrics for a text run without touching a canvas. */
+export function layoutRun(run: Run): RunLayout | null {
   const { style, zoom } = run;
   let scale = rasterScale(zoom, run.dpr);
   const width = run.box.width / zoom;
@@ -558,30 +572,58 @@ export function drawRun(run: Run): { image: ImageBitmap; meta: RunMeta } | null 
   const baseline = top + Math.round(ascent * scale);
   const pixelHeight = Math.max(1, baseline + Math.ceil((height - ascent + padBottom) * scale));
   if (pixelHeight > MAX_SIDE) return null;
+  const originX = (left + phase) / scale;
+  return {
+    scale,
+    width,
+    height,
+    left,
+    phase,
+    baseline,
+    ascent,
+    pixelWidth,
+    pixelHeight,
+    meta: { left: originX, baseline, ascent, scale },
+  };
+}
 
-  if (!drawCanvas) {
-    drawCanvas = new OffscreenCanvas(pixelWidth, pixelHeight);
-    drawContext = drawCanvas.getContext("2d");
-  } else {
-    drawCanvas.width = pixelWidth;
-    drawCanvas.height = pixelHeight;
+/** Paint a laid-out text run onto `context` at integer pixel offset `(offsetX, offsetY)`. */
+function paintRun(
+  context: OffscreenCanvasRenderingContext2D,
+  run: Run,
+  layout: RunLayout,
+  offsetX: number,
+  offsetY: number,
+  activeStyle: string,
+  clipCell: boolean,
+): string {
+  const { style } = run;
+  const { scale, width, baseline, pixelWidth, pixelHeight } = layout;
+  const clip = clipCell && style.shadows.length > 0;
+  if (clip) {
+    context.save();
+    context.setTransform(1, 0, 0, 1, 0, 0);
+    context.beginPath();
+    context.rect(offsetX, offsetY, pixelWidth, pixelHeight);
+    context.clip();
   }
-  const context = drawContext;
-  if (!drawCanvas || !context) return null;
-  context.setTransform(scale, 0, 0, scale, 0, 0);
-  useFont(context, style);
-  context.textBaseline = "alphabetic";
-  context.direction = style.direction;
-  context.textAlign = "start";
+  context.setTransform(scale, 0, 0, scale, offsetX, offsetY);
+  if (clip || activeStyle !== style.key) {
+    useFont(context, style);
+    context.textBaseline = "alphabetic";
+    context.direction = style.direction;
+    context.textAlign = "start";
+    activeStyle = style.key;
+  }
   context.fillStyle = style.color;
 
-  const originX = (left + phase) / scale;
+  const originX = layout.meta.left;
   const baselineY = baseline / scale;
   const rtl = style.direction === "rtl";
   const x = rtl ? originX + width : originX;
 
   // Justified lines: spread the difference over the spaces, as the layout did.
-  let text = run.text;
+  const text = run.text;
   let wordGap = 0;
   if (run.fill && text.includes(" ")) {
     const natural = measure(text, style);
@@ -620,36 +662,104 @@ export function drawRun(run: Run): { image: ImageBitmap; meta: RunMeta } | null 
     context.shadowOffsetY = 0;
   }
   paint(0);
-  text = "";
+  if (wordGap > 0 && spacing()) context.wordSpacing = `${style.wordSpacing}px`;
 
-  for (const decoration of style.decorations) {
-    context.fillStyle = decoration.color;
-    const thickness =
-      decoration.thickness > 0 ? decoration.thickness : Math.max(1 / scale, style.size / 14);
-    const lineLeft = originX;
-    if (decoration.underline) {
-      const y = baselineY + Math.max(1 / scale, style.size * 0.09) + decoration.offset;
-      context.fillRect(lineLeft, snap(y, scale), width, snapSize(thickness, scale));
-    }
-    if (decoration.overline)
-      context.fillRect(
-        lineLeft,
-        snap(baselineY - metrics.ascent, scale),
-        width,
-        snapSize(thickness, scale),
-      );
-    if (decoration.lineThrough) {
-      context.fillRect(
-        lineLeft,
-        snap(baselineY - metrics.xHeight / 2 - thickness / 2, scale),
-        width,
-        snapSize(thickness, scale),
-      );
+  if (style.decorations.length) {
+    const metrics = metricsOf(style);
+    for (const decoration of style.decorations) {
+      context.fillStyle = decoration.color;
+      const thickness =
+        decoration.thickness > 0 ? decoration.thickness : Math.max(1 / scale, style.size / 14);
+      const lineLeft = originX;
+      if (decoration.underline) {
+        const y = baselineY + Math.max(1 / scale, style.size * 0.09) + decoration.offset;
+        context.fillRect(lineLeft, snap(y, scale), width, snapSize(thickness, scale));
+      }
+      if (decoration.overline)
+        context.fillRect(
+          lineLeft,
+          snap(baselineY - metrics.ascent, scale),
+          width,
+          snapSize(thickness, scale),
+        );
+      if (decoration.lineThrough) {
+        context.fillRect(
+          lineLeft,
+          snap(baselineY - metrics.xHeight / 2 - thickness / 2, scale),
+          width,
+          snapSize(thickness, scale),
+        );
+      }
     }
   }
+  if (clip) {
+    context.restore();
+    return "";
+  }
+  return activeStyle;
+}
 
+/** Draw one run into a bitmap. */
+export function drawRun(
+  run: Run,
+  precomputed?: RunLayout,
+): { image: ImageBitmap; meta: RunMeta } | null {
+  if (typeof OffscreenCanvas === "undefined") return null;
+  const layout = precomputed ?? layoutRun(run);
+  if (!layout) return null;
+  if (!drawCanvas) {
+    drawCanvas = new OffscreenCanvas(layout.pixelWidth, layout.pixelHeight);
+    drawContext = drawCanvas.getContext("2d");
+  } else {
+    drawCanvas.width = layout.pixelWidth;
+    drawCanvas.height = layout.pixelHeight;
+  }
+  const context = drawContext;
+  if (!drawCanvas || !context) return null;
+  paintRun(context, run, layout, 0, 0, "", false);
   const image = snapshot(drawCanvas);
-  return { image, meta: { left: originX, baseline, ascent, scale } };
+  return { image, meta: layout.meta };
+}
+
+export interface SheetRun {
+  readonly run: Run;
+  readonly layout: RunLayout;
+  readonly x: number;
+  readonly y: number;
+}
+
+/**
+ * Draw many text runs into one shared bitmap sheet, sorting by font style so canvas state is set
+ * once per style and only a single `transferToImageBitmap` and atlas upload crosses to the worker.
+ */
+export function drawTextSheet(
+  entries: readonly SheetRun[],
+  width: number,
+  height: number,
+): ImageBitmap | null {
+  if (typeof OffscreenCanvas === "undefined" || !entries.length) return null;
+  if (!sheetCanvas) {
+    sheetCanvas = new OffscreenCanvas(width, height);
+    sheetContext = sheetCanvas.getContext("2d");
+  } else {
+    sheetCanvas.width = width;
+    sheetCanvas.height = height;
+  }
+  const context = sheetContext;
+  if (!sheetCanvas || !context) return null;
+  const sorted = entries.length > 1 ? [...entries].sort(byStyleKey) : entries;
+  let activeStyle = "";
+  for (let i = 0; i < sorted.length; i += 1) {
+    const entry = sorted[i]!;
+    activeStyle = paintRun(context, entry.run, entry.layout, entry.x, entry.y, activeStyle, true);
+  }
+  return snapshot(sheetCanvas);
+}
+
+function byStyleKey(a: SheetRun, b: SheetRun): number {
+  const ak = a.run.style.key;
+  const bk = b.run.style.key;
+  return ak < bk ? -1 : ak > bk ? 1 : 0;
 }
 
 const snap = (value: number, scale: number) => Math.round(value * scale) / scale;

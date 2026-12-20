@@ -144,18 +144,25 @@ export class ItemPainter {
   /** Bring instance data and the clip table up to date with the display list. */
   sync(list: DisplayList, atlas: Atlas, clipVersion: number): void {
     const gl = this.gl;
-    const { data, groups, rebuilt } = list.instances(atlas);
+    const { data, groups, rebuilt, dirtyStart, dirtyEnd } = list.instances(atlas);
     if (rebuilt) {
       gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
       gl.bufferData(
         gl.ARRAY_BUFFER,
         data.byteLength ? data : new Float32Array(INSTANCE_FLOATS),
-        gl.STATIC_DRAW,
+        gl.DYNAMIC_DRAW,
       );
       this.clearVaos();
       this.groups = groups;
+    } else if (dirtyEnd > dirtyStart) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
+      gl.bufferSubData(
+        gl.ARRAY_BUFFER,
+        dirtyStart * INSTANCE_FLOATS * 4,
+        data.subarray(dirtyStart * INSTANCE_FLOATS, dirtyEnd * INSTANCE_FLOATS),
+      );
     }
-    if (rebuilt || clipVersion !== this.clipVersion) {
+    if (clipVersion !== this.clipVersion) {
       const clips = list.clipData();
       this.clips.upload(clips.data, Math.max(1, clips.count) * 3);
       this.clipVersion = clipVersion;
@@ -223,6 +230,17 @@ export class ItemPainter {
     }
     gl.bindVertexArray(null);
     gl.disable(gl.BLEND);
+  }
+
+  /** Drop scene VAOs and versions while keeping the compiled shader and GL buffers for pooling. */
+  reset(): void {
+    this.clearVaos();
+    this.groups = new Map();
+    this.clipVersion = -1;
+    this.frameScrollVersion = Number.NaN;
+    this.uploadedScrollVersion = Number.NaN;
+    this.frameOwners = null;
+    this.ownersStale = false;
   }
 
   dispose(): void {

@@ -1,6 +1,7 @@
 import type {
   BackdropReading,
   BoxShadow,
+  PreparedMotion,
   DisplayListPatch,
   FrameMessage,
   FrameUpdate,
@@ -11,13 +12,23 @@ import type {
 import { Atlas } from "./atlas";
 import { DisplayList, surfaceScale } from "./display-list";
 import { FrostCache, frostReach, type Frost } from "./frost";
-import { abortProgram, createTarget, deleteTarget, type GL, type Target } from "./gl";
+import {
+  abortProgram,
+  completionQuery,
+  createTarget,
+  deleteTarget,
+  type GL,
+  linkDone,
+  type PendingProgram,
+  type Target,
+} from "./gl";
 import {
   arrangeShapes,
   frostGamma,
   GlassPass,
-  isExtended,
   readBounds,
+  variantOf,
+  warmOrder,
   type ShapeSet,
 } from "./glass";
 import { BackdropMeter } from "./measure";
@@ -77,7 +88,7 @@ export interface Timings {
 
 interface Slot {
   readonly canvas: OffscreenCanvas;
-  readonly context: OffscreenCanvasRenderingContext2D | null;
+  readonly context: OffscreenCanvasRenderingContext2D;
   /** Hash of the inputs of what the placeholder shows (NaN: nothing); equal inputs skip drawing. */
   signatureLo: number;
   signatureHi: number;
@@ -224,10 +235,20 @@ interface Gpu {
   readonly meter: BackdropMeter;
 }
 
+/** The programs a renderer starts with, linking (see `Renderer.start`). */
+interface Starting {
+  readonly item: PendingProgram;
+  readonly frost: { down: PendingProgram; blur: PendingProgram };
+  readonly glass: PendingProgram;
+  readonly measure: PendingProgram;
+}
+
 export class Renderer {
   readonly list = new DisplayList();
   readonly atlas: Atlas;
-  private gpu: Gpu | null;
+  private gpu: Gpu | null = null;
+  /** Programs still linking before the first frame can be drawn (see `start`). */
+  private starting: Starting | null = null;
   private readonly slots = new Map<number, Slot>();
   /**
    * Each attached surface's material and shapes as last posted: frames leave them out while they
@@ -273,7 +294,53 @@ export class Renderer {
     this.maxTexture = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
     const dims = gl.getParameter(gl.MAX_VIEWPORT_DIMS) as Int32Array;
     this.maxCanvas = Math.min(this.maxTexture, dims[0] ?? 4096, dims[1] ?? 4096, 8192);
-    this.gpu = this.createGpu();
+    // Every program starts linking now, so drivers that can link them side by side do. Where a
+    // link can't be watched, the first status check waits for it anyway: finish them here.
+    this.starting = beginGpu(gl);
+    if (completionQuery(gl) === null) this.start();
+  }
+
+  /**
+   * Whether the renderer can draw, taking in its startup programs once they have linked. Where
+   * links can be watched (`KHR_parallel_shader_compile`) this never waits: the worker asks again
+   * later and meanwhile handles what the page sends (canvases, display lists, bitmap uploads).
+   * The backdrop meter isn't waited for: the first frames' readings are taken once it links.
+   * Throws if a program failed to compile.
+   */
+  start(): boolean {
+    if (this.gpu) return true;
+    const starting = this.starting;
+    if (!starting || this.gl.isContextLost()) return false;
+    const query = completionQuery(this.gl);
+    // In the order they were started, which is the order a serial driver links them in.
+    for (const pending of [starting.item, starting.frost.down, starting.frost.blur, starting.glass])
+      if (!linkDone(this.gl, pending, query)) return false;
+    this.starting = null;
+    this.gpu = finishGpu(this.gl, starting);
+    return true;
+  }
+
+  /**
+   * Link the next glass variant this scene may draw (see `warmOrder`) ahead of its first use, and
+   * take in those that finished. Returns whether there is more to do: call again later. Where links
+   * can't be watched each call links one variant, holding the worker until it is done.
+   */
+  warm(motion: Iterable<PreparedMotion>): boolean {
+    const glass = this.gpu?.glass;
+    if (!glass || this.gl.isContextLost()) return false;
+    if (glass.settle()) return true;
+    if (!glass.warmNext(warmOrder(motion))) return false;
+    return true;
+  }
+
+  /** Whether `start` has yet to take in its programs (false once started, or lost meanwhile). */
+  get startPending(): boolean {
+    return this.starting !== null && !this.gl.isContextLost();
+  }
+
+  /** Whether background links can be watched (see `warm`), so warming never holds the worker. */
+  get linksInBackground(): boolean {
+    return this.gpu?.glass.parallel ?? false;
   }
 
   attach(id: number, canvas: OffscreenCanvas): void {
@@ -285,6 +352,7 @@ export class Renderer {
     // each placeholder resolves it once per surface. WebKit copies every placeholder on commit
     // whatever its context, so there the number of placeholders updated per frame is what counts.
     const context = canvas.getContext("2d", { alpha: true, desynchronized: this.desynchronized });
+    if (!context) throw new Error("Cannot present glass without a worker 2D canvas");
     this.slots.set(id, {
       canvas,
       context,
@@ -352,6 +420,8 @@ export class Renderer {
 
   /** The context is gone: forget every GPU object (they are invalid) until it is restored. */
   lose(): void {
+    // Every GL object of the lost context is gone with it, pending programs too.
+    this.starting = null;
     this.gpu = null;
   }
 
@@ -369,7 +439,11 @@ export class Renderer {
       slot.labels = null;
       slot.labelSignature = "";
     }
-    this.gpu = this.createGpu();
+    this.starting = beginGpu(gl);
+    // Recovery is rare: finish at once rather than keep a restored context waiting for frames.
+    const starting = this.starting;
+    this.starting = null;
+    this.gpu = finishGpu(gl, starting);
   }
 
   /** Whether backdrop readings are on their way back from the GPU (see `readings`). */
@@ -616,6 +690,8 @@ export class Renderer {
       this.sweep(gpu);
       return timings;
     }
+    // Let drivers compile the visible variants together, overlapping backdrop preparation.
+    for (const plan of drawn) if (plan.set.shapes.length) gpu.glass.prepare(plan.set);
     gpu.painter.sync(this.list, this.atlas, this.list.clipVersion);
     gpu.painter.setFrame(offsets, this.scrollVersion, () =>
       this.ownerTable(frame.surfaces, offsets),
@@ -745,6 +821,37 @@ export class Renderer {
     return timings;
   }
 
+  /**
+   * Drop every scene-specific surface, backdrop, display list and bitmap while keeping the WebGL2
+   * context, compiled shaders and straight-alpha probe warm so the next scene starts instantly.
+   */
+  reset(): void {
+    const gl = this.gl;
+    for (const slot of this.slots.values()) deleteTarget(gl, slot.labels);
+    this.slots.clear();
+    this.kept.clear();
+    this.facts.clear();
+    deleteTarget(gl, this.page.target);
+    for (const layer of this.layers) deleteTarget(gl, layer?.target);
+    this.page = { target: null, signature: "", valid: [], usedAt: 0 };
+    this.layers = [];
+    this.sceneWidth = 0;
+    this.sceneHeight = 0;
+    this.scrollVersion = 0;
+    this.lastOffsets = new Float32Array(0);
+    this.frameIndex = 0;
+    this.compactedAt = -Infinity;
+    this.recentCount = 0;
+    this.recentNext = 0;
+    this.list.reset();
+    this.atlas.reset();
+    if (this.gpu) {
+      this.gpu.painter.reset();
+      this.gpu.frost.reset();
+      this.gpu.meter.reset();
+    }
+  }
+
   dispose(): void {
     const gl = this.gl;
     if (this.gpu) {
@@ -753,47 +860,18 @@ export class Renderer {
       this.gpu.glass.dispose();
       this.gpu.meter.dispose();
     }
+    if (this.starting) {
+      const { item, frost, glass, measure } = this.starting;
+      for (const pending of [item, frost.down, frost.blur, glass, measure])
+        abortProgram(gl, pending);
+      this.starting = null;
+    }
     deleteTarget(gl, this.page.target);
     for (const layer of this.layers) deleteTarget(gl, layer?.target);
     for (const slot of this.slots.values()) deleteTarget(gl, slot.labels);
     this.atlas.dispose();
     this.slots.clear();
     gl.getExtension("WEBGL_lose_context")?.loseContext();
-  }
-
-  private createGpu(): Gpu {
-    const gl = this.gl;
-    // Start compiling and linking every shader upfront so ANGLE compiles them in parallel across
-    // worker threads before any LINK_STATUS query stalls the thread.
-    const item = ItemPainter.begin(gl);
-    const frost = FrostCache.begin(gl);
-    const glass = GlassPass.begin(gl);
-    const measure = BackdropMeter.begin(gl);
-    let painter: ItemPainter | null = null;
-    let frostCache: FrostCache | null = null;
-    let glassPass: GlassPass | null = null;
-    try {
-      painter = new ItemPainter(gl, item);
-      frostCache = new FrostCache(gl, frost);
-      glassPass = new GlassPass(gl, glass);
-      const meter = new BackdropMeter(gl, measure);
-      return { painter, frost: frostCache, glass: glassPass, meter };
-    } catch (error) {
-      if (painter) painter.dispose();
-      else abortProgram(gl, item);
-      if (frostCache) frostCache.dispose();
-      else {
-        abortProgram(gl, frost.down);
-        abortProgram(gl, frost.blur);
-      }
-      if (glassPass) glassPass.dispose();
-      else {
-        abortProgram(gl, glass.body);
-        abortProgram(gl, glass.extended);
-      }
-      abortProgram(gl, measure);
-      throw error;
-    }
   }
 
   private resizeScene(width: number, height: number): void {
@@ -903,7 +981,6 @@ export class Renderer {
     // they use only its kind, appearance and shadow; the rest (frost, tone, dim, which adapting
     // changes) shows inside the shapes, like the backdrop.
     hash.pair(material.wholeLo, material.wholeHi);
-    hash.flag(surface.opacity > 0);
     hash.flag(surface.labelsInGlass);
     if (surface.labelsInGlass) {
       hash.exact(this.list.ownerVersion(surface.id));
@@ -1271,7 +1348,9 @@ export class Renderer {
     const [top, right, bottom, left] = surface.bleed;
     const canvasHeight = this.canvas.height;
     // The canvas's framebuffer is bottom-up: canvas row y is GL row (height - 1 - y).
-    if (surface.opacity <= 0 || plan.set.shapes.length === 0) return;
+    // The DOM already applies opacity. A first frame in a fade-in can have opacity
+    // zero and still needs real pixels before the page hands off its labels.
+    if (plan.set.shapes.length === 0) return;
     // Only the shapes and what they cast need the shader; the rest stays clear.
     const drawn = intersect(plan.facts.draw, [
       -left,
@@ -1323,7 +1402,6 @@ export class Renderer {
     const frame = this.canvas.transferToImageBitmap();
     for (const { slot, x, y, width, height, dx, dy, canvasWidth, canvasHeight } of copies) {
       const context = slot.context;
-      if (!context) continue;
       if (slot.canvas.width !== canvasWidth || slot.canvas.height !== canvasHeight) {
         slot.canvas.width = canvasWidth;
         slot.canvas.height = canvasHeight;
@@ -1423,6 +1501,46 @@ export class Renderer {
         layer.valid = [];
       }
     }
+  }
+}
+
+/**
+ * Start compiling and linking every startup shader at once so ANGLE can compile them in parallel
+ * across worker threads before any status query stalls the thread.
+ */
+function beginGpu(gl: GL): Starting {
+  return {
+    item: ItemPainter.begin(gl),
+    frost: FrostCache.begin(gl),
+    glass: GlassPass.begin(gl),
+    measure: BackdropMeter.begin(gl),
+  };
+}
+
+/** The passes, from programs `beginGpu` started; the meter's may still be linking. */
+function finishGpu(gl: GL, starting: Starting): Gpu {
+  const { item, frost, glass, measure } = starting;
+  let painter: ItemPainter | null = null;
+  let frostCache: FrostCache | null = null;
+  let glassPass: GlassPass | null = null;
+  try {
+    painter = new ItemPainter(gl, item);
+    frostCache = new FrostCache(gl, frost);
+    glassPass = new GlassPass(gl, glass);
+    const meter = new BackdropMeter(gl, measure);
+    return { painter, frost: frostCache, glass: glassPass, meter };
+  } catch (error) {
+    if (painter) painter.dispose();
+    else abortProgram(gl, item);
+    if (frostCache) frostCache.dispose();
+    else {
+      abortProgram(gl, frost.down);
+      abortProgram(gl, frost.blur);
+    }
+    if (glassPass) glassPass.dispose();
+    else abortProgram(gl, glass);
+    abortProgram(gl, measure);
+    throw error;
   }
 }
 
@@ -1610,7 +1728,7 @@ function byDrawState(a: Job, b: Job): number {
   const am = a.plan.facts.material;
   const bm = b.plan.facts.material;
   return (
-    Number(isExtended(a.plan.set)) - Number(isExtended(b.plan.set)) ||
+    variantOf(a.plan.set) - variantOf(b.plan.set) ||
     a.backdropKey - b.backdropKey ||
     a.frostKey - b.frostKey ||
     am.lo - bm.lo ||
@@ -1809,6 +1927,7 @@ function hashShape(h: Hash, shape: Shape): void {
   h.flag(!!shape.taperMerge);
   h.numbers(shape.tint);
   if (shape.selectionColor) h.numbers(shape.selectionColor);
+  h.flag(!!shape.tabLens);
   h.flag(!!shape.stretchLabels);
   h.json(shape.light);
 }

@@ -8,11 +8,13 @@ export function useGlassTransition(
   initial: boolean,
   draw: (progress: number) => void,
   {
+    enabled = true,
     onRest,
     openResponse = 0.38,
     openDamping = 0.82,
     closeResponse = 0.28,
   }: {
+    enabled?: boolean;
     onRest?: () => void;
     openResponse?: number;
     openDamping?: number;
@@ -30,6 +32,11 @@ export function useGlassTransition(
   useIsomorphicLayoutEffect(() => {
     const state = spring.current;
     const target = Number(open);
+    if (!enabled) {
+      // Another transition owns the surface. Resume at rest if it hands back mid-open.
+      springSet(state, target);
+      return;
+    }
     if (prefersReducedMotion() || (!state.active && state.value === target)) {
       springSet(state, target);
       render.current(target);
@@ -53,6 +60,6 @@ export function useGlassTransition(
       },
       true,
     );
-  }, [open, scene, openResponse, openDamping, closeResponse]);
+  }, [enabled, open, scene, openResponse, openDamping, closeResponse]);
   return spring;
 }

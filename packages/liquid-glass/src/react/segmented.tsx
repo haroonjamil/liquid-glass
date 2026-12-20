@@ -1,8 +1,15 @@
 import { createContext, useCallback, useContext, useMemo, useRef, useState } from "react";
-import type { ComponentPropsWithRef, KeyboardEvent, MouseEvent, PointerEvent } from "react";
+import type {
+  ComponentPropsWithRef,
+  KeyboardEvent,
+  MouseEvent,
+  PointerEvent,
+  RefObject,
+} from "react";
 import type { Appearance, MaterialKind, Rect, Rgba } from "../protocol";
 import type { RadiusSpec } from "../core/geometry";
 import type { LensLayout, LensMachine } from "../motion/lens";
+import type { BarFold } from "./tabbar-fold";
 import {
   SurfaceContext,
   capturePointer,
@@ -10,6 +17,7 @@ import {
   pointIn,
   prefersReducedMotion,
   rectIn,
+  useClickGuard,
   useControllable,
   useDragPad,
   useGlassEngine,
@@ -104,9 +112,14 @@ export function GlassSegmented({
   onPointerCancel,
   onLostPointerCapture,
   onKeyDown,
+  fold,
   ...props
-}: GlassSegmentedProps) {
+}: GlassSegmentedProps & {
+  /** @internal The tab bar's minimize motion, which reshapes the glass while it is set. */
+  fold?: RefObject<BarFold | null>;
+}) {
   const scene = useGlassScene();
+  const tabBar = "data-lg-tabbar" in props;
   const engine = useGlassEngine();
   const [value, setValue] = useControllable<string | null>(valueProp, defaultValue, (next) => {
     if (next !== null) onValueChange?.(next);
@@ -132,15 +145,18 @@ export function GlassSegmented({
     floating: floating && !floatingControl,
     shadowLift: floatingControl ? 1 : 0,
     appearance,
+    steady: !!fold,
   });
   const mergedRef = useMergedRef<HTMLDivElement>(surfaceRef, ref);
   const selectionColor = useRef<Rgba | undefined>(undefined);
   const profileRef = useRef(floating);
   const machineRef = useRef<LensMachine | null>(null);
   const layoutRef = useRef<{ layout: LensLayout; values: string[] } | null>(null);
+  /** Each segment's resting pill, as the lens has them. */
+  const slots = useRef<readonly Rect[]>([]);
   const pointer = useRef<number | null>(null);
   const hovered = useRef<number | null>(null);
-  const clickHandled = useRef(false);
+  const clickGuard = useClickGuard();
   const valueRef = useRef(value);
   useIsomorphicLayoutEffect(() => {
     valueRef.current = value;
@@ -155,15 +171,17 @@ export function GlassSegmented({
       const layout = layoutRef.current?.layout;
       if (!machine || !layout || !engine) return { shapes: [], moving: false };
       const frame = machine.advance(dt, now);
-      return {
-        shapes: engine.lensShapes(frame, {
-          bar: radius,
-          segment: segmentRadius ?? null,
-          restBar: layout.bar,
-          selectionColor: selectionColor.current,
-        }),
-        moving: frame.moving,
-      };
+      const shapes = engine.lensShapes(frame, {
+        bar: radius,
+        segment: segmentRadius ?? null,
+        restBar: layout.bar,
+        selectionColor: selectionColor.current,
+        tabBar,
+      });
+      const folded = fold?.current?.(shapes, layout.bar, slots.current, now, dt);
+      return folded
+        ? { shapes: folded.shapes, moving: folded.moving || frame.moving }
+        : { shapes, moving: frame.moving };
     },
     "still",
   );
@@ -194,7 +212,7 @@ export function GlassSegmented({
     selectionColor.current = engine.resolveColor("var(--_lg-selection, #0091ff)", bar) ?? undefined;
     // Tab hit targets meet edge to edge. Only the glass pill reaches
     // four points past either side of the column, into the end padding.
-    const layout = bar.hasAttribute("data-lg-tabbar")
+    const layout = tabBar
       ? {
           ...measured.layout,
           segments: measured.layout.segments.map((r) => ({
@@ -204,6 +222,7 @@ export function GlassSegmented({
           })),
         }
       : measured.layout;
+    slots.current = layout.segments;
     if (!machineRef.current || profileRef.current !== floating) {
       profileRef.current = floating;
       machineRef.current = engine.createLensMachine(layout, index, {
@@ -213,14 +232,15 @@ export function GlassSegmented({
     } else {
       machineRef.current.layout(layout);
       if (valueRef.current !== null && index !== machineRef.current.selected)
-        machineRef.current.select(index);
+        // The tabs a folding bar brings back are in new places: the pill starts on its own.
+        machineRef.current.select(index, !fold?.current);
     }
     const room = engine.lensRoom(layout, floating ? "tabBar" : "segmented");
     setLensHeight(room.lensHeight);
     setOverhang(room.overhang);
     wake();
     return machineRef.current;
-  }, [bar, measure, wake, engine, floating]);
+  }, [bar, measure, wake, engine, floating, fold, tabBar]);
 
   // Layout: on mount, on resize of the bar or any segment, and when segments come and go.
   useIsomorphicLayoutEffect(() => {
@@ -329,11 +349,7 @@ export function GlassSegmented({
     const index = machine.release(commit);
     if (commit) {
       commitIndex(index);
-      clickHandled.current = true;
-      // If no click follows (the finger left the segment), forget it.
-      setTimeout(() => {
-        clickHandled.current = false;
-      }, 0);
+      clickGuard.mark();
     }
     wake();
   };
@@ -349,14 +365,9 @@ export function GlassSegmented({
   const padded = useDragPad(scene, bar, { down: press, move, up: release }, !disabled);
 
   const select = useCallback((next: string) => setValue(next), [setValue]);
-  const consumeClick = useCallback(() => {
-    const handled = clickHandled.current;
-    clickHandled.current = false;
-    return handled;
-  }, []);
   const context = useMemo<SegmentedContext>(
-    () => ({ value, kind, disabled, select, consumeClick }),
-    [value, kind, disabled, select, consumeClick],
+    () => ({ value, kind, disabled, select, consumeClick: clickGuard.consume }),
+    [value, kind, disabled, select, clickGuard],
   );
 
   // Roving focus: with no segment selected, the first enabled one takes the tab stop.

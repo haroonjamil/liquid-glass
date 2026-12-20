@@ -12,6 +12,7 @@ export const shape = (
     merge?: number;
     tint?: Rgba | null;
     selectionColor?: Rgba;
+    tabLens?: boolean;
     stretchLabels?: boolean;
     light?: number;
     smoothing?: number;
@@ -28,6 +29,7 @@ export const shape = (
   light: extra.light ?? 0,
   ...(extra.stretchLabels && { stretchLabels: true }),
   ...(extra.selectionColor && { selectionColor: extra.selectionColor }),
+  ...(extra.tabLens && { tabLens: true }),
   ...(extra.smoothing === undefined ? {} : { smoothing: extra.smoothing }),
 });
 
@@ -42,6 +44,7 @@ export function sameShapes(a: readonly Shape[], b: readonly Shape[], epsilon = 1
       p.role !== q.role ||
       p.tint !== q.tint ||
       p.selectionColor !== q.selectionColor ||
+      p.tabLens !== q.tabLens ||
       p.stretchLabels !== q.stretchLabels ||
       p.taperMerge !== q.taperMerge ||
       p.smoothing !== q.smoothing

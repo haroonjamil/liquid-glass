@@ -68,8 +68,13 @@ import type { ElementRecord } from "./types";
 import { rootWalk, Walker } from "./walk";
 
 export interface CaptureHost {
-  /** The glass surface an element is, or null. */
-  surfaceOf(element: Element): { id: number; labelsInGlass: boolean; body: boolean } | null;
+  /**
+   * The glass surface an element is, or null. `rank` is its place in paint order among surfaces
+   * as of this frame (higher paints later), where the host knows it.
+   */
+  surfaceOf(
+    element: Element,
+  ): { id: number; labelsInGlass: boolean; body: boolean; rank?: number } | null;
   /**
    * Every glass surface's element, walked or not: one inside a subtree that was hidden when it
    * was captured (a header fading in from opacity 0) still has content moving under it.
@@ -91,6 +96,11 @@ export interface CaptureHost {
   send(patch: DisplayListPatch, transfer: Transferable[]): void;
   /** Something changed under glass: the scene should draw a frame. */
   requestFrame(): void;
+  /**
+   * Whether the scene is animating. Idle-time capture of what no glass shows waits until it
+   * isn't (at most `IDLE_DEFER_MS`), so it doesn't take frame time from the motion.
+   */
+  busy?(): boolean;
   readonly telemetry: Telemetry;
 }
 
@@ -117,8 +127,25 @@ export interface Capture {
 
 type Mode = "deep" | "shallow";
 
+/** A glass surface as the capture sees it this frame (see `glassRects`). */
+interface GlassRect {
+  readonly id: number;
+  readonly labelsInGlass: boolean;
+  /** Its place in paint order among surfaces, if known (see `CaptureHost.surfaceOf`). */
+  readonly rank: number | undefined;
+  /** Its box on screen, with room for what glass draws around it. */
+  readonly rect: Rect;
+  readonly onScreen: boolean;
+}
+
 /** Glass reaches this far beyond a surface's box (refraction and shadow). */
 const GLASS_MARGIN = 32;
+/**
+ * The longest idle-time capture waits for motion to end. Content no glass shows is restyled
+ * every frame of some animations (a menu's items as it opens); capturing it in between would
+ * walk and rasterise it again many times a second for nothing anyone sees.
+ */
+const IDLE_DEFER_MS = 1000;
 /** How many ancestors above the hovered element are recaptured when the pointer moves. */
 const HOVER_LEVELS = 3;
 /** Attributes on <html>/<body> that restyle the whole app (themes, direction, scroll locks). */
@@ -592,8 +619,8 @@ export function createCapture(
   // -------------------------------------------------------------------------------------------
 
   /** Every glass surface, and whether what it reaches meets the viewport, where it shows. */
-  let glass: { id: number; labelsInGlass: boolean; rect: Rect; onScreen: boolean }[] | null = null;
-  function glassRects(): { id: number; labelsInGlass: boolean; rect: Rect; onScreen: boolean }[] {
+  let glass: GlassRect[] | null = null;
+  function glassRects(): GlassRect[] {
     if (glass) return glass;
     glass = [];
     const viewport = { x: 0, y: 0, width: innerWidth, height: innerHeight };
@@ -618,6 +645,7 @@ export function createCapture(
       glass.push({
         id: info.id,
         labelsInGlass: info.labelsInGlass,
+        rank: info.rank,
         rect,
         onScreen: intersects(rect, viewport),
       });
@@ -648,9 +676,18 @@ export function createCapture(
     const chain = frames.chain(scroller);
     const now = shift(rect, -chain.x, -chain.y);
     // Glass off screen draws nothing: what is under it is captured once it is back, or when idle.
-    return owner !== 0
-      ? list.some((g) => g.onScreen && g.id !== owner && intersects(g.rect, now))
-      : list.some((g) => g.onScreen && intersects(g.rect, now));
+    if (owner === 0) return list.some((g) => g.onScreen && intersects(g.rect, now));
+    // A surface's own content paints over its glass, so only glass painted after that surface
+    // sees it: a menu's items are no backdrop for the trigger and toolbar it opened from, and
+    // its morph restyling them every frame needn't capture them every frame.
+    const ownerRank = list.find((g) => g.id === owner)?.rank;
+    return list.some(
+      (g) =>
+        g.onScreen &&
+        g.id !== owner &&
+        (ownerRank === undefined || g.rank === undefined || g.rank > ownerRank) &&
+        intersects(g.rect, now),
+    );
   }
 
   // -------------------------------------------------------------------------------------------
@@ -747,6 +784,7 @@ export function createCapture(
           if (walker.records.get(record.el) === record && record.state !== "hidden")
             walker.reconcile(record);
         for (const state of reculls) recull(state);
+        walker.flushText();
         ledger.commit(walker.records.get(root) ?? null);
       } finally {
         walker.end();
@@ -789,10 +827,23 @@ export function createCapture(
     return true;
   }
 
+  /** When idle-time capture was first put off for motion (see `IDLE_DEFER_MS`). */
+  let deferredAt = -Infinity;
+
   /** Everything pending, in idle time. */
   function idle(): void {
     idleHandle = null;
     if (destroyed) return;
+    // The first capture is never put off: the first frame needs it.
+    if (walker.records.has(root) && host.busy?.()) {
+      const now = performance.now();
+      if (deferredAt === -Infinity) deferredAt = now;
+      if (now - deferredAt < IDLE_DEFER_MS) {
+        schedule();
+        return;
+      }
+    }
+    deferredAt = -Infinity;
     glass = null;
     frames.begin();
     settleMovedCulled();

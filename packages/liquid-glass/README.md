@@ -188,6 +188,9 @@ the composer. The parent controls when the notice disappears.
 With `expandable`, the field reserves its full layout width while the glass expands from
 the magnifier. This keeps the canvas size fixed. Escape clears a query, then closes the field.
 
+Search shows a blue focus ring with a softer outer edge by default. If you provide your own
+focus indicator, use `<GlassSearchField focusRing={false} />` to hide both layers.
+
 ### Entrance motion and portals
 
 ```tsx

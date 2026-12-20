@@ -55,6 +55,15 @@ interface Damage {
   readonly y1: number;
 }
 
+interface ItemSlot {
+  readonly start: number;
+  readonly count: number;
+  readonly owner: number;
+  readonly order: number;
+  readonly kind: Item["kind"];
+  readonly page: number;
+}
+
 export class DisplayList {
   readonly items = new Map<number, Item>();
   private readonly clips = new Map<number, Clip>();
@@ -80,8 +89,13 @@ export class DisplayList {
 
   private instancesStale = true;
   private builtGeneration = -1;
+  private instanceBacking = new Float32Array(0);
   private instanceData = new Float32Array(0);
   private groups = new Map<number, Group>();
+  /** Per item key: its slice in `instanceData`, enabling in-place bufferSubData updates. */
+  private itemSlots = new Map<number, ItemSlot>();
+  private dirtyStart = Number.POSITIVE_INFINITY;
+  private dirtyEnd = 0;
   /** Dense slot per owning surface (0 is the page), the row of its transform in the owner table. */
   private slots = new Map<number, number>();
 
@@ -118,13 +132,26 @@ export class DisplayList {
       this.anchors.delete(key);
       this.waitingAnchor.delete(key);
     }
+    let canPatchInPlace =
+      !this.instancesStale &&
+      !patch.reset &&
+      patch.remove.length === 0 &&
+      patch.clips.length === 0 &&
+      patch.scrollers.length === 0 &&
+      patch.releaseBitmaps.length === 0 &&
+      this.builtGeneration === atlas.generation;
     for (const item of patch.upsert) {
       const previous = this.items.get(item.key);
       if (previous) this.bump(previous.owner, previous);
       this.bump(item.owner, item);
       this.items.set(item.key, item);
       this.anchors.delete(item.key);
-      if (item.owner !== 0) this.waitingAnchor.add(item.key);
+      if (item.owner !== 0) {
+        this.waitingAnchor.add(item.key);
+        canPatchInPlace = false;
+      } else if (canPatchInPlace && !this.scrollerIndex.has(item.scroller)) {
+        canPatchInPlace = false;
+      }
     }
     if (patch.clips.length || patch.scrollers.length || patch.reset) {
       const changed = new Set<number>();
@@ -160,7 +187,19 @@ export class DisplayList {
           if (item.owner === 0 && item.kind === "bitmap" && item.bitmap === upload.id)
             this.bump(0, item);
     }
-    if (
+    if (canPatchInPlace && patch.upsert.length > 0 && this.builtGeneration === atlas.generation) {
+      let patchedAll = true;
+      for (const item of patch.upsert) {
+        if (!this.patchItemInPlace(item, atlas)) {
+          patchedAll = false;
+          break;
+        }
+      }
+      if (!patchedAll) {
+        this.instancesStale = true;
+        this.scrollersStale = true;
+      }
+    } else if (
       patch.upsert.length ||
       patch.remove.length ||
       patch.reset ||
@@ -170,6 +209,74 @@ export class DisplayList {
       this.instancesStale = true;
       if (patch.upsert.length || patch.reset) this.scrollersStale = true;
     }
+  }
+
+  /** Clear all scene display-list state when reusing a pooled worker. */
+  reset(): void {
+    this.items.clear();
+    this.clips.clear();
+    this.scrollers.clear();
+    this.backdrop = [0, 0, 0, 0];
+    this.clipVersion += 1;
+    this.pageVersion = 0;
+    this.damage = [];
+    this.damageFloor = 0;
+    this.ownerVersions.clear();
+    this.anchors.clear();
+    this.waitingAnchor.clear();
+    this.bitmapOwners = new Map();
+    this.instancesStale = true;
+    this.builtGeneration = -1;
+    this.instanceData = this.instanceBacking.subarray(0, 0);
+    this.groups = new Map();
+    this.itemSlots = new Map();
+    this.dirtyStart = Number.POSITIVE_INFINITY;
+    this.dirtyEnd = 0;
+    this.slots = new Map();
+    this.clipIndex = new Map();
+    this.clipTable = new Float32Array(0);
+    this.clipsStale = true;
+    this.scrollerIndex = new Map();
+    this.scrollerParent = [];
+    this.scrollerDepth = [];
+    this.scrollersStale = true;
+    this.baseScroller = new Map();
+  }
+
+  private patchItemInPlace(item: Item, atlas: Atlas): boolean {
+    const slot = this.itemSlots.get(item.key);
+    if (!slot || slot.owner !== item.owner || slot.order !== item.order || slot.kind !== item.kind)
+      return false;
+    const data = this.instanceData;
+    if (item.kind === "bitmap") {
+      const place = atlas.get(item.bitmap);
+      if (!place || place.page !== slot.page || slot.count !== 1) return false;
+      let owners = this.bitmapOwners.get(item.bitmap);
+      if (!owners) this.bitmapOwners.set(item.bitmap, (owners = new Set()));
+      owners.add(item.owner);
+      this.writeBitmap(data, slot.start, item, place.x, place.y, place.pageWidth, place.pageHeight);
+    } else {
+      let count = 0;
+      for (let s = item.shadows.length - 1; s >= 0; s -= 1) {
+        const shadow = item.shadows[s];
+        if (shadow && shadow.color[3] > 0) count += 1;
+      }
+      const bordered = item.border.some((width) => width > 0) && item.borderColor[3] > 0;
+      const drawBox = item.fill[3] > 0 || bordered;
+      if (drawBox) count += 1;
+      if (count !== slot.count) return false;
+      let cursor = slot.start;
+      for (let s = item.shadows.length - 1; s >= 0; s -= 1) {
+        const shadow = item.shadows[s];
+        if (!shadow || shadow.color[3] <= 0) continue;
+        this.writeShadow(data, cursor, item, s);
+        cursor += 1;
+      }
+      if (drawBox) this.writeBox(data, cursor, item);
+    }
+    if (slot.start < this.dirtyStart) this.dirtyStart = slot.start;
+    if (slot.start + slot.count > this.dirtyEnd) this.dirtyEnd = slot.start + slot.count;
+    return true;
   }
 
   /** After a lost context: the next `instances` call rebuilds everything for new GPU buffers. */
@@ -213,20 +320,34 @@ export class DisplayList {
     }
   }
 
-  /** Instance data for every owner, rebuilt only after a change. */
+  /** Instance data for every owner, rebuilt or patched in place only after a change. */
   instances(atlas: Atlas): {
     data: Float32Array;
     groups: ReadonlyMap<number, Group>;
     rebuilt: boolean;
+    dirtyStart: number;
+    dirtyEnd: number;
   } {
     if (!this.instancesStale && this.builtGeneration === atlas.generation) {
-      return { data: this.instanceData, groups: this.groups, rebuilt: false };
+      const dirtyStart = this.dirtyEnd > this.dirtyStart ? this.dirtyStart : 0;
+      const dirtyEnd = this.dirtyEnd > this.dirtyStart ? this.dirtyEnd : 0;
+      this.dirtyStart = Number.POSITIVE_INFINITY;
+      this.dirtyEnd = 0;
+      return { data: this.instanceData, groups: this.groups, rebuilt: false, dirtyStart, dirtyEnd };
     }
     this.ensureTables();
     this.build(atlas);
     this.instancesStale = false;
     this.builtGeneration = atlas.generation;
-    return { data: this.instanceData, groups: this.groups, rebuilt: true };
+    this.dirtyStart = Number.POSITIVE_INFINITY;
+    this.dirtyEnd = 0;
+    return {
+      data: this.instanceData,
+      groups: this.groups,
+      rebuilt: true,
+      dirtyStart: 0,
+      dirtyEnd: 0,
+    };
   }
 
   /** Clip table: three texels per clip (rect, radii, [scroller, parent, 0, 0]). */
@@ -490,12 +611,18 @@ export class DisplayList {
       list.sort((a, b) => a.order - b.order);
       for (const item of list) total += item.kind === "box" ? 1 + item.shadows.length : 1;
     }
-    const data = new Float32Array(total * INSTANCE_FLOATS);
+    const needed = total * INSTANCE_FLOATS;
+    if (this.instanceBacking.length < needed) {
+      this.instanceBacking = new Float32Array(Math.max(needed, this.instanceBacking.length * 2));
+    }
+    const data = this.instanceBacking;
+    data.fill(0, 0, needed);
     this.slots = new Map([[0, 0]]);
     for (const owner of byOwner.keys())
       if (!this.slots.has(owner)) this.slots.set(owner, this.slots.size);
     const groups = new Map<number, Group>();
     const bitmapOwners = new Map<number, Set<number>>();
+    const itemSlots = new Map<number, ItemSlot>();
     let cursor = 0;
     for (const [owner, list] of byOwner) {
       const runs: Run[] = [];
@@ -514,10 +641,19 @@ export class DisplayList {
             runStart = cursor;
           }
           runPage = place.page;
+          itemSlots.set(item.key, {
+            start: cursor,
+            count: 1,
+            owner,
+            order: item.order,
+            kind: "bitmap",
+            page: place.page,
+          });
           this.writeBitmap(data, cursor, item, place.x, place.y, place.pageWidth, place.pageHeight);
           cursor += 1;
           continue;
         }
+        const itemStart = cursor;
         // CSS paints the first shadow on top, so shadows go in reverse, all under the box.
         for (let s = item.shadows.length - 1; s >= 0; s -= 1) {
           const shadow = item.shadows[s];
@@ -526,9 +662,18 @@ export class DisplayList {
           cursor += 1;
         }
         const bordered = item.border.some((width) => width > 0) && item.borderColor[3] > 0;
-        if (item.fill[3] <= 0 && !bordered) continue;
-        this.writeBox(data, cursor, item);
-        cursor += 1;
+        if (item.fill[3] > 0 || bordered) {
+          this.writeBox(data, cursor, item);
+          cursor += 1;
+        }
+        itemSlots.set(item.key, {
+          start: itemStart,
+          count: cursor - itemStart,
+          owner,
+          order: item.order,
+          kind: "box",
+          page: -1,
+        });
       }
       if (cursor > runStart)
         runs.push({ start: runStart, count: cursor - runStart, page: runPage });
@@ -537,6 +682,7 @@ export class DisplayList {
     this.instanceData = data.subarray(0, cursor * INSTANCE_FLOATS);
     this.groups = groups;
     this.bitmapOwners = bitmapOwners;
+    this.itemSlots = itemSlots;
   }
 
   private writeCommon(data: Float32Array, at: number, item: Item, kind: number): number {
@@ -579,6 +725,10 @@ export class DisplayList {
     const shadow = item.shadows[index];
     if (!shadow) return;
     const o = this.writeCommon(data, at, item, KIND_SHADOW);
+    data[o + 8] = 0;
+    data[o + 9] = 0;
+    data[o + 10] = 0;
+    data[o + 11] = 0;
     // CSS blur radius is twice the Gaussian's standard deviation.
     data[o + 12] = shadow.blur / 2;
     data[o + 13] = shadow.spread;
@@ -604,6 +754,12 @@ export class DisplayList {
     data[o + 11] = (y + s.y + s.height) / pageHeight;
     data[o + 12] = 1 / pageWidth;
     data[o + 13] = 1 / pageHeight;
+    data[o + 14] = 0;
+    data[o + 15] = 0;
+    data[o + 16] = 0;
+    data[o + 17] = 0;
+    data[o + 18] = 0;
+    data[o + 19] = 0;
   }
 }
 

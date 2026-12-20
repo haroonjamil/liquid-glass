@@ -214,6 +214,12 @@ export class FrostCache {
       if (this.frame - entry.usedAt > 120) this.free(id, entry);
   }
 
+  /** Release cached frost targets while keeping compiled shaders for a pooled worker. */
+  reset(): void {
+    for (const [id, entry] of this.entries) this.free(id, entry);
+    this.frame = 0;
+  }
+
   dispose(): void {
     for (const [id, entry] of this.entries) this.free(id, entry);
     this.gl.deleteProgram(this.down);

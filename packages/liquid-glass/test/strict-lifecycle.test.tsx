@@ -13,6 +13,9 @@ import {
   GlassDialogTitle,
   GlassDialogTrigger,
   GlassGroup,
+  GlassPopover,
+  GlassPopoverPopup,
+  GlassPopoverTrigger,
   GlassScene,
   GlassSearchField,
   GlassSegmented,
@@ -29,6 +32,7 @@ import {
 } from "../src/react";
 import { createGlassScene, primeEngineModules } from "../src/scene/scene";
 import type { Capture } from "../src/capture";
+import { SceneContext } from "../src/react/hooks";
 import type { RenderClient } from "../src/render/client";
 
 const hosts: HTMLElement[] = [];
@@ -97,7 +101,8 @@ test("React StrictMode mount/unmount works without matchMedia or ResizeObserver"
     });
 
     expect(host.querySelector("[data-lg-scene]")).not.toBeNull();
-    expect(host.querySelector("[data-lg-button]")).not.toBeNull();
+    expect(host.querySelector("[data-lg-button][data-lg-fallback]")).not.toBeNull();
+    expect(host.querySelector("[data-lg-switch-thumb][data-lg-fallback]")).toBeNull();
 
     act(() => {
       root.unmount();
@@ -109,15 +114,168 @@ test("React StrictMode mount/unmount works without matchMedia or ResizeObserver"
   }
 });
 
-test("scene preserves consumer inline isolation style and tracks shape-only motion without marking layoutChanged", () => {
-  const prevMatchMedia = globalThis.matchMedia;
-  Reflect.deleteProperty(globalThis, "matchMedia");
+test("native labels survive slow startup, context loss and renderer failure while controls keep moving", async () => {
+  const root = document.body.appendChild(document.createElement("div"));
+  hosts.push(root);
+  const button = root.appendChild(document.createElement("button"));
+  Object.defineProperties(button, { offsetWidth: { value: 80 }, offsetHeight: { value: 30 } });
+  button.getBoundingClientRect = () => new DOMRect(10, 10, 80, 30);
+  let present!: Parameters<RenderClient["onPresented"]>[0];
+  let callbacks!: Parameters<Parameters<typeof primeEngineModules>[0]>[0];
+  let sequence = 0;
+  const frames = new Set<FrameRequestCallback>();
+  vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation((callback) => {
+    frames.add(callback);
+    return frames.size;
+  });
+  vi.spyOn(globalThis, "cancelAnimationFrame").mockImplementation(() => {});
+  const tick = () => {
+    const batch = [...frames];
+    frames.clear();
+    for (const callback of batch) callback(performance.now() + 50);
+  };
+  primeEngineModules(
+    (options) => {
+      callbacks = options;
+      return {
+        attach() {},
+        detach() {},
+        display() {},
+        dispose() {},
+        frame(update) {
+          sequence = update.sequence;
+        },
+        prepare() {},
+        inFlight: () => 0,
+        onPresented(listener) {
+          present = listener;
+          return () => {};
+        },
+        onBackdrop: () => () => {},
+      };
+    },
+    () => ({
+      scrollDeltas: () => new Float32Array(0),
+      scrolledFrom: () => false,
+      invalidate() {},
+      flush() {},
+      destroy() {},
+      addSource: () => () => {},
+      scrollerOf: () => null,
+      settled: () => true,
+    }),
+  );
+  const scene = createGlassScene({ root });
+  try {
+    scene.addSurface(button, { labelsInGlass: true });
+    await Promise.resolve();
+    expect(sequence).toBeGreaterThan(0);
+    present(sequence, performance.now());
+    expect(button.hasAttribute("data-lg-fallback")).toBe(true);
+    expect(button.hasAttribute("data-lg-labels")).toBe(false);
+    button.querySelector("canvas")!.width = 180;
+    tick();
+    expect(button.hasAttribute("data-lg-fallback")).toBe(false);
+    expect(button.hasAttribute("data-lg-labels")).toBe(true);
+    callbacks.onLost();
+    expect(button.hasAttribute("data-lg-labels")).toBe(false);
+    expect(button.hasAttribute("data-lg-fallback")).toBe(true);
+    callbacks.onReady();
+    present(sequence, performance.now());
+    expect(button.hasAttribute("data-lg-labels")).toBe(true);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    callbacks.onError("WebGL unavailable");
+    await Promise.resolve();
+    expect(button.querySelector("canvas")).toBeNull();
+    expect(button.hasAttribute("data-lg-fallback")).toBe(true);
+    expect(button.hasAttribute("data-lg-labels")).toBe(false);
+    const motion = vi.fn(() => false);
+    scene.animate(motion);
+    tick();
+    expect(motion).toHaveBeenCalled();
+  } finally {
+    scene.destroy();
+  }
+});
 
+test("popups keep their own shaped preview instead of the CSS fallback body until glass shows", async () => {
+  const root = document.body.appendChild(document.createElement("div"));
+  hosts.push(root);
+  const card = root.appendChild(document.createElement("div"));
+  const popup = root.appendChild(document.createElement("div"));
+  popup.setAttribute("data-lg-menu-popup", "");
+  for (const element of [card, popup]) {
+    Object.defineProperties(element, { offsetWidth: { value: 200 }, offsetHeight: { value: 120 } });
+    element.getBoundingClientRect = () => new DOMRect(10, 10, 200, 120);
+  }
+  let present!: Parameters<RenderClient["onPresented"]>[0];
+  let callbacks!: Parameters<Parameters<typeof primeEngineModules>[0]>[0];
+  let sequence = 0;
+  vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation(() => 1);
+  vi.spyOn(globalThis, "cancelAnimationFrame").mockImplementation(() => {});
+  primeEngineModules(
+    (options) => {
+      callbacks = options;
+      return {
+        attach() {},
+        detach() {},
+        display() {},
+        dispose() {},
+        frame(update) {
+          sequence = update.sequence;
+        },
+        prepare() {},
+        inFlight: () => 0,
+        onPresented(listener) {
+          present = listener;
+          return () => {};
+        },
+        onBackdrop: () => () => {},
+      };
+    },
+    () => ({
+      scrollDeltas: () => new Float32Array(0),
+      scrolledFrom: () => false,
+      invalidate() {},
+      flush() {},
+      destroy() {},
+      addSource: () => () => {},
+      scrollerOf: () => null,
+      settled: () => true,
+    }),
+  );
+  const scene = createGlassScene({ root });
+  try {
+    scene.addSurface(card);
+    scene.addSurface(popup);
+    await Promise.resolve();
+    expect(card.hasAttribute("data-lg-fallback")).toBe(true);
+    expect(popup.hasAttribute("data-lg-fallback")).toBe(false);
+    for (const element of [card, popup]) element.querySelector("canvas")!.width = 400;
+    present(sequence, performance.now());
+    expect(card.hasAttribute("data-lg-entered")).toBe(true);
+    expect(popup.hasAttribute("data-lg-entered")).toBe(true);
+    callbacks.onLost();
+    expect(card.hasAttribute("data-lg-fallback")).toBe(true);
+    expect(popup.hasAttribute("data-lg-fallback")).toBe(false);
+    expect(popup.hasAttribute("data-lg-entered")).toBe(false);
+    // Without a renderer at all, every body falls back to CSS for good.
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    callbacks.onError("WebGL unavailable");
+    await Promise.resolve();
+    expect(popup.hasAttribute("data-lg-fallback")).toBe(true);
+  } finally {
+    scene.destroy();
+  }
+});
+
+function primeTestScene(frame: RenderClient["frame"] = () => {}) {
   const fakeClient: RenderClient = {
     attach: () => {},
     detach: () => {},
     display: () => {},
-    frame: () => {},
+    frame,
+    prepare: () => {},
     inFlight: () => 0,
     onPresented: () => () => {},
     onBackdrop: () => () => {},
@@ -137,6 +295,87 @@ test("scene preserves consumer inline isolation style and tracks shape-only moti
     () => fakeClient,
     () => fakeCapture,
   );
+}
+
+test("a replacing popover merges both bodies and drops its shadow only during dismissal", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  hosts.push(host);
+  const frames: Parameters<RenderClient["frame"]>[0][] = [];
+  primeTestScene((update) => frames.push(update));
+  const pending = new Set<FrameRequestCallback>();
+  vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation((callback) => {
+    pending.add(callback);
+    return pending.size;
+  });
+  vi.spyOn(globalThis, "cancelAnimationFrame").mockImplementation(() => {});
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(240);
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(160);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return this.hasAttribute("data-lg-button")
+      ? new DOMRect(108, 40, 44, 44)
+      : new DOMRect(10, 40, 240, 160);
+  });
+  const scene = createGlassScene({ root: host });
+  const root = createRoot(host);
+  const render = (open: boolean) =>
+    act(() => {
+      root.render(
+        <SceneContext value={{ scene, engine: null, fallback: null, root: host }}>
+          <GlassPopover open={open}>
+            <GlassPopoverTrigger>Settings</GlassPopoverTrigger>
+            <GlassPopoverPopup replaceTrigger>Options</GlassPopoverPopup>
+          </GlassPopover>
+        </SceneContext>,
+      );
+    });
+  try {
+    await Promise.resolve();
+    render(true);
+    const panel = host.querySelector<HTMLElement>("[data-lg-popover]")!;
+    const trigger = host.querySelector("button")!;
+    const id = scene.surfaceOf(panel)!.id;
+    let now = performance.now();
+    const step = (ms: number) => {
+      now += ms;
+      act(() => {
+        const batch = [...pending];
+        pending.clear();
+        for (const tick of batch) tick(now);
+      });
+      return frames.at(-1)?.surfaces.find((item) => item.id === id);
+    };
+    const first = step(24);
+    expect(first?.shapes).toHaveLength(2);
+    expect(first?.shapes?.[0]?.rect.width).toBeLessThan(240);
+    expect(first?.material?.shadow).toBeTruthy();
+    expect(panel.style.transform).toBe("");
+    expect(panel.querySelector("[data-lg-menu-face-proxy]")?.textContent).toBe("Settings");
+    expect(trigger.hasAttribute("data-lg-hidden")).toBe(true);
+    render(false);
+    const closing = step(16);
+    expect(closing?.material?.shadow).toBeNull();
+    expect(closing?.bleed).toEqual(first?.bleed);
+    render(true);
+    expect(step(16)?.material?.shadow).toBeTruthy();
+    step(1200);
+    expect(host.querySelector<HTMLElement>("[data-lg-popover-clip]")?.style.clipPath).toBe("");
+    render(false);
+    step(1500);
+    expect(panel.isConnected).toBe(false);
+    expect(trigger.hasAttribute("data-lg-hidden")).toBe(false);
+  } finally {
+    act(() => root.unmount());
+    scene.destroy();
+  }
+});
+
+test("scene preserves consumer inline isolation style and tracks shape-only motion without marking layoutChanged", () => {
+  const prevMatchMedia = globalThis.matchMedia;
+  Reflect.deleteProperty(globalThis, "matchMedia");
+
+  primeTestScene();
 
   const root = document.createElement("div");
   const keepIso = document.createElement("div");
@@ -206,5 +445,75 @@ test("scene preserves consumer inline isolation style and tracks shape-only moti
   } finally {
     scene.destroy();
     if (prevMatchMedia !== undefined) globalThis.matchMedia = prevMatchMedia;
+  }
+});
+
+test("the scene tells the worker which glass motion its surfaces can show, once per change", () => {
+  const prepared: (readonly string[])[] = [];
+  const fakeClient: RenderClient = {
+    attach: () => {},
+    detach: () => {},
+    display: () => {},
+    frame: () => {},
+    prepare: (motion) => prepared.push(motion),
+    inFlight: () => 0,
+    onPresented: () => () => {},
+    onBackdrop: () => () => {},
+    dispose: () => {},
+  };
+  const fakeCapture: Capture = {
+    scrollDeltas: () => new Float32Array(0),
+    scrolledFrom: () => false,
+    invalidate: () => {},
+    flush: () => {},
+    addSource: () => () => {},
+    scrollerOf: () => null,
+    settled: () => true,
+    destroy: () => {},
+  };
+  primeEngineModules(
+    () => fakeClient,
+    () => fakeCapture,
+  );
+  const root = document.createElement("div");
+  const button = document.createElement("div");
+  const toggle = document.createElement("div");
+  root.append(button, toggle);
+  document.body.append(root);
+  hosts.push(root);
+  const rafQueue: FrameRequestCallback[] = [];
+  vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation((cb) => {
+    rafQueue.push(cb);
+    return rafQueue.length;
+  });
+  vi.spyOn(globalThis, "cancelAnimationFrame").mockImplementation(() => {});
+  let now = performance.now() + 100;
+  const frame = () => {
+    now += 16;
+    for (const cb of rafQueue.splice(0)) cb(now);
+  };
+
+  const scene = createGlassScene({ root });
+  try {
+    scene.addSurface(button);
+    frame();
+    expect(prepared).toEqual([]);
+    // A switch: a lens without a body.
+    const thumb = scene.addSurface(toggle, { body: false, lensHeight: 30 });
+    frame();
+    expect(prepared).toEqual([["thumb"]]);
+    // Nothing new to say: nothing is sent.
+    scene.requestFrame();
+    frame();
+    expect(prepared).toHaveLength(1);
+    // Now a segmented control's lens over its body.
+    thumb.update({ body: true });
+    frame();
+    expect(prepared.at(-1)).toEqual(["lens"]);
+    thumb.remove();
+    frame();
+    expect(prepared.at(-1)).toEqual([]);
+  } finally {
+    scene.destroy();
   }
 });

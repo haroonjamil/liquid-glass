@@ -1,5 +1,5 @@
 import { expect, test } from "vite-plus/test";
-import { createMorph, morphFrame, retarget, stepMorph } from "../src/motion/menu";
+import { contentBlur, createMorph, morphFrame, retarget, stepMorph } from "../src/motion/menu";
 
 const geometry = {
   panel: { x: 0, y: 0, width: 256, height: 532 },
@@ -107,4 +107,23 @@ test("a context menu grows from its point and has no button", () => {
   retarget(motion, true, false);
   stepMorph(motion, 0.1);
   expect(morphFrame(motion, from).merge).toBe(0);
+});
+
+test("opening content blurs in whole pixels, a few distinct radii over the fade", () => {
+  expect(contentBlur(3.4, 0.2)).toBe("blur(3px)");
+  expect(contentBlur(1.6, 0.5)).toBe("blur(2px)");
+  expect(contentBlur(0.49, 0.9)).toBe("");
+  // Not yet visible: nothing to blur.
+  expect(contentBlur(3.4, 0)).toBe("");
+  const motion = createMorph();
+  retarget(motion, true, false);
+  const radii = new Set<string>();
+  for (let i = 1; i <= 120; i++) {
+    stepMorph(motion, 1 / 120);
+    const frame = morphFrame(motion, geometry);
+    radii.add(contentBlur(frame.blur, frame.contentAlpha));
+  }
+  expect([...radii].every((filter) => /^(blur\(\dpx\))?$/.test(filter))).toBe(true);
+  expect(radii.size).toBeLessThanOrEqual(5);
+  expect(radii.has("")).toBe(true);
 });

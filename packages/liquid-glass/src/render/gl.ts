@@ -62,6 +62,31 @@ export function finishProgram(gl: GL, pending: PendingProgram): WebGLProgram {
   return program;
 }
 
+/** `KHR_parallel_shader_compile`'s query, in case the extension object leaves it out. */
+const COMPLETION_STATUS_KHR = 0x91b1;
+
+/**
+ * The query that tells whether a link has finished without waiting for it, or null where the
+ * driver links synchronously (`KHR_parallel_shader_compile` is missing) and a link can't be
+ * watched: there, the first status check after `linkProgram` waits for it.
+ */
+export function completionQuery(gl: GL): number | null {
+  const extension = gl.getExtension("KHR_parallel_shader_compile") as {
+    COMPLETION_STATUS_KHR?: number;
+  } | null;
+  if (!extension) return null;
+  return extension.COMPLETION_STATUS_KHR ?? COMPLETION_STATUS_KHR;
+}
+
+/**
+ * Whether `finishProgram` would return at once: the link is done (or failed), or can't be watched
+ * (`query` null), or the context is gone (and every status reads null).
+ */
+export function linkDone(gl: GL, pending: PendingProgram, query: number | null): boolean {
+  if (query === null) return true;
+  return gl.getProgramParameter(pending.program, query) !== false;
+}
+
 /** Release a pending program that will never be finished (disposed before first use). */
 export function abortProgram(gl: GL, pending: PendingProgram | null | undefined): void {
   if (!pending) return;
@@ -156,9 +181,17 @@ export class DataTexture {
     // These flags would otherwise rescale the table by its fourth component.
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-    const needed = rows * this.width * 4;
-    const padded = data.length >= needed ? data : pad(data, needed);
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, this.width, rows, gl.RGBA, gl.FLOAT, padded, 0);
+    if (rows === 1) {
+      // Single-row tables (scroll offsets, small clip/owner tables) upload only their live texels.
+      const width = Math.min(this.width, Math.max(1, texels));
+      const needed = width * 4;
+      const upload = data.length >= needed ? data : pad(data, needed);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, width, 1, gl.RGBA, gl.FLOAT, upload, 0);
+    } else {
+      const needed = rows * this.width * 4;
+      const padded = data.length >= needed ? data : pad(data, needed);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, this.width, rows, gl.RGBA, gl.FLOAT, padded, 0);
+    }
   }
 
   dispose(): void {

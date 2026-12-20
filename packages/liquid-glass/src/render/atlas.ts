@@ -83,8 +83,9 @@ export class Atlas {
   /** Bitmaps that could not be placed (too large or out of pages); reported once each. */
   readonly dropped = new Set<number>();
 
-  /** Whether this engine uploads canvas snapshots with straight alpha; probed on first use. */
+  /** Whether this engine uploads canvas snapshots with straight alpha; probed asynchronously at startup. */
   private straightSnapshots: boolean | null = null;
+  private straightProbe: { buffer: WebGLBuffer; sync: WebGLSync | null } | null = null;
   private premultiplier: {
     program: WebGLProgram;
     origin: WebGLUniformLocation | null;
@@ -95,6 +96,7 @@ export class Atlas {
   constructor(private gl: GL) {
     this.maxSize = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
     this.pageSize = Math.min(4096, this.maxSize);
+    this.startStraightProbe();
   }
 
   get(id: number): Placement | null {
@@ -154,15 +156,29 @@ export class Atlas {
 
   /** After a context restore: new pages, every retained bitmap uploaded again. */
   restore(gl: GL): void {
+    this.straightProbe = null;
     this.gl = gl;
     this.maxSize = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
     this.pageSize = Math.min(4096, this.maxSize);
     this.pages = [];
     this.premultiplier = null;
+    if (this.straightSnapshots === null) this.startStraightProbe();
     this.repack();
   }
 
+  /** Drop every scene bitmap and page while keeping the GL context's probe and premultiplier. */
+  reset(): void {
+    for (const page of this.pages) if (page) this.gl.deleteTexture(page.texture);
+    for (const entry of this.entries.values()) entry.image.close();
+    this.pages = [];
+    this.entries.clear();
+    this.dropped.clear();
+    this.dead = 0;
+    this.generation += 1;
+  }
+
   dispose(): void {
+    this.dropStraightProbe();
     for (const page of this.pages) if (page) this.gl.deleteTexture(page.texture);
     if (this.premultiplier) {
       this.gl.deleteProgram(this.premultiplier.program);
@@ -309,31 +325,89 @@ export class Atlas {
     gl.texSubImage2D(gl.TEXTURE_2D, 0, place.x, place.y, gl.RGBA, gl.UNSIGNED_BYTE, image);
   }
 
+  /**
+   * Kick off the 1 px straight-alpha probe into a PBO at startup so the GPU finishes it before the
+   * first DOM capture arrives, avoiding an ~18 ms synchronous `readPixels` stall on frame 1.
+   */
+  private startStraightProbe(): void {
+    if (this.straightSnapshots !== null || this.straightProbe) return;
+    if (typeof OffscreenCanvas === "undefined") return;
+    const gl = this.gl;
+    if (typeof gl.getBufferSubData !== "function" || typeof gl.fenceSync !== "function") return;
+    const canvas = new OffscreenCanvas(1, 1);
+    const context = canvas.getContext("2d");
+    if (!context) return;
+    context.fillStyle = "rgba(255, 255, 255, 0.1)";
+    context.fillRect(0, 0, 1, 1);
+    const image = canvas.transferToImageBitmap();
+    const texture = gl.createTexture();
+    const framebuffer = gl.createFramebuffer();
+    const buffer = gl.createBuffer();
+    const previous = gl.getParameter(gl.FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
+    gl.bufferData(gl.PIXEL_PACK_BUFFER, 4, gl.STREAM_READ);
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, 0);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, previous);
+    gl.deleteFramebuffer(framebuffer);
+    gl.deleteTexture(texture);
+    image.close();
+    this.straightProbe = { buffer, sync };
+  }
+
+  private dropStraightProbe(): void {
+    const probe = this.straightProbe;
+    if (!probe) return;
+    this.straightProbe = null;
+    if (probe.sync) this.gl.deleteSync(probe.sync);
+    this.gl.deleteBuffer(probe.buffer);
+  }
+
   /** Upload a 1 px snapshot of 10% white and read it back: 255 is straight alpha, 26 premultiplied. */
   private straight(): boolean {
     if (this.straightSnapshots !== null) return this.straightSnapshots;
     const gl = this.gl;
-    let straight = false;
-    const canvas = new OffscreenCanvas(1, 1);
-    const context = canvas.getContext("2d");
-    if (context) {
-      context.fillStyle = "rgba(255, 255, 255, 0.1)";
-      context.fillRect(0, 0, 1, 1);
-      const image = canvas.transferToImageBitmap();
-      const texture = gl.createTexture();
-      const framebuffer = gl.createFramebuffer();
-      const previous = gl.getParameter(gl.FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
-      gl.bindTexture(gl.TEXTURE_2D, texture);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
-      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+    const probe = this.straightProbe;
+    if (probe) {
+      this.straightProbe = null;
       const pixel = new Uint8Array(4);
-      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
-      straight = (pixel[0] ?? 0) > 128;
-      gl.bindFramebuffer(gl.FRAMEBUFFER, previous);
-      gl.deleteFramebuffer(framebuffer);
-      gl.deleteTexture(texture);
-      image.close();
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, probe.buffer);
+      gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, pixel);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      if (probe.sync) gl.deleteSync(probe.sync);
+      gl.deleteBuffer(probe.buffer);
+      this.straightSnapshots = (pixel[0] ?? 0) > 128;
+      return this.straightSnapshots;
+    }
+    let straight = false;
+    if (typeof OffscreenCanvas !== "undefined") {
+      const canvas = new OffscreenCanvas(1, 1);
+      const context = canvas.getContext("2d");
+      if (context) {
+        context.fillStyle = "rgba(255, 255, 255, 0.1)";
+        context.fillRect(0, 0, 1, 1);
+        const image = canvas.transferToImageBitmap();
+        const texture = gl.createTexture();
+        const framebuffer = gl.createFramebuffer();
+        const previous = gl.getParameter(gl.FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
+        gl.bindTexture(gl.TEXTURE_2D, texture);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+        const pixel = new Uint8Array(4);
+        gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+        straight = (pixel[0] ?? 0) > 128;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, previous);
+        gl.deleteFramebuffer(framebuffer);
+        gl.deleteTexture(texture);
+        image.close();
+      }
     }
     this.straightSnapshots = straight;
     return straight;

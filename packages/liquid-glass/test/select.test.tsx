@@ -346,6 +346,7 @@ test("invalid select hides the trigger ring while morphed and matches proxy radi
     layoutChanged: false,
     addSurface: (el) => fakeSurface(el),
     surfaceOf: () => null,
+    frameOf: () => ({ next: 0, shown: 0 }),
     animate: () => () => {},
     addSource: () => () => {},
     requestFrame() {},
@@ -358,7 +359,7 @@ test("invalid select hides the trigger ring while morphed and matches proxy radi
   const sceneCtx: SceneContextValue = {
     scene: fakeScene,
     engine: null,
-    failed: null,
+    fallback: null,
     root: document.body,
   };
 

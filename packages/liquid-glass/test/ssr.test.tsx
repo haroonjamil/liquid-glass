@@ -60,6 +60,18 @@ import {
   preloadGlassEngine,
 } from "../src/react";
 
+test("the search focus ring defaults on and can be disabled per field", () => {
+  const html = renderToString(
+    <GlassScene>
+      <GlassSearchField />
+      <GlassSearchField expandable focusRing={false} />
+      <GlassComposer onSend={() => {}} />
+    </GlassScene>,
+  );
+  expect(html.match(/data-lg-search-ring/g)).toHaveLength(1);
+  expect(html).not.toContain("focusRing");
+});
+
 test("all exported components render cleanly under Node SSR with zero warnings", () => {
   expect(typeof window).toBe("undefined");
   expect(typeof document).toBe("undefined");

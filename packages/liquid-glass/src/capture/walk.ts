@@ -41,15 +41,20 @@ import {
 import { rasteriseSvg, svgMarkup } from "./svg";
 import {
   drawRun,
+  drawTextSheet,
   hasVisibleText,
+  layoutRun,
   lineStarts,
   linesOf,
   lineText,
   measure,
   metricsOf,
   rasterScale,
+  type Run,
+  type RunLayout,
   runKey,
   runRect,
+  type SheetRun,
   spaceRendered,
   type TextStyle,
   textStyleOf,
@@ -64,6 +69,7 @@ import type {
   Ellipsis,
   Frame,
   Resource,
+  RunMeta,
   TextRecord,
   Walk,
 } from "./types";
@@ -110,6 +116,44 @@ const PLACEHOLDER: Rgba = [0.5, 0.5, 0.5, 0.18];
 /** Clip rects for an axis that does not clip. */
 const HUGE = 1e7;
 const LABELS = "data-lg-labels";
+/** Set while labels hidden for the glass are shown to be read: no fade may start from hidden. */
+const LIFTED = "data-lg-lifted";
+const SHEET_MAX_W = 1024;
+const SHEET_MAX_H = 512;
+const SHEET_GAP = 1;
+
+/** Sentinel resources for queued text drafts awaiting end-of-pass sheet rasterisation. */
+const PENDING_RESOURCE: Resource = {
+  key: "",
+  bitmap: 0,
+  state: "pending",
+  width: 0,
+  height: 0,
+  refs: 0,
+  waiting: new Set(),
+  owned: true,
+  keep: false,
+  meta: null,
+  generation: 0,
+};
+const CANCELLED_RESOURCE: Resource = {
+  ...PENDING_RESOURCE,
+  state: "failed",
+  waiting: new Set(),
+};
+
+interface CachedTextRun {
+  readonly res: Resource;
+  readonly source: Rect;
+  readonly meta: RunMeta;
+}
+
+interface PendingTextGroup {
+  readonly cacheKey: string;
+  readonly run: Run;
+  readonly layout: RunLayout;
+  readonly waiters: { readonly draft: BitmapDraft; readonly record: { drafts: Draft[] } }[];
+}
 
 // Key parts for an element's drafts. Text nodes use the line index as their part.
 const PART_BOX = 0;
@@ -193,6 +237,9 @@ export class Walker {
   /** Form fields, to notice values set from script. */
   readonly forms = new Set<ElementRecord>();
   private readonly keys = new WeakMap<Node, number[]>();
+  private readonly textCache = new Map<string, CachedTextRun>();
+  private readonly pendingText = new Map<string, PendingTextGroup>();
+  private nextSheet = 1;
   private nextKey = 1;
   private readonly range = document.createRange();
   private lifted: Element[] = [];
@@ -243,12 +290,133 @@ export class Walker {
 
   /** Put back what `begin` and the walk lifted. Always called, in the same task. */
   end(): void {
-    for (const host of this.lifted) host.setAttribute(LABELS, "");
+    this.pendingText.clear();
+    for (const host of this.lifted) {
+      host.setAttribute(LABELS, "");
+      host.removeAttribute(LIFTED);
+    }
     this.lifted = [];
+  }
+
+  /**
+   * Rasterise all text runs missed during this pass: a lone miss draws tightly on its own, while
+   * multiple misses pack into shared sheets (one `transferToImageBitmap` and atlas upload per
+   * sheet instead of one per line). Must run before `ledger.commit()`.
+   */
+  flushText(): void {
+    if (!this.pendingText.size) return;
+    const singles: PendingTextGroup[] = [];
+    const sheetable: PendingTextGroup[] = [];
+    for (const group of this.pendingText.values()) {
+      const live = group.waiters.filter((w) => w.draft.res === PENDING_RESOURCE);
+      if (!live.length) continue;
+      group.waiters.length = 0;
+      for (const w of live) group.waiters.push(w);
+      if (group.layout.pixelWidth <= SHEET_MAX_W && group.layout.pixelHeight <= SHEET_MAX_H) {
+        sheetable.push(group);
+      } else {
+        singles.push(group);
+      }
+    }
+    this.pendingText.clear();
+    if (sheetable.length === 1) singles.push(sheetable.pop()!);
+
+    for (const group of singles) {
+      const drawn = drawRun(group.run, group.layout);
+      if (!drawn) {
+        this.discardPending(group);
+        continue;
+      }
+      const res = this.store.putSync(group.cacheKey, drawn.image);
+      res.meta = drawn.meta;
+      const source: Rect = { x: 0, y: 0, width: res.width, height: res.height };
+      for (const { draft } of group.waiters) {
+        draft.res = res;
+        draft.source = source;
+        this.ledger.adopt(draft);
+      }
+    }
+
+    if (sheetable.length) {
+      sheetable.sort((a, b) => b.layout.pixelHeight - a.layout.pixelHeight);
+      type Placed = { readonly group: PendingTextGroup; readonly x: number; readonly y: number };
+      const flushSheet = (placed: Placed[], width: number, height: number) => {
+        if (!placed.length) return;
+        const entries: SheetRun[] = placed.map(({ group, x, y }) => ({
+          run: group.run,
+          layout: group.layout,
+          x,
+          y,
+        }));
+        const image = drawTextSheet(entries, width, height);
+        if (!image) {
+          for (const { group } of placed) this.discardPending(group);
+          return;
+        }
+        const res = this.store.putSync(`ts|${this.epoch}|${this.nextSheet++}`, image);
+        for (const { group, x, y } of placed) {
+          const source: Rect = {
+            x,
+            y,
+            width: group.layout.pixelWidth,
+            height: group.layout.pixelHeight,
+          };
+          this.textCache.set(group.cacheKey, { res, source, meta: group.layout.meta });
+          for (const { draft } of group.waiters) {
+            draft.res = res;
+            draft.source = source;
+            this.ledger.adopt(draft);
+          }
+        }
+      };
+
+      let placed: Placed[] = [];
+      let cursorX = 0;
+      let cursorY = 0;
+      let shelfHeight = 0;
+      let usedWidth = 0;
+      for (const group of sheetable) {
+        const w = group.layout.pixelWidth;
+        const h = group.layout.pixelHeight;
+        if (cursorX > 0 && cursorX + w > SHEET_MAX_W) {
+          cursorY += shelfHeight + SHEET_GAP;
+          cursorX = 0;
+          shelfHeight = 0;
+        }
+        if (cursorY + h > SHEET_MAX_H && placed.length > 0) {
+          flushSheet(placed, usedWidth, cursorY + shelfHeight);
+          placed = [];
+          cursorX = 0;
+          cursorY = 0;
+          shelfHeight = 0;
+          usedWidth = 0;
+        }
+        placed.push({ group, x: cursorX, y: cursorY });
+        cursorX += w + SHEET_GAP;
+        if (cursorX - SHEET_GAP > usedWidth) usedWidth = cursorX - SHEET_GAP;
+        if (h > shelfHeight) shelfHeight = h;
+      }
+      if (placed.length) flushSheet(placed, usedWidth, cursorY + shelfHeight);
+      if (this.textCache.size > 1024) {
+        for (const [k, entry] of this.textCache) {
+          if (entry.res.state !== "ready") this.textCache.delete(k);
+        }
+      }
+    }
+  }
+
+  private discardPending(group: PendingTextGroup): void {
+    for (const { draft, record } of group.waiters) {
+      draft.res = CANCELLED_RESOURCE;
+      const idx = record.drafts.indexOf(draft);
+      if (idx >= 0) record.drafts.splice(idx, 1);
+    }
+    this.ledger.markStructural();
   }
 
   private lift(host: Element): void {
     if (!host.hasAttribute(LABELS)) return;
+    host.setAttribute(LIFTED, "");
     host.removeAttribute(LABELS);
     this.lifted.push(host);
   }
@@ -285,7 +453,17 @@ export class Walker {
   /** Capture an element in place (creating its record on first sight). */
   walk(el: Element, input: Walk, parent: ElementRecord | null, deep: boolean): ElementRecord {
     let record = this.records.get(el);
+    const isNew = !record;
     const previous = record ? record.children : [];
+    const prevState = record?.state;
+    const prevLayered = record?.layered;
+    const prevContext = record?.context;
+    const prevZ = record?.z;
+    const prevTop = record?.top;
+    const prevDraftKeys = record ? record.drafts.map((d) => d.key) : null;
+    const prevTextKeys = record
+      ? record.children.map((c) => (c.kind === "text" ? c.drafts.map((d) => d.key) : null))
+      : null;
     if (record) {
       this.retireOwn(record);
       record.parent = parent;
@@ -330,6 +508,18 @@ export class Walker {
         if (child.kind === "element" && child.parent !== record) continue; // moved elsewhere
         this.drop(child);
       }
+    }
+    if (
+      isNew ||
+      prevState !== record.state ||
+      prevLayered !== record.layered ||
+      prevContext !== record.context ||
+      prevZ !== record.z ||
+      prevTop !== record.top ||
+      !sameDraftKeys(prevDraftKeys!, record.drafts) ||
+      !sameChildren(previous, prevTextKeys!, record.children)
+    ) {
+      this.ledger.markStructural();
     }
     return record;
   }
@@ -381,8 +571,19 @@ export class Walker {
     this.ledger.touch(draft);
   }
 
+  private retireDraft(draft: Draft): void {
+    if (draft.kind === "bitmap") {
+      if (draft.res === PENDING_RESOURCE) {
+        draft.res = CANCELLED_RESOURCE;
+        return;
+      }
+      if (draft.res === CANCELLED_RESOURCE) return;
+    }
+    this.ledger.retire(draft);
+  }
+
   private retireOwn(record: ElementRecord): void {
-    for (const draft of record.drafts) this.ledger.retire(draft);
+    for (const draft of record.drafts) this.retireDraft(draft);
     record.drafts = [];
     this.frames.scrollers.get(record.boxScroller)?.sticky.delete(record);
     this.forms.delete(record);
@@ -391,7 +592,7 @@ export class Walker {
   /** Forget a record that left the tree, with everything below it. */
   drop(node: ElementRecord | TextRecord): void {
     if (node.kind === "text") {
-      for (const draft of node.drafts) this.ledger.retire(draft);
+      for (const draft of node.drafts) this.retireDraft(draft);
       node.drafts = [];
       return;
     }
@@ -406,6 +607,7 @@ export class Walker {
 
   private adopt(draft: Draft, record: { drafts: Draft[] }): void {
     record.drafts.push(draft);
+    if (draft.kind === "bitmap" && draft.res === PENDING_RESOURCE) return;
     this.ledger.adopt(draft);
   }
 
@@ -422,6 +624,12 @@ export class Walker {
       this.lift(el);
     }
     const style = getComputedStyle(el);
+    const display = style.display;
+    if (display === "none") {
+      record.state = "hidden";
+      record.rect = { x: 0, y: 0, width: 0, height: 0 };
+      return;
+    }
     const position = style.position;
     const tag = el.tagName;
     record.top =
@@ -439,11 +647,6 @@ export class Walker {
     const bounds = el.getBoundingClientRect();
     const rect = this.frames.normalise(bounds, frame.scroller);
     record.rect = rect;
-    const display = style.display;
-    if (display === "none") {
-      record.state = "hidden";
-      return;
-    }
     if (bounds.width > 0 && bounds.height > 0 && !this.visible(rect, frame)) {
       record.state = "culled";
       return;
@@ -649,12 +852,17 @@ export class Walker {
   ): void {
     const fill = parseColor(style.backgroundColor) ?? TRANSPARENT;
     let borderColor: Rgba = TRANSPARENT;
-    const sides = ["Top", "Right", "Bottom", "Left"] as const;
     for (let side = 0; side < 4; side += 1) {
       if ((borders[side] ?? 0) <= 0) continue;
-      const name = sides[side] ?? "Top";
-      borderColor =
-        parseColor(style.getPropertyValue(`border-${name.toLowerCase()}-color`)) ?? TRANSPARENT;
+      const raw =
+        side === 0
+          ? style.borderTopColor
+          : side === 1
+            ? style.borderRightColor
+            : side === 2
+              ? style.borderBottomColor
+              : style.borderLeftColor;
+      borderColor = parseColor(raw) ?? TRANSPARENT;
       break;
     }
     const bordered = borderColor[3] > 0;
@@ -846,6 +1054,7 @@ export class Walker {
         input.zoom,
         base,
         fill,
+        record,
         this.labelDpr(node.parentElement, base.owner),
       );
       if (draft) this.adopt(draft, record);
@@ -860,7 +1069,7 @@ export class Walker {
       : this.dpr;
   }
 
-  /** A text run's draft, drawing its bitmap unless an identical run is cached. */
+  /** A text run's draft, reusing a cached sheet/bitmap or queueing it for end-of-pass batching. */
   private run(
     key: number,
     text: string,
@@ -869,21 +1078,56 @@ export class Walker {
     zoom: number,
     base: { owner: number; scroller: number; clip: number; opacity: number },
     fill: boolean,
+    ownerRecord: { drafts: Draft[] },
     dpr = this.dpr,
   ): BitmapDraft | null {
     if (box.width <= 0 || box.height <= 0) return null;
-    const run = { text, style, box, zoom, dpr, fill, subpixel: base.owner !== 0 };
+    const run: Run = { text, style, box, zoom, dpr, fill, subpixel: base.owner !== 0 };
     const cacheKey = `${this.epoch}${runKey(run)}`;
-    let resource = this.store.get(cacheKey);
-    if (!resource) {
-      const drawn = drawRun(run);
-      if (!drawn) return null;
-      resource = this.store.putSync(cacheKey, drawn.image);
-      resource.meta = drawn.meta;
+    const cached = this.textCache.get(cacheKey);
+    if (cached) {
+      if (cached.res.state === "ready") {
+        // Wake the sheet if it was sitting in the idle pool.
+        this.store.get(cached.res.key);
+        return this.bitmap(
+          key,
+          base,
+          runRect(box, zoom, dpr, cached.meta, cached.source),
+          ZERO_RADII,
+          cached.res,
+          cached.source,
+        );
+      }
+      this.textCache.delete(cacheKey);
     }
-    const meta = resource.meta;
-    if (!meta) return null;
-    return this.bitmap(key, base, runRect(box, zoom, dpr, meta, resource), ZERO_RADII, resource);
+    const resource = this.store.get(cacheKey);
+    if (resource?.meta) {
+      return this.bitmap(
+        key,
+        base,
+        runRect(box, zoom, dpr, resource.meta, resource),
+        ZERO_RADII,
+        resource,
+      );
+    }
+    const layout = layoutRun(run);
+    if (!layout) return null;
+    const size = { width: layout.pixelWidth, height: layout.pixelHeight };
+    const draft = this.bitmap(
+      key,
+      base,
+      runRect(box, zoom, dpr, layout.meta, size),
+      ZERO_RADII,
+      PENDING_RESOURCE,
+      { x: 0, y: 0, width: layout.pixelWidth, height: layout.pixelHeight },
+    );
+    let group = this.pendingText.get(cacheKey);
+    if (!group) {
+      group = { cacheKey, run, layout, waiters: [] };
+      this.pendingText.set(cacheKey, group);
+    }
+    group.waiters.push({ draft, record: ownerRecord });
+    return draft;
   }
 
   /** The list marker of a list item: a bullet or a number, drawn as a text run. */
@@ -967,7 +1211,16 @@ export class Walker {
       : inside
         ? contentLeft
         : contentLeft - gap - width;
-    const draft = this.run(key, text, markerStyle, { x, y: top, width, height }, zoom, base, false);
+    const draft = this.run(
+      key,
+      text,
+      markerStyle,
+      { x, y: top, width, height },
+      zoom,
+      base,
+      false,
+      record,
+    );
     if (draft) this.adopt(draft, record);
   }
 
@@ -1277,6 +1530,7 @@ export class Walker {
         zoom,
         textBase,
         false,
+        record,
       );
       if (draft) this.adopt(draft, record);
     };
@@ -1356,7 +1610,37 @@ export class Walker {
     this.retireOwn(record);
     record.children = [];
     record.state = "culled";
+    this.ledger.markStructural();
   }
+}
+
+function sameDraftKeys(previous: readonly number[], current: readonly Draft[]): boolean {
+  if (previous.length !== current.length) return false;
+  for (let i = 0; i < previous.length; i += 1) {
+    if (previous[i] !== current[i]?.key) return false;
+  }
+  return true;
+}
+
+function sameChildren(
+  previous: readonly (ElementRecord | TextRecord)[],
+  prevTextKeys: readonly (readonly number[] | null)[],
+  current: readonly (ElementRecord | TextRecord)[],
+): boolean {
+  if (previous.length !== current.length) return false;
+  for (let i = 0; i < previous.length; i += 1) {
+    const a = previous[i]!;
+    const b = current[i]!;
+    if (a.kind !== b.kind) return false;
+    if (a.kind === "element") {
+      if (a !== b) return false;
+    } else if (b.kind === "text") {
+      if (a.node !== b.node) return false;
+      const keys = prevTextKeys[i];
+      if (!keys || !sameDraftKeys(keys, b.drafts)) return false;
+    }
+  }
+  return true;
 }
 
 function firstText(element: Element): Text | null {

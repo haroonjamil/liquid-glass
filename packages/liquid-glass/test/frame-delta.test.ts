@@ -132,3 +132,56 @@ test("scrolling back where it was is a change, however the offsets are kept", ()
   expect(drawn(20)).toBe(0);
   expect(drawn(10)).toBe(1);
 });
+
+test("startup never waits for a link where links can be watched, and warms variants after", () => {
+  const COMPLETION = 0x91b1;
+  const sources = new Map<object, string>();
+  const names = new Map<object, string>();
+  const done = new Set<string>();
+  const recording = recordingGl({
+    getExtension: (name: never) =>
+      name === "KHR_parallel_shader_compile" ? { COMPLETION_STATUS_KHR: COMPLETION } : null,
+    shaderSource: (shader: never, source: never) => {
+      sources.set(shader, source);
+    },
+    attachShader: (program: never, shader: never) => {
+      const source = sources.get(shader) ?? "";
+      const name =
+        /#define (GLASS_\w+)/.exec(source)?.[1] ??
+        (source.includes("uBoxes") ? "measure" : (names.get(program) ?? `program${names.size}`));
+      names.set(program, name);
+    },
+    getProgramParameter: (program: never, name: never) =>
+      name === COMPLETION ? done.has(names.get(program) ?? "") || done.has("*") : true,
+  });
+  const statusChecks = () =>
+    recording.named("getProgramParameter").filter((call) => call.args[1] !== COMPLETION);
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  const canvas = { width: 256, height: 256 } as unknown as OffscreenCanvas;
+  const renderer = new Renderer(canvas, recording.gl, false);
+  expect(recording.named("linkProgram")).toHaveLength(5);
+  expect(renderer.start()).toBe(false);
+  expect(renderer.lost).toBe(true);
+  expect(renderer.startPending).toBe(true);
+  expect(statusChecks()).toHaveLength(0);
+
+  // Everything but the meter links: the renderer can draw; the meter links on its own time.
+  for (const program of names.values()) if (program !== "measure") done.add(program);
+  expect(renderer.start()).toBe(true);
+  expect(renderer.lost).toBe(false);
+  expect(renderer.startPending).toBe(false);
+  expect(statusChecks()).toHaveLength(4);
+  expect(renderer.linksInBackground).toBe(true);
+
+  // A scene with a switch links its thumbs first; each step only starts or takes in a link.
+  const linked = () => recording.named("linkProgram").length;
+  expect(renderer.warm(["thumb"])).toBe(true);
+  expect(linked()).toBe(6);
+  expect(renderer.warm(["thumb"])).toBe(true);
+  expect(linked()).toBe(6);
+  done.add("*");
+  for (let step = 0; step < 20 && renderer.warm(["thumb"]); step += 1);
+  expect(linked()).toBe(10);
+  expect(renderer.warm(["thumb"])).toBe(false);
+  renderer.dispose();
+});

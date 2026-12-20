@@ -1,7 +1,9 @@
 import { useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { createSpring, springSet, springTo, stepSpring } from "../core/spring";
-import { GlassCallout, type GlassCalloutProps } from "./callout";
+import { createMorph, type Morph } from "../motion/menu";
+import { animatePanelMorph, resetTrigger, type PanelGeometry } from "./panel-morph";
+import { useCalloutSurface, type GlassCalloutProps } from "./callout";
 import {
   GlassDialog,
   GlassDialogTrigger,
@@ -16,6 +18,7 @@ import {
   prefersReducedMotion,
   runMotion,
   SceneContext,
+  SurfaceContext,
   useIsomorphicLayoutEffect,
   useMergedRef,
 } from "./hooks";
@@ -77,6 +80,10 @@ function Panel({
   arrow = true,
   replaceTrigger = false,
   radius = 24,
+  material,
+  tint,
+  appearance,
+  adaptive,
   width = 300,
   maxHeight = Infinity,
   autoFocus = true,
@@ -94,8 +101,22 @@ function Panel({
   const [shown, setShown] = useState(open);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const panel = useRef<HTMLDivElement>(null);
+  const clip = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
-  const merged = useMergedRef(panel, ref);
+  const morphing = replaceTrigger && !!scene && !scene.error;
+  const geometry = useRef<PanelGeometry | null>(null);
+  const morph = useRef<Morph | null>(null);
+  const proxy = useRef<HTMLDivElement>(null);
+  const faceRef = useMergedRef(proxy, dialog.setFaceHost);
+  const { merged, surface } = useCalloutSurface({
+    pointAt: arrow && !replaceTrigger ? anchor : null,
+    radius,
+    material,
+    tint,
+    appearance,
+    adaptive,
+    ref: useMergedRef(panel, ref),
+  });
   const origin = useRef({ x: 0.16, y: 0.16, dx: 0, dy: 0 });
   const [portals] = useState(() => new Set<HTMLElement>());
   const [position] = useState(() => ({ x: createSpring(), y: createSpring() }));
@@ -183,6 +204,11 @@ function Panel({
       origin.current = replaceTrigger
         ? { x: sx, y: sy, dx: (ax - size.width / 2) * sx, dy: (ay - next.maxHeight / 2) * sy }
         : { x: 0.16, y: 0.16, dx: 0, dy: 0 };
+      geometry.current = {
+        panel: { x: 0, y: 0, width: size.width, height: next.maxHeight },
+        button: { x: r.left - left, y: r.top - top, width: r.width, height: r.height },
+        side: next.side,
+      };
       node.style.transformOrigin = `${ax}px ${ay}px`;
       // Spring between explicit placements, but follow scrolling and resizing
       // directly. Keep the current velocity if another choice interrupts a move.
@@ -241,7 +267,7 @@ function Panel({
       window.removeEventListener("scroll", layout, true);
       window.removeEventListener("resize", layout);
       if (replaceTrigger) {
-        source.removeAttribute("data-lg-hidden");
+        resetTrigger(source);
         source.removeAttribute("data-lg-popover-source");
         source.style.removeProperty("--_lg-source-opacity");
       }
@@ -260,6 +286,47 @@ function Panel({
     position,
     portals,
   ]);
+
+  useIsomorphicLayoutEffect(() => {
+    const node = panel.current;
+    const mask = clip.current;
+    const scroll = inner.current;
+    const source = trigger.current;
+    if (!shown || !node || !mask || !scroll || !source) return;
+    if (!morphing) {
+      if (morph.current) {
+        surface?.setShapes([], "morph");
+        morph.current = null;
+        mask.style.clipPath = "";
+        scroll.style.transform = "";
+        scroll.style.transformOrigin = "";
+        scroll.style.filter = "";
+      }
+      return;
+    }
+    // Changing the mode on an already visible popover should only reposition it.
+    const immediate = open && wasOpen.current && !morph.current;
+    node.style.transform = "";
+    node.style.opacity = "";
+    return animatePanelMorph({
+      state: (morph.current ??= createMorph()),
+      opening: open,
+      geometry,
+      trigger: source,
+      mask,
+      inner: scroll,
+      proxy,
+      scene,
+      surface,
+      radius,
+      replace: true,
+      immediate,
+      onClosed() {
+        morph.current = null;
+        setShown(false);
+      },
+    });
+  }, [open, shown, trigger, morphing, scene, surface, radius]);
 
   useGlassTransition(
     open,
@@ -284,6 +351,7 @@ function Panel({
       }
     },
     {
+      enabled: !morphing,
       onRest: () => {
         if (!open) setShown(false);
       },
@@ -334,11 +402,9 @@ function Panel({
 
   if (!shown) return null;
   return (
-    <GlassCallout
+    <div
       {...props}
       ref={merged}
-      pointAt={arrow && !replaceTrigger ? anchor : null}
-      radius={radius}
       role={dialog.role}
       id={dialog.popupId}
       aria-labelledby={
@@ -367,11 +433,19 @@ function Panel({
         onFocusCapture?.(e);
       }}
     >
-      <PopoverPortals value={portals}>
-        <div data-lg-popover-scroll="" ref={inner}>
-          <div data-lg-popover-content="">{children}</div>
-        </div>
-      </PopoverPortals>
-    </GlassCallout>
+      <SurfaceContext value={surface}>
+        {morphing && (
+          <div ref={faceRef} data-lg-menu-face-proxy="" data-lg-ignore="" aria-hidden="true" />
+        )}
+        <PopoverPortals value={portals}>
+          {/* Clip the moving scroller, so the content spring cannot grow its scroll range. */}
+          <div data-lg-popover-clip="" ref={clip}>
+            <div data-lg-popover-scroll="" ref={inner}>
+              <div data-lg-popover-content="">{children}</div>
+            </div>
+          </div>
+        </PopoverPortals>
+      </SurfaceContext>
+    </div>
   );
 }

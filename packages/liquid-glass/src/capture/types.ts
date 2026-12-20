@@ -110,7 +110,7 @@ export interface BoxDraft extends DraftBase {
 
 export interface BitmapDraft extends DraftBase {
   readonly kind: "bitmap";
-  readonly res: Resource;
+  res: Resource;
   source: Rect;
 }
 

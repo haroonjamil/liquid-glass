@@ -79,8 +79,8 @@ const SHARP = {
 
 /** The lighting, per appearance. */
 const LIGHTING = {
-  light: { shine: 0.125, sheen: 0.075, hairline: 0.34, hairlineCap: 0.3 },
-  dark: { shine: 0.17, sheen: 0.055, hairline: 0.34, hairlineCap: 0 },
+  light: { shine: 0.165, sheen: 0.099, hairline: 0.34, hairlineCap: 0.3 },
+  dark: { shine: 0.22, sheen: 0.0825, hairline: 0.34, hairlineCap: 0 },
 } as const;
 
 /** Regular glass's face, per appearance, at tint amount 0.5. */
@@ -141,7 +141,7 @@ export function resolveMaterial(options: MaterialOptions): Material {
     curve: face.curve * range,
     saturation: face.saturation * (1 - 0.4 * t),
     ...lighting,
-    shine: dark ? 0.21 : 0.15,
+    shine: dark ? 0.275 : 0.198,
     hairline: dark ? 0.46 : 0.38,
     tint,
     dim: 0,

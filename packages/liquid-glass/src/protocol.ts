@@ -222,6 +222,8 @@ export interface Shape {
   readonly tint: Rgba | null;
   /** Tint of labels seen through this bar's selection pill and moving lens. */
   readonly selectionColor?: Rgba;
+  /** Resolve the lifted tab's spectral rim separately from its labels. */
+  readonly tabLens?: boolean;
   /** Remap captured labels with a deforming button body. */
   readonly stretchLabels?: boolean;
   /** Extra brightness from a press, 0..1. */
@@ -286,12 +288,20 @@ export interface FrameUpdate extends Omit<FrameMessage, "type" | "surfaces"> {
   readonly surfaces: readonly SurfaceUpdate[];
 }
 
+/**
+ * Motion a scene's surfaces can show beyond what they show at rest, so the worker links the
+ * shaders for it before anyone touches them: "thumb", a switch's or slider's lifted thumb (a
+ * lens without a body); "lens", a tab bar's or segmented control's lens over its body.
+ */
+export type PreparedMotion = "thumb" | "lens";
+
 export type PageMessage =
   | {
       readonly type: "start";
       /** True on iOS and iPadOS: present frames without waiting for the page's rendering update. */
       readonly desynchronized: boolean;
       readonly telemetry: boolean;
+      readonly epoch?: number;
     }
   | { readonly type: "attach"; readonly surface: number; readonly canvas: OffscreenCanvas }
   | { readonly type: "detach"; readonly surface: number }
@@ -299,6 +309,10 @@ export type PageMessage =
   | FrameUpdate
   /** Whether anyone reads the worker's counters; it counts nothing while nobody does. */
   | { readonly type: "telemetry"; readonly enabled: boolean }
+  /** What the scene's surfaces can show (replaces what was said before). */
+  | { readonly type: "prepare"; readonly motion: readonly PreparedMotion[] }
+  /** Clear scene state so a pooled worker can serve a new scene without recompiling shaders. */
+  | { readonly type: "reset"; readonly epoch: number }
   | { readonly type: "dispose" };
 
 /**
@@ -322,11 +336,21 @@ export interface BackdropReading {
 }
 
 export type WorkerMessage =
-  | { readonly type: "ready" }
-  | { readonly type: "backdrop"; readonly readings: readonly BackdropReading[] }
-  | { readonly type: "presented"; readonly sequence: number; readonly at: number }
-  | { readonly type: "telemetry"; readonly counters: TelemetryCounters }
-  | { readonly type: "error"; readonly message: string };
+  | { readonly type: "lost"; readonly epoch?: number }
+  | { readonly type: "ready"; readonly epoch?: number }
+  | {
+      readonly type: "backdrop";
+      readonly readings: readonly BackdropReading[];
+      readonly epoch?: number;
+    }
+  | {
+      readonly type: "presented";
+      readonly sequence: number;
+      readonly at: number;
+      readonly epoch?: number;
+    }
+  | { readonly type: "telemetry"; readonly counters: TelemetryCounters; readonly epoch?: number }
+  | { readonly type: "error"; readonly message: string; readonly epoch?: number };
 
 /** Counts and summed milliseconds since the last report, keyed by counter name. */
 export type TelemetryCounters = Readonly<

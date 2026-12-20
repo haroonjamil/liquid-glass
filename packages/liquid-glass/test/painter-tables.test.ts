@@ -131,3 +131,76 @@ test("per-frame tables are uploaded only when a paint reads them", () => {
   painter.paint(0, target, options, atlas);
   expect(uploads()).toBe(1);
 });
+
+test("in-place page item updates use bufferSubData without wiping VAOs or re-uploading clips", () => {
+  const recording = recordingGl();
+  const atlas = new Atlas(recording.gl);
+  const list = new DisplayList();
+  const apply = (upsert: BoxItem[], reset = false) =>
+    list.apply(
+      {
+        reset,
+        scrollers: [],
+        clips: [],
+        upsert,
+        remove: [],
+        bitmaps: [],
+        releaseBitmaps: [],
+        backdrop: [0, 0, 0, 0],
+      },
+      atlas,
+    );
+  apply([box(1, 0), box(2, 0), box(3, 0)], true);
+  const painter = new ItemPainter(recording.gl);
+  painter.sync(list, atlas, list.clipVersion);
+  painter.setFrame(new Float32Array(4), 1, () => new Float32Array(16));
+  const target = { framebuffer: {}, width: 100, height: 100 };
+  const options = { space: 0, localOrigin: [0, 0], scale: 1, region: [0, 0, 100, 100] } as const;
+  painter.paint(0, target, options, atlas);
+  recording.calls.length = 0;
+
+  // Update item 2 in place (color/rect change, same order & shadow count): bufferSubData only!
+  apply([{ ...box(2, 0), fill: [0, 1, 0, 1], rect: { x: 25, y: 15, width: 60, height: 22 } }]);
+  painter.sync(list, atlas, list.clipVersion);
+  painter.paint(0, target, options, atlas);
+
+  expect(recording.named("bufferData")).toHaveLength(0);
+  expect(recording.named("bufferSubData")).toHaveLength(1);
+  expect(recording.named("deleteVertexArray")).toHaveLength(0);
+  expect(recording.named("vertexAttribPointer")).toHaveLength(0);
+  // Clip table did not change, so no clip texSubImage2D upload happened.
+  expect(recording.named("texSubImage2D")).toHaveLength(0);
+});
+
+test("single-row data textures upload only their live texel width", () => {
+  const recording = recordingGl();
+  const atlas = new Atlas(recording.gl);
+  const list = new DisplayList();
+  list.apply(
+    {
+      reset: true,
+      scrollers: [],
+      clips: [],
+      upsert: [box(1, 0)],
+      remove: [],
+      bitmaps: [],
+      releaseBitmaps: [],
+      backdrop: [0, 0, 0, 0],
+    },
+    atlas,
+  );
+  const painter = new ItemPainter(recording.gl);
+  painter.sync(list, atlas, list.clipVersion);
+  recording.calls.length = 0;
+  painter.setFrame(new Float32Array(8), 2, () => new Float32Array(16));
+  painter.paint(
+    0,
+    { framebuffer: {}, width: 100, height: 100 },
+    { space: 0, localOrigin: [0, 0], scale: 1, region: [0, 0, 100, 100] },
+    atlas,
+  );
+  // 2 scroller texels (8 floats) should upload width=2, height=1 instead of full 1024-wide row.
+  const sub = recording.named("texSubImage2D");
+  expect(sub).toHaveLength(1);
+  expect(sub[0]?.args.slice(4, 6)).toEqual([2, 1]);
+});

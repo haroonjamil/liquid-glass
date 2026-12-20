@@ -1,5 +1,5 @@
 #version 300 es
-// Every shape of one glass surface, in one pass.
+// The base image of one glass surface. Lifted tabs disperse this image in a second pass.
 //
 // Coordinates: "local" is the surface's own untransformed CSS px (0, 0 at the border box's top
 // left, y down), where shapes live. The backdrop is a viewport-sized texture in screen CSS px;
@@ -10,11 +10,31 @@
 //   lenses [uBodyEnd, uLensEnd)   glass above the bodies that refracts them (tab lens, thumbs)
 //   pills  [uLensEnd, uPillEnd)   flat ink laid on the body under its labels (selection pill)
 //
+// Variants compiled from this source via #define (selected per surface by shape composition):
+//   GLASS_SINGLE   1 body, 0 lenses, 0 pills (surfaces, buttons, dialogs, settled menus/selects)
+//   GLASS_PILLS    1 body, 0 lenses, >=1 pills (resting tab bar / segmented)
+//   GLASS_SLIDER   0 bodies, 1 slider thumb, 0 pills
+//   GLASS_SWITCH   0 bodies, 1 switch toggle thumb, 0 pills
+//   GLASS_BAR      1 body, 1 non-thumb lens, >=0 pills (lifted tab bar / segmented)
+//   GLASS_MULTI    0 or >1 bodies, 0 lenses, 0 pills (groups, split toolbars, morphing menus)
+//   GLASS_EXTENDED general fallback
+//
+// Functions keep a single return and set every out parameter up front. With early returns in
+// `shapeDistance`, D3D11's compiler (FXC) emits bytecode its own validator rejects (X8000), and
+// ANGLE then compiles the variant up to three times and keeps an unoptimized one. Textures have
+// no mips, so textureLod reads what texture would, without gradients inside the branches.
+//
 // Output is premultiplied. Inside glass it is opaque; outside, shadows and the outline are
 // black with the alpha that darkens whatever is behind by the right amount, so the canvas can
 // sit over the live page.
 precision highp float;
 precision highp int;
+
+#ifdef GLASS_COMPACT_BAR
+#define GLASS_PILLS
+float lensSelection = 0.0;
+vec2 lensLabelAt;
+#endif
 
 out vec4 outColor;
 
@@ -32,19 +52,21 @@ uniform int uFrosted;
 uniform float uInvFrostGamma;
 
 uniform sampler2D uLabels;
-uniform int uLabeled; // 0 none, 1 native colors, 2 moving selection accent
+uniform int uLabeled; // 0 none, 1 native colors, 2 moving selection accent, -1 selection without labels
 uniform vec4 uSelectionColor;
 uniform vec4 uLabelMap;
 
 const int MAX_SHAPES = 8;
 uniform int uBodyEnd;
 uniform int uLensEnd;
-uniform int uThumbKind; // 0 other lens, 1 slider, 2 switch
+uniform int uLensKind; // 0 other lens, 1 slider, 2 switch, 3 tab
 uniform int uPillEnd;
 // center, half size
 uniform vec4 uBox[MAX_SHAPES];
 // clockwise from the top left
 uniform vec4 uRadii[MAX_SHAPES];
+// precomputed axis split coordinates per shape: (splitLeft, splitRight, splitTop, splitBottom)
+uniform vec4 uSplits[MAX_SHAPES];
 // lift, magnify, alpha, merge radius with the shapes before it in its group
 uniform vec4 uShape[MAX_SHAPES];
 // straight RGBA, alpha 0 for none
@@ -111,34 +133,37 @@ const float SQUIRCLE_K2 = 0.5811269;
 vec2 transition(float s, float psi) {
   bool squircle = abs(s - SQUIRCLE) < 1e-6;
   float pa = squircle ? SQUIRCLE_PA : HALF_PI - 0.7853982 * s;
-  if (s < 1e-3 || psi <= pa) return vec2(1.0, 0.0);
-  float invSpan, root, m1, k1, k2;
-  if (squircle) {
-    invSpan = SQUIRCLE_INV_SPAN;
-    root = SQUIRCLE_ROOT;
-    m1 = SQUIRCLE_M1;
-    k1 = SQUIRCLE_K1;
-    k2 = SQUIRCLE_K2;
-  } else {
-    float span = HALF_PI + atan(s) - pa;
-    invSpan = 1.0 / span;
-    root = sqrt(1.0 + s * s);
-    m1 = s * root * span;
-    float s2 = s * s;
-    k1 = s2 * (-0.76417 + s * (0.00658 + s * (1.63745 - 0.77474 * s)));
-    k2 = s2 * (0.29963 + s * (-0.15395 + s * (0.60184 + 0.57503 * s)));
+  vec2 result = vec2(1.0, 0.0);
+  if (s >= 1e-3 && psi > pa) {
+    float invSpan, root, m1, k1, k2;
+    if (squircle) {
+      invSpan = SQUIRCLE_INV_SPAN;
+      root = SQUIRCLE_ROOT;
+      m1 = SQUIRCLE_M1;
+      k1 = SQUIRCLE_K1;
+      k2 = SQUIRCLE_K2;
+    } else {
+      float span = HALF_PI + atan(s) - pa;
+      invSpan = 1.0 / span;
+      root = sqrt(1.0 + s * s);
+      m1 = s * root * span;
+      float s2 = s * s;
+      k1 = s2 * (-0.76417 + s * (0.00658 + s * (1.63745 - 0.77474 * s)));
+      k2 = s2 * (0.29963 + s * (-0.15395 + s * (0.60184 + 0.57503 * s)));
+    }
+    float u = clamp((psi - pa) * invSpan, 0.0, 1.0);
+    float u2 = u * u;
+    float v = 1.0 - u;
+    float rootMinus1 = root - 1.0;
+    float hermite = 1.0 + u2 * ((3.0 - 2.0 * u) * rootMinus1 + (u - 1.0) * m1);
+    float dHermite = u * (6.0 * v * rootMinus1 + (3.0 * u - 2.0) * m1);
+    float bump = u2 * v * v;
+    float dBump = 2.0 * u * v * v - 2.0 * u2 * v;
+    float value = hermite + k1 * bump + k2 * bump * u;
+    float slope = dHermite + k1 * dBump + k2 * (dBump * u + bump);
+    result = vec2(value, slope * invSpan);
   }
-  float u = clamp((psi - pa) * invSpan, 0.0, 1.0);
-  float u2 = u * u;
-  float v = 1.0 - u;
-  float rootMinus1 = root - 1.0;
-  float hermite = 1.0 + u2 * ((3.0 - 2.0 * u) * rootMinus1 + (u - 1.0) * m1);
-  float dHermite = u * (6.0 * v * rootMinus1 + (3.0 * u - 2.0) * m1);
-  float bump = u2 * v * v;
-  float dBump = 2.0 * u * v * v - 2.0 * u2 * v;
-  float value = hermite + k1 * bump + k2 * bump * u;
-  float slope = dHermite + k1 * dBump + k2 * (dBump * u + bump);
-  return vec2(value, slope * invSpan);
+  return result;
 }
 
 // Where a point lies against shape i: in the frame of the corner that owns it (q: the point
@@ -161,37 +186,20 @@ Corner cornerOf(int i, vec2 p) {
   vec2 rel = p - box.xy;
   vec2 h = box.zw;
   vec4 radii = uRadii[i];
-  bool top, left;
-  float r, shareX, shareY;
-  // Equal nonzero radii split both axes at the center. Keep the existing handling
-  // of degenerate corners where the denominators below are clamped.
-  bool even = radii.x >= 1e-3 && all(equal(radii, radii.xxxx));
-  if (even) {
-    top = rel.y < 0.0;
-    left = rel.x < 0.0;
-    r = radii.x;
-    shareX = h.x;
-    shareY = h.y;
-  } else {
-    // Each corner owns the part of the shape nearest it. A side is split between its two corners
-    // in proportion to their radii, so a large corner beside a small one (a menu's first row,
-    // concentric with the menu above a small corner below) keeps its whole curve, and the two
-    // curves meet on the straight part of the side between them.
-    float splitLeft = h.y * (2.0 * radii.x / max(radii.x + radii.w, 1e-3) - 1.0);
-    float splitRight = h.y * (2.0 * radii.y / max(radii.y + radii.z, 1e-3) - 1.0);
-    top = rel.y < (rel.x < 0.0 ? splitLeft : splitRight);
-    float splitTop = h.x * (2.0 * radii.x / max(radii.x + radii.y, 1e-3) - 1.0);
-    float splitBottom = h.x * (2.0 * radii.w / max(radii.w + radii.z, 1e-3) - 1.0);
-    left = rel.x < (top ? splitTop : splitBottom);
-    r = left ? (top ? radii.x : radii.w) : (top ? radii.y : radii.z);
-    // No corner reaches past its share of either side.
-    shareY = left ? (top ? splitLeft + h.y : h.y - splitLeft) : (top ? splitRight + h.y : h.y - splitRight);
-    shareX = top ? (left ? splitTop + h.x : h.x - splitTop) : (left ? splitBottom + h.x : h.x - splitBottom);
-  }
+  vec4 splits = uSplits[i];
+  // Each corner owns the part of the shape nearest it. Splits are precomputed per shape on the
+  // CPU (0 on all sides for equal nonzero radii, proportional otherwise).
+  float splitY = rel.x < 0.0 ? splits.x : splits.y;
+  bool top = rel.y < splitY;
+  float splitX = top ? splits.z : splits.w;
+  bool left = rel.x < splitX;
+  float r = left ? (top ? radii.x : radii.w) : (top ? radii.y : radii.z);
+  float shareY = top ? splitY + h.y : h.y - splitY;
+  float shareX = left ? splitX + h.x : h.x - splitX;
   Corner c;
   c.r = min(r, min(shareX, shareY));
-  // Equal radii and centre splits make this the same min as below.
-  c.quadrant = even ? c.r : min(rel.x < 0.0 ? (rel.y < 0.0 ? radii.x : radii.w) : (rel.y < 0.0 ? radii.y : radii.z), min(h.x, h.y));
+  float qr = rel.x < 0.0 ? (rel.y < 0.0 ? radii.x : radii.w) : (rel.y < 0.0 ? radii.y : radii.z);
+  c.quadrant = min(qr, min(h.x, h.y));
   float most = SQUIRCLE * clamp(uSmoothing[i], 0.0, 1.0);
   // Smoothing along the horizontal edge (it eases into the top or bottom) and the vertical one.
   c.sTop = c.r > 1e-3 ? clamp(shareX / c.r - 1.0, 0.0, most) : 0.0;
@@ -230,18 +238,20 @@ vec2 curveAt(Corner c) {
 float shapeDistance(int i, vec2 p, out vec2 normal, out float radius) {
   Corner c = cornerOf(i, p);
   radius = c.quadrant;
+  normal = vec2(0.0, -1.0);
+  float d = c.edge;
   if (inCurve(c)) {
     vec2 u = c.q / c.span;
     if (circular(c)) {
       normal = u * c.side;
-      return max(c.span - c.r, c.edge);
+      d = max(c.span - c.r, c.edge);
+    } else {
+      vec2 curve = curveAt(c);
+      float invStretch = inversesqrt(1.0 + curve.y * curve.y);
+      normal = (u - curve.y * vec2(-u.y, u.x)) * invStretch * c.side;
+      d = max((c.span - curve.x) * invStretch, c.edge);
     }
-    vec2 curve = curveAt(c);
-    float invStretch = inversesqrt(1.0 + curve.y * curve.y);
-    normal = (u - curve.y * vec2(-u.y, u.x)) * invStretch * c.side;
-    return max((c.span - curve.x) * invStretch, c.edge);
-  }
-  if (max(c.q.x, c.q.y) > 0.0) {
+  } else if (max(c.q.x, c.q.y) > 0.0) {
     // Beside one straight edge.
     normal = (c.q.x > c.q.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0)) * c.side;
   } else {
@@ -250,21 +260,29 @@ float shapeDistance(int i, vec2 p, out vec2 normal, out float radius) {
     vec2 w = exp((c.q - max(c.q.x, c.q.y)) / max(uOptics.y * 0.35, 1.0));
     normal = normalize(w * c.side);
   }
-  return c.edge;
+  return d;
 }
 
 // The same distance as shapeDistance, without the normal.
 float shapeDistanceOnly(int i, vec2 p) {
   Corner c = cornerOf(i, p);
-  if (!inCurve(c)) return c.edge;
-  if (circular(c)) return max(c.span - c.r, c.edge);
-  vec2 curve = curveAt(c);
-  return max((c.span - curve.x) * inversesqrt(1.0 + curve.y * curve.y), c.edge);
+  float d = c.edge;
+  if (inCurve(c)) {
+    if (circular(c)) {
+      d = max(c.span - c.r, c.edge);
+    } else {
+      vec2 curve = curveAt(c);
+      d = max((c.span - curve.x) * inversesqrt(1.0 + curve.y * curve.y), c.edge);
+    }
+  }
+  return d;
 }
 
-Field shapeField(int i, vec2 p) {
+Field fieldWithStyle(int i, float d, vec2 normal, float radius) {
   Field f;
-  f.d = shapeDistance(i, p, f.n, f.r);
+  f.d = d;
+  f.n = normal;
+  f.r = radius;
   f.c = uBox[i].xy;
   f.h = uBox[i].zw;
   f.lift = uShape[i].x;
@@ -275,6 +293,14 @@ Field shapeField(int i, vec2 p) {
   return f;
 }
 
+Field shapeField(int i, vec2 p) {
+  vec2 normal;
+  float radius;
+  float d = shapeDistance(i, p, normal, radius);
+  return fieldWithStyle(i, d, normal, radius);
+}
+
+#if defined(GLASS_MULTI) || defined(GLASS_EXTENDED)
 // Polynomial smooth-min. Every attribute blends with the same share, so the refraction of
 // the melted shape stays continuous where two shapes meet.
 float shareOf(float a, float b, float k) {
@@ -333,6 +359,7 @@ float groupDistance(int from, int to, vec2 p) {
   }
   return a;
 }
+#endif
 
 float gaussianEdge(float x) {
   float a = abs(x) * 0.70710678;
@@ -350,25 +377,31 @@ float coverage(float d) {
 // three nested strokes to approximate a smoothstep falloff across its width. Subtract
 // the same silhouette each time so the stroke never overlaps the opposite side.
 float rimCoverage(float d, float width) {
-  if (d <= -0.8 * uPixel || d >= width + 0.8 * uPixel) return 0.0;
-  float inner = coverage(d - width * 0.173);
-  float middle = coverage(d - width * 0.5);
-  float outer = coverage(d - width * 0.827);
-  return max((7.0 * (inner + outer) + 16.0 * middle) / 30.0 - coverage(d), 0.0);
+  float stroke = 0.0;
+  if (d > -0.8 * uPixel && d < width + 0.8 * uPixel) {
+    float inner = coverage(d - width * 0.173);
+    float middle = coverage(d - width * 0.5);
+    float outer = coverage(d - width * 0.827);
+    stroke = max((7.0 * (inner + outer) + 16.0 * middle) / 30.0 - coverage(d), 0.0);
+  }
+  return stroke;
 }
 
 vec3 sharpAt(vec2 local) {
-  return texture(uBackdrop, local * uLocalToBackdrop.xy + uLocalToBackdrop.zw).rgb;
+  return textureLod(uBackdrop, local * uLocalToBackdrop.xy + uLocalToBackdrop.zw, 0.0).rgb;
 }
 
+#if !defined(GLASS_SLIDER) && !defined(GLASS_SWITCH)
 // The frost as stored, in its averaging gamma.
 vec3 frostAt(vec2 local) {
-  return texture(uFrost, local * uLocalToFrost.xy + uLocalToFrost.zw).rgb;
+  return textureLod(uFrost, local * uLocalToFrost.xy + uLocalToFrost.zw, 0.0).rgb;
 }
 
 vec3 behindAt(vec2 local) {
-  if (uFrosted == 1) return pow(frostAt(local), vec3(uInvFrostGamma));
-  return sharpAt(local);
+  vec3 seen;
+  if (uFrosted == 1) seen = pow(frostAt(local), vec3(uInvFrostGamma));
+  else seen = sharpAt(local);
+  return seen;
 }
 
 // The face's tone: a milky lift of the darks and a gain on luma, then saturation around the
@@ -388,6 +421,7 @@ vec3 tinted(vec3 seen, vec4 tint) {
   float l = dot(seen, LUMA);
   return mix(seen, clamp(tint.rgb * (0.75 + 0.5 * l), 0.0, 1.0), tint.a);
 }
+#endif
 
 // The light comes from straight above (y is down); specular glass turns the same highlights to
 // `uLight`, so they slide around the rim toward the pointer and stay exactly as subtle.
@@ -401,35 +435,40 @@ const float HAIRLINE_WIDTH = 0.85;
 // The lighting on the face: a faint shade inside the lit edge and along the flanks, a sheen
 // screen-blended just inside the top and bottom, and two thin specular rims on the bevel.
 vec3 finish(vec3 seen, vec2 n, float d) {
-  if (d <= -SHADE_DEPTH) return seen;
-  float within = max(-d, 0.0);
-  float facing = dot(n, uLight.xy);
-  float alignment = abs(facing);
-  // Only one of the opposing lights contributes at a time.
-  float shine = alignment * alignment * alignment;
-  float flank = 1.0 - alignment;
-  float bump = smoothstep(0.0, 7.0, within) * (1.0 - smoothstep(7.0, SHADE_DEPTH, within));
-  float flankBand = 1.0 - smoothstep(5.0, 17.0, within);
-  seen *= 1.0 - (SHADE * max(facing, 0.0) * bump + SHADE * flank * flankBand);
-  // The caller multiplies by face coverage. Keep the highlight's weight relative to
-  // the covered part of the pixel. 0.85 gives the same area as the old cos^3 bevel.
-  float bevel = rimCoverage(-d, 0.85 * BEVEL) / max(coverage(d), 1e-4);
-  float gleam = uLighting.x * shine * bevel;
-  float carried = 1.0 - clamp(within / SHEEN_DEPTH, 0.0, 1.0);
-  float sheen = uLighting.y * shine * carried;
-  seen += (1.0 - seen) * sheen;
-  return min(seen + gleam, vec3(1.0));
+  if (d > -SHADE_DEPTH) {
+    float within = max(-d, 0.0);
+    float facing = dot(n, uLight.xy);
+    float alignment = abs(facing);
+    // Only one of the opposing lights contributes at a time.
+    float shine = alignment * alignment * alignment;
+    float flank = 1.0 - alignment;
+    float bump = smoothstep(0.0, 7.0, within) * (1.0 - smoothstep(7.0, SHADE_DEPTH, within));
+    float flankBand = 1.0 - smoothstep(5.0, 17.0, within);
+    seen *= 1.0 - (SHADE * max(facing, 0.0) * bump + SHADE * flank * flankBand);
+    // The caller multiplies by face coverage. Keep the highlight's weight relative to
+    // the covered part of the pixel. 0.85 gives the same area as the old cos^3 bevel.
+    float bevel = rimCoverage(-d, 0.85 * BEVEL) / max(coverage(d), 1e-4);
+    float gleam = uLighting.x * shine * bevel;
+    float carried = 1.0 - clamp(within / SHEEN_DEPTH, 0.0, 1.0);
+    float sheen = uLighting.y * shine * carried;
+    seen += (1.0 - seen) * sheen;
+    seen = min(seen + gleam, vec3(1.0));
+  }
+  return seen;
 }
 
 // Darken only the part of the pixel occupied by the outer hairline. Bound the opacity
 // before weighting it, so shades near black cannot turn a sliver into a solid dot.
 float hairline(vec2 p, vec2 n, float d) {
   float band = rimCoverage(d, HAIRLINE_WIDTH);
-  if (band <= 0.0) return 0.0;
-  float flank = 1.0 - abs(dot(n, LIGHT_AXIS));
-  float strength = uLighting.z * mix(uLighting.w, 1.0, flank);
-  float luma = dot(sharpAt(p), LUMA);
-  return band * min(strength / max(luma, 0.35), 0.9);
+  float dark = 0.0;
+  if (band > 0.0) {
+    float flank = 1.0 - abs(dot(n, LIGHT_AXIS));
+    float strength = uLighting.z * mix(uLighting.w, 1.0, flank);
+    float luma = dot(sharpAt(p), LUMA);
+    dark = band * min(strength / max(luma, 0.35), 0.9);
+  }
+  return dark;
 }
 
 // How far the rim pulls a point inward, at `within` px inside an edge of corner radius `radius`.
@@ -437,11 +476,16 @@ float rimPull(float within, float radius) {
   float band = clamp(uOptics.y, 1.0, radius);
   float depth = clamp(within / band, 0.0, 1.0);
   // Past the band the pull is pow(0, falloff) = 0 (falloff >= 0.5): the whole interior.
-  if (depth >= 1.0) return 0.0;
-  return radius * uOptics.z * pow(1.0 - depth, uOptics.w);
+  return depth < 1.0 ? radius * uOptics.z * pow(1.0 - depth, uOptics.w) : 0.0;
 }
 
-vec3 bodyColor(vec2 p, Field f) {
+#if !defined(GLASS_SLIDER) && !defined(GLASS_SWITCH)
+// A raised tab transmits a little fine detail even on heavily frosted bars.
+float sharpShare(float rim, float tabLift) {
+  return clamp(uSharp.x + uSharp.y * rim, 0.08 * tabLift, 1.0);
+}
+
+vec3 bodyColor(vec2 p, Field f, float tabLift) {
   float within = max(-f.d, 0.0);
   float radius = max(min(f.r, min(f.h.x, f.h.y)), 1.0);
   float pull = rimPull(within, radius);
@@ -462,7 +506,7 @@ vec3 bodyColor(vec2 p, Field f) {
   if (uFrosted == 1) {
     // Part of the sharp backdrop shows through the frost, most at the rim, so the bend reads.
     float rim = pull / max(radius * uOptics.z, 1e-3);
-    float share = clamp(uSharp.x + uSharp.y * rim, 0.0, 1.0);
+    float share = sharpShare(rim, tabLift);
     if (share > 1e-3) {
       vec3 sharp = spread > 1e-3
         ? vec3(sharpAt(red).r, sharpAt(green).g, sharpAt(blue).b)
@@ -474,14 +518,21 @@ vec3 bodyColor(vec2 p, Field f) {
   if (uTint.a > 0.0) seen = tinted(seen, uTint);
   if (f.tint.a > 0.0) seen = tinted(seen, f.tint);
   seen += (1.0 - seen) * f.light * (uOptics.x > 0.5 ? 0.18 : 0.3);
-  return finish(seen, f.n, f.d);
+  vec3 lit = finish(seen, f.n, f.d);
+  // The lens compresses the bar's hairline into a much smaller footprint.
+  return mix(lit, seen, 0.22 * tabLift);
 }
 
-#ifdef GLASS_EXTENDED
+#if defined(GLASS_PILLS) || defined(GLASS_BAR) || defined(GLASS_EXTENDED)
 vec4 pillsAt(vec2 p, out float selected) {
   selected = 0.0;
   vec4 sum = vec4(0.0);
-  for (int i = uLensEnd; i < uPillEnd; i += 1) {
+#if defined(GLASS_PILLS) && !defined(GLASS_COMPACT_BAR)
+  const int firstPill = 1;
+#else
+  int firstPill = uLensEnd;
+#endif
+  for (int i = firstPill; i < uPillEnd; i += 1) {
     float mask = coverage(shapeDistanceOnly(i, p));
     float c = mask * uShape[i].z;
     if (c <= 0.0) continue;
@@ -489,7 +540,8 @@ vec4 pillsAt(vec2 p, out float selected) {
     // changes the ink. Its mask remains solid during the glass handoff.
     if (i == uPillEnd - 1) selected = mask;
     vec4 tint = uShapeTint[i].a > 0.0 ? uShapeTint[i] : (uOptics.x > 0.5 ? vec4(1.0, 1.0, 1.0, 0.12) : vec4(0.0, 0.0, 0.0, 0.075));
-    if (uLabeled == 2 && uShapeTint[i].a == 0.0 && uOptics.x > 0.5)
+    // The same ink whether the bar's labels are in the glass or on the page, which can change hands.
+    if ((uLabeled == 2 || uLabeled < 0) && uShapeTint[i].a == 0.0 && uOptics.x > 0.5)
       tint = vec4(0.0, 0.0, 0.0, 0.34);
     // On light glass the pill is a touch lighter at the top, like a lit groove.
     float lift = uOptics.x > 0.5 ? 1.0 : 1.0 + 0.17 * clamp(-(p.y - uBox[i].y) / max(uBox[i].w, 1.0), -1.0, 1.0);
@@ -509,47 +561,117 @@ vec3 labelOver(vec3 body, vec4 label, float selected) {
   return label.rgb + body * (1.0 - label.a);
 }
 
-vec4 groundAt(vec2 p, bool includeLabels, float spread) {
-  if (uBodyEnd <= 0) return vec4(0.0);
-  Field f;
-  float cover = 0.0;
-  float dark = 0.0;
-  // A lone body's distance is never less than how far the point is outside its box. Past the
-  // hairline's reach by more than a pixel, face and hairline are exactly 0: only the shadow
-  // remains (the bleed, much of the canvas).
-  vec2 outBox = abs(p - uBox[0].xy) - uBox[0].zw;
-  if (uBodyEnd == 1 && max(outBox.x, outBox.y) > HAIRLINE_WIDTH + 2.0 * uPixel + spread + 0.0625) {
-    f.alpha = uShape[0].z;
-  } else {
-    f = groupField(0, uBodyEnd, p);
-    // A refracted ray covers a wider footprint on the underlying bar. Fade
-    // its silhouette across that footprint to avoid a hard RGB contour.
-    float footprint = 0.8 * uPixel + spread;
-    cover = (1.0 - smoothstep(-footprint, footprint, f.d)) * f.alpha;
-    dark = hairline(p, f.n, f.d) * f.alpha * (uPixel / (uPixel + spread));
-  }
-  if (uParams.z > 0.0 && cover < 1.0) {
-    float castDistance = groupDistance(0, uBodyEnd, p - uShadow.xy) - uShadow.w;
-    float shade = uShadow.z > 0.0 ? 1.0 - gaussianEdge(castDistance / uShadow.z) : coverage(castDistance);
-    // The shadow fills the remaining area outside both the face and the hairline.
-    dark += (1.0 - cover - dark) * uParams.z * shade * f.alpha;
-  }
-  vec4 outside = vec4(0.0, 0.0, 0.0, dark);
-  if (cover <= 0.0) return outside;
-  vec3 body = bodyColor(p, f);
-  float selected = 0.0;
-#ifdef GLASS_EXTENDED
-  vec4 pill = pillsAt(p, selected);
-  body = pill.rgb + body * (1.0 - pill.a);
-#endif
-  if (includeLabels && uLabeled != 0) {
-    vec4 label = texture(uLabels, p * uLabelMap.xy + uLabelMap.zw);
-    body = labelOver(body, label, selected);
-  }
-  return vec4(body * cover, cover) + outside;
+#if defined(GLASS_BAR) || defined(GLASS_EXTENDED) || defined(GLASS_COMPACT_BAR)
+// Use the same capsule as the dispersion pass, including during stretch.
+vec2 capsuleRadial(vec2 p, vec4 box) {
+  vec2 rel = p - box.xy;
+  vec2 spine = box.zw - min(box.z, box.w);
+  return rel - clamp(rel, -spine, spine);
 }
 
-#ifdef GLASS_EXTENDED
+// The nearer label has its own magnification. This ray is for the bar
+// behind it: a circular profile turns back sharply in the outer tenth.
+vec2 tabRay(vec2 p, vec2 image, vec2 n, float within, float size, out float spread) {
+  float depth = clamp((within / size - 0.003) * 10.0, 0.0, 1.0);
+  float curve = 1.0 - sqrt(depth * (2.0 - depth));
+  float shoulder = 1.0 - smoothstep(0.10 * size, 0.24 * size, within);
+  spread = 0.05 + 0.75 * uPixel * curve;
+  return mix(image, p, shoulder) + n * size * (0.032 * shoulder - 0.15 * curve);
+}
+#endif
+
+vec4 groundAt(vec2 p, bool includeLabels, float spread, float tabLift) {
+#if defined(GLASS_MULTI) || defined(GLASS_EXTENDED)
+  if (uBodyEnd <= 0) return vec4(0.0);
+#endif
+  vec3 body = vec3(0.0);
+  float cover = 0.0;
+  float dark = 0.0;
+  // A lone body's distance is never less than how far the point is outside its box.
+  vec2 outBox = abs(p - uBox[0].xy) - uBox[0].zw;
+#if defined(GLASS_SINGLE) || defined(GLASS_PILLS)
+  // Deep inside an opaque lone body (clear of all corner transitions, rim pull, shade depth, and
+  // AA ramp): distance is strictly <= -safeD, so cover = 1, hairline = 0, shadow is occluded,
+  // rimPull = 0, and finish is identity. Skip SDF, normal, rimPull, hairline, and finish.
+  vec2 inBox = -outBox;
+  float safeD = max(max(SHADE_DEPTH, uOptics.y), 0.8 * uPixel) + 0.0625;
+  if (uShape[0].z >= 1.0 && min(inBox.x, inBox.y) > safeD) {
+    float rMax = max(max(uRadii[0].x, uRadii[0].y), max(uRadii[0].z, uRadii[0].w));
+    float reach = rMax * (1.0 + SQUIRCLE);
+    if ((inBox.x > rMax && inBox.y > rMax) || inBox.x > reach || inBox.y > reach) {
+      vec2 at = uBox[0].xy + (p - uBox[0].xy) / max(uShape[0].y, 1e-3);
+      body = behindAt(at);
+      if (uFrosted == 1) {
+        float share = sharpShare(0.0, tabLift);
+        if (share > 1e-3) body = mix(body, sharpAt(at), share);
+      }
+      body = face(body * (1.0 - uParams.y));
+      if (uTint.a > 0.0) body = tinted(body, uTint);
+      if (uShapeTint[0].a > 0.0) body = tinted(body, uShapeTint[0]);
+      body += (1.0 - body) * uShapeLight[0] * (uOptics.x > 0.5 ? 0.18 : 0.3);
+      cover = 1.0;
+    }
+  }
+#endif
+  if (cover <= 0.0) {
+    Field f = Field(1e6, vec2(0.0, -1.0), vec2(0.0), vec2(1.0), 0.0, 0.0, 0.0, 1.0, 0.0, vec4(0.0));
+    // Beyond the hairline and the refracted footprint only the shadow remains.
+    float reach = HAIRLINE_WIDTH + 2.0 * uPixel + spread + 0.0625;
+#if defined(GLASS_SINGLE) || defined(GLASS_PILLS) || defined(GLASS_BAR)
+    bool outsideLone = max(outBox.x, outBox.y) > reach;
+#else
+    bool outsideLone = uBodyEnd == 1 && max(outBox.x, outBox.y) > reach;
+#endif
+    if (outsideLone) {
+      f.alpha = uShape[0].z;
+    } else {
+#if defined(GLASS_SINGLE) || defined(GLASS_PILLS) || defined(GLASS_BAR)
+      f = shapeField(0, p);
+#else
+      f = groupField(0, uBodyEnd, p);
+#endif
+      // A refracted ray covers a wider footprint on the underlying bar. Fade
+      // its silhouette across that footprint to avoid a hard RGB contour.
+      float footprint = 0.8 * uPixel + spread;
+      cover = (1.0 - smoothstep(-footprint, footprint, f.d)) * f.alpha;
+      dark = hairline(p, f.n, f.d) * f.alpha * (uPixel / (uPixel + spread));
+    }
+    if (uParams.z > 0.0 && cover < 1.0) {
+#if defined(GLASS_SINGLE) || defined(GLASS_PILLS) || defined(GLASS_BAR)
+      float castDistance = shapeDistanceOnly(0, p - uShadow.xy) - uShadow.w;
+#else
+      float castDistance = groupDistance(0, uBodyEnd, p - uShadow.xy) - uShadow.w;
+#endif
+      float shade = uShadow.z > 0.0 ? 1.0 - gaussianEdge(castDistance / uShadow.z) : coverage(castDistance);
+      // The shadow fills the remaining area outside both the face and the hairline.
+      dark += (1.0 - cover - dark) * uParams.z * shade * f.alpha;
+    }
+    if (cover > 0.0) body = bodyColor(p, f, tabLift);
+  }
+  if (cover > 0.0) {
+    float selected = 0.0;
+#if defined(GLASS_PILLS) || defined(GLASS_BAR) || defined(GLASS_EXTENDED)
+    vec4 pill = pillsAt(p, selected);
+    body = pill.rgb + body * (1.0 - pill.a);
+#ifdef GLASS_COMPACT_BAR
+    selected = max(selected, lensSelection);
+#endif
+#endif
+    if (includeLabels && uLabeled > 0) {
+#ifdef GLASS_COMPACT_BAR
+      vec2 labelAt = lensLabelAt;
+#else
+      vec2 labelAt = p;
+#endif
+      vec4 label = textureLod(uLabels, labelAt * uLabelMap.xy + uLabelMap.zw, 0.0);
+      body = labelOver(body, label, selected);
+    }
+  }
+  return vec4(body * cover, cover + dark);
+}
+#endif
+
+#if defined(GLASS_SLIDER) || defined(GLASS_SWITCH) || defined(GLASS_EXTENDED)
 // On a thumb the whole face catches light. Keep saturated fills vivid through
 // the glass, with a soft band of shade under the lit shoulder and at the ends.
 vec3 thumbFace(vec3 seen, Field f, float depth, bool toggle) {
@@ -569,23 +691,143 @@ vec3 thumbFace(vec3 seen, Field f, float depth, bool toggle) {
   seen = min(seen, vec3(1.0)) * (1.0 - shoulderShade * shade - mix(0.07, 0.145, uOptics.x) * ends);
   return max(seen - 0.032 * shade, vec3(0.0));
 }
+#endif
 
+#if defined(GLASS_SLIDER) || defined(GLASS_SWITCH)
+vec4 composeThumb(vec2 p) {
+#ifdef GLASS_SWITCH
+  const bool toggle = true;
+#else
+  const bool toggle = false;
+#endif
+  Field f;
+  f.d = 1e6;
+  f.n = vec2(0.0, -1.0);
+  f.c = vec2(0.0);
+  f.h = vec2(1.0);
+  f.r = 0.0;
+  f.alpha = 0.0;
+  f.lift = 0.0;
+  f.magnify = 1.0;
+  f.light = 0.0;
+  f.tint = vec4(0.0);
+  float cover = 0.0;
+  float halfMin = 1.0;
+  float fit = 0.25;
+  float lift = 0.0;
+  float shade = 0.0;
+
+  bool skipLoneResting = false;
+  if (uShape[0].x <= 0.0) {
+    vec2 outLens = abs(p - uBox[0].xy) - uBox[0].zw;
+    skipLoneResting = max(outLens.x, outLens.y) > HAIRLINE_WIDTH + 2.0 * uPixel + 0.0625;
+  }
+  if (!skipLoneResting) {
+    f = shapeField(0, p);
+    // The hairline sits within the measured diameter.
+    f.d += 0.5;
+    cover = coverage(f.d) * f.alpha;
+    halfMin = max(min(f.h.x, f.h.y), 1.0);
+    // Lens numbers are tuned for a lens about 84 px tall and scale with it.
+    fit = clamp(halfMin / 42.0, 0.25, 1.5);
+    lift = clamp(f.lift, 0.0, 1.0);
+  }
+
+  if (lift > 0.0 && cover < 1.0) {
+    float sigma = 9.0 * fit;
+    float drop = shapeDistanceOnly(0, p - vec2(0.0, 19.0 * fit));
+    float width = min(15.0 * fit, halfMin * 0.9);
+    float ring = gaussianEdge((drop + width) / sigma) - gaussianEdge(drop / sigma);
+    float strength = mix(0.13, 0.33, uOptics.x);
+    shade = clamp(strength * lift * f.alpha * ring * (1.0 - cover), 0.0, 1.0);
+    float weight = 1.45 + 0.6 * abs(f.n.y);
+    shade += min(weight * hairline(p, f.n, f.d), 0.95) * f.alpha * (1.0 - shade);
+  }
+
+  vec4 result = vec4(0.0, 0.0, 0.0, shade);
+  if (cover <= 0.0) return result;
+
+  float within = max(-f.d, 0.0);
+  float size = 2.0 * halfMin;
+  vec3 seen = vec3(0.0);
+  if (f.tint.a < 1.0) {
+    // At rest a thumb bends like the body; lifted it bends like a lens, hard and only at the
+    // very rim, with color fringes there.
+    float bodyPull = rimPull(within, max(min(f.r, halfMin), 1.0));
+    vec2 bodyShift = -f.n * bodyPull;
+    float lensBand = max((toggle ? 0.1 : 0.16) * size, 1.0);
+    float t = clamp(within / lensBand, 0.0, 1.0);
+    float lensCurve = 1.0 - sqrt(max(t * (2.0 - t), 0.0));
+    vec2 lensShift = -f.n * 0.26 * size * lensCurve;
+    float dispersion = 0.03 * size * lensCurve * lensCurve;
+    if (toggle) {
+      // At the shoulders the track pinches inward. Ease back to the original
+      // sample at the boundary, where the rails meet the undistorted track.
+      float depth = clamp(within / halfMin, 0.0, 1.0);
+      float enter = smoothstep(0.0, 0.31, depth);
+      float bend = (1.0 - depth) * (1.0 - depth);
+      lensShift = f.n * vec2(0.44, 0.34) * size * bend;
+      // The long axis also contracts through the centre. This keeps the end
+      // of the track round where the glass normal points straight up or down.
+      lensShift.x += 0.18 * (p.x - f.c.x);
+      lensShift *= enter;
+    }
+    vec2 shift = mix(bodyShift, lensShift, lift);
+    float split = mix(uParams.x * bodyPull, dispersion, lift);
+    vec2 image = f.c + (p - f.c) / max(f.magnify, 1e-3);
+    vec2 at = image + shift;
+    if (!toggle && abs(split) > 0.01) {
+      seen = vec3(
+        sharpAt(at - f.n * split).r,
+        sharpAt(at).g,
+        sharpAt(at + f.n * split).b
+      );
+    } else {
+      seen = sharpAt(at);
+    }
+  }
+  // A thumb's tint is its paint (a white knob at rest), so it covers rather than colors.
+  if (f.tint.a > 0.0) seen = mix(seen, f.tint.rgb, f.tint.a);
+  seen += (1.0 - seen) * f.light * (uOptics.x > 0.5 ? 0.18 : 0.3);
+  seen = thumbFace(seen, f, within / halfMin, toggle);
+  if (toggle && within < 1.2 + uPixel) {
+    // Sample the local backdrop separately from the transmitted image. A
+    // pixel-integrated bevel keeps the tint stable at fractional positions.
+    float bevel = rimCoverage(-f.d, 1.2) / max(coverage(f.d), 1e-4);
+    // Interpolate the light caught by the two shoulders along the flatter
+    // edge. Follow the local color again as the rim turns around each end.
+    float reach = max(0.28 * size * abs(f.n.y), uPixel);
+    float x = p.x - f.c.x;
+    float y = p.y - f.n.y * (0.135 * size);
+    vec3 left = sharpAt(vec2(min(p.x, f.c.x - reach), y));
+    vec3 right = sharpAt(vec2(max(p.x, f.c.x + reach), y));
+    vec3 reflected = mix(left, right, smoothstep(-reach, reach, x));
+    seen = mix(seen, reflected, bevel * abs(f.n.y) * lift);
+  }
+  seen = finish(seen, f.n, f.d);
+  float rim = rimCoverage(-f.d, uPixel * 0.9) / max(coverage(f.d), 1e-4);
+  seen *= 1.0 - rim * mix(0.16, (toggle ? 0.4 : 0.07) * (1.0 - abs(f.n.y)), uOptics.x);
+  return vec4(seen * cover, cover) + result * (1.0 - cover);
+}
+#endif
+
+#if defined(GLASS_BAR) || defined(GLASS_EXTENDED)
 // The label sits above the bar. Integrate overlapping wavelength bands along
 // the refracted footprint, carrying each sample's coverage with its color.
 vec3 lensLabels(vec3 body, vec2 at, vec2 spread) {
   vec2 uv = at * uLabelMap.xy + uLabelMap.zw;
-  vec3 center = labelOver(body, texture(uLabels, uv), 1.0);
+  vec3 center = labelOver(body, textureLod(uLabels, uv, 0.0), 1.0);
   if (dot(spread, spread) < 0.01 * uPixel * uPixel) return center;
   // Sample a finite aperture across the spectrum. Stagger the pairs so
   // strokes perpendicular to the dispersion soften at the rim too.
   vec2 stepUV = spread * uLabelMap.xy / 3.0;
   vec2 crossUV = vec2(-spread.y, spread.x) * uLabelMap.xy * 0.19;
-  vec3 lo = labelOver(body, texture(uLabels, uv - stepUV - crossUV), 1.0);
-  vec3 hi = labelOver(body, texture(uLabels, uv + stepUV + crossUV), 1.0);
-  vec3 amber = labelOver(body, texture(uLabels, uv - 2.0 * stepUV + crossUV), 1.0);
-  vec3 cyan = labelOver(body, texture(uLabels, uv + 2.0 * stepUV - crossUV), 1.0);
-  vec3 red = labelOver(body, texture(uLabels, uv - 3.0 * stepUV), 1.0);
-  vec3 blue = labelOver(body, texture(uLabels, uv + 3.0 * stepUV), 1.0);
+  vec3 lo = labelOver(body, textureLod(uLabels, uv - stepUV - crossUV, 0.0), 1.0);
+  vec3 hi = labelOver(body, textureLod(uLabels, uv + stepUV + crossUV, 0.0), 1.0);
+  vec3 amber = labelOver(body, textureLod(uLabels, uv - 2.0 * stepUV + crossUV, 0.0), 1.0);
+  vec3 cyan = labelOver(body, textureLod(uLabels, uv + 2.0 * stepUV - crossUV, 0.0), 1.0);
+  vec3 red = labelOver(body, textureLod(uLabels, uv - 3.0 * stepUV, 0.0), 1.0);
+  vec3 blue = labelOver(body, textureLod(uLabels, uv + 3.0 * stepUV, 0.0), 1.0);
   // Average light in approximate linear space. Each channel sums to one.
   vec3 energy = red * red * vec3(0.18, 0.0, 0.0) + amber * amber * vec3(0.36, 0.06, 0.0)
               + lo * lo * vec3(0.32, 0.25, 0.01) + center * center * vec3(0.13, 0.38, 0.09)
@@ -599,7 +841,18 @@ vec3 lensLabels(vec3 body, vec2 at, vec2 spread) {
 // ground evaluation whenever a lens covers the pixel completely and skipping refracted ground
 // taps whenever an opaque thumb tint covers them completely.
 vec4 composeWithLens(vec2 p) {
+#ifdef GLASS_BAR
+  const bool hasLens = true;
+  const bool thumb = false;
+  const bool toggle = false;
+  const int lensIndex = 1;
+#else
   bool hasLens = uLensEnd > uBodyEnd;
+  bool thumb = uLensKind == 1 || uLensKind == 2;
+  bool toggle = uLensKind == 2;
+  int lensIndex = uBodyEnd;
+#endif
+  bool tab = uLensKind == 3;
   Field f;
   f.d = 1e6;
   f.n = vec2(0.0, -1.0);
@@ -611,8 +864,6 @@ vec4 composeWithLens(vec2 p) {
   f.magnify = 1.0;
   f.light = 0.0;
   f.tint = vec4(0.0);
-  bool thumb = uThumbKind != 0;
-  bool toggle = uThumbKind == 2;
   float cover = 0.0;
   float halfMin = 1.0;
   float fit = 0.25;
@@ -621,14 +872,33 @@ vec4 composeWithLens(vec2 p) {
 
   if (hasLens) {
     bool skipLoneResting = false;
+#ifdef GLASS_BAR
+    if (uShape[1].x <= 0.0) {
+      vec2 outLens = abs(p - uBox[1].xy) - uBox[1].zw;
+      skipLoneResting = max(outLens.x, outLens.y) > HAIRLINE_WIDTH + 2.0 * uPixel + 0.0625;
+    }
+#else
     if (uLensEnd - uBodyEnd == 1 && uShape[uBodyEnd].x <= 0.0) {
       vec2 outLens = abs(p - uBox[uBodyEnd].xy) - uBox[uBodyEnd].zw;
       skipLoneResting = max(outLens.x, outLens.y) > HAIRLINE_WIDTH + 2.0 * uPixel + 0.0625;
     }
+#endif
     if (!skipLoneResting) {
-      f = groupField(uBodyEnd, uLensEnd, p);
-      // The hairline sits within the measured diameter.
-      if (thumb) f.d += 0.5;
+      if (tab) {
+        vec4 box = uBox[lensIndex];
+        vec2 radial = capsuleRadial(p, box);
+        float span = length(radial);
+        float radius = min(box.z, box.w);
+        f = fieldWithStyle(lensIndex, span - radius, radial / max(span, 1e-4), radius);
+      } else {
+#ifdef GLASS_BAR
+        f = shapeField(1, p);
+#else
+        f = groupField(uBodyEnd, uLensEnd, p);
+        // The hairline sits within the measured diameter.
+        if (thumb) f.d += 0.5;
+#endif
+      }
       cover = coverage(f.d) * f.alpha;
       halfMin = max(min(f.h.x, f.h.y), 1.0);
       // Lens numbers are tuned for a lens about 84 px tall and scale with it.
@@ -642,7 +912,17 @@ vec4 composeWithLens(vec2 p) {
   // covered, both weigh 0.
   if (hasLens && lift > 0.0 && cover < 1.0) {
     float sigma = 9.0 * fit;
-    float drop = groupDistance(uBodyEnd, uLensEnd, p - vec2(0.0, (thumb ? 19.0 : 10.0) * fit));
+    vec2 shadowPos = p - vec2(0.0, (thumb ? 19.0 : 10.0) * fit);
+    float drop;
+    if (tab) {
+      drop = length(capsuleRadial(shadowPos, uBox[lensIndex])) - f.r;
+    } else {
+#ifdef GLASS_BAR
+      drop = shapeDistanceOnly(1, shadowPos);
+#else
+      drop = groupDistance(uBodyEnd, uLensEnd, shadowPos);
+#endif
+    }
     float width = min((thumb ? 15.0 : 22.0) * fit, halfMin * 0.9);
     float ring = gaussianEdge((drop + width) / sigma) - gaussianEdge(drop / sigma);
     float strength = thumb ? mix(0.13, 0.33, uOptics.x) : mix(0.08, 0.24, uOptics.x);
@@ -685,16 +965,19 @@ vec4 composeWithLens(vec2 p) {
         vec2 radial = (p - f.c) / max(length(p - f.c), 1.0);
         vec2 ray = mix(f.n, radial, 0.54 * roll);
         lensShift = -ray * size * mix(0.061, 0.134, turn) * roll;
-        // Fan out along the arc as well as across it. A stroke running
-        // straight into the edge still splits as it wraps around the lens.
-        vec2 tangent = vec2(f.n.y, -f.n.x);
-        vec2 axis = tangent * (1.0 - 2.0 * smoothstep(0.1, 0.68, abs(f.n.y))) + 0.55 * f.n;
-        float spread = mix(0.022, 0.044, turn) * shoulder * (0.25 + 0.75 * shoulder);
-        labelSpread = axis * (size * spread * lift);
-        barEdge = 1.0 - smoothstep(0.0, 0.235 * size, within);
-        splitAxis = mix(f.n, tangent + f.n * dot(f.n, uLight), lift);
-        dispersion = size * barEdge * (0.004 + mix(0.022, 0.032, uOptics.x) * turn);
+        if (!tab) {
+          // Fan out along the arc as well as across it. A stroke running
+          // straight into the edge still splits as it wraps around the lens.
+          vec2 tangent = vec2(f.n.y, -f.n.x);
+          vec2 axis = tangent * (1.0 - 2.0 * smoothstep(0.1, 0.68, abs(f.n.y))) + 0.55 * f.n;
+          float spread = mix(0.022, 0.044, turn) * shoulder * (0.25 + 0.75 * shoulder);
+          labelSpread = axis * (size * spread * lift);
+          barEdge = 1.0 - smoothstep(0.0, 0.235 * size, within);
+          splitAxis = mix(f.n, tangent + f.n * dot(f.n, uLight), lift);
+          dispersion = size * barEdge * (0.004 + mix(0.022, 0.032, uOptics.x) * turn);
+        }
       }
+#ifndef GLASS_BAR
       if (toggle) {
         // At the shoulders the track pinches inward. Ease back to the original
         // sample at the boundary, where the rails meet the undistorted track.
@@ -707,11 +990,12 @@ vec4 composeWithLens(vec2 p) {
         lensShift.x += 0.18 * (p.x - f.c.x);
         lensShift *= enter;
       }
+#endif
       vec2 shift = mix(bodyShift, lensShift, lift);
       split = mix(uParams.x * bodyPull, dispersion, lift);
       image = f.c + (p - f.c) / max(f.magnify, 1e-3);
       at = image + shift;
-      taps = !toggle && abs(split) > (thumb ? 0.01 : 0.10 * uPixel) ? 3 : 1;
+      taps = !tab && !toggle && abs(split) > (thumb ? 0.01 : 0.10 * uPixel) ? 3 : 1;
     }
   }
 
@@ -719,7 +1003,10 @@ vec4 composeWithLens(vec2 p) {
   // passes around the lens while the nearer label curls inward.
   vec2 groundPos = at;
   float groundSpread = 0.0;
-  if (!thumb && taps > 0) {
+  if (tab && taps > 0) {
+    groundPos = mix(at, tabRay(p, image, f.n, within, size, groundSpread), lift);
+    groundSpread *= lift;
+  } else if (!thumb && taps > 0) {
     float bend = barEdge * (0.055 - 0.061 * barEdge);
     groundPos = mix(at, mix(image, p, barEdge) + f.n * (bend * size), lift);
     groundSpread = barEdge * size * 0.039 * lift;
@@ -730,11 +1017,12 @@ vec4 composeWithLens(vec2 p) {
   for (int ch = firstStep; ch < taps; ch += 1) {
     float fringe = taps == 3 ? float(ch - 1) * split : 0.0;
     vec2 base = ch < 0 ? p : groundPos + splitAxis * fringe;
-    vec4 ground = groundAt(base, ch < 0 || thumb, ch < 0 ? 0.0 : groundSpread);
+    vec4 ground = groundAt(base, ch < 0 || thumb, ch < 0 ? 0.0 : groundSpread, tab && ch >= 0 ? lift : 0.0);
     if (ch < 0) {
       under = ground;
     } else {
-      vec3 g = ground.rgb + sharpAt(base) * (1.0 - ground.a);
+      vec3 g = ground.rgb;
+      if (ground.a < 1.0) g += sharpAt(base) * (1.0 - ground.a);
       if (taps == 1) seen = g;
       else if (!thumb) {
         // Overlap the three existing rays so a bright detail beyond the
@@ -751,11 +1039,12 @@ vec4 composeWithLens(vec2 p) {
   vec4 result = vec4(under.rgb * (1.0 - shade), under.a + shade * (1.0 - under.a));
   if (cover <= 0.0) return result;
 
-  if (!thumb && uLabeled != 0 && taps > 0) seen = lensLabels(seen, at, labelSpread);
+  if (!thumb && uLabeled > 0 && taps > 0) seen = lensLabels(seen, at, labelSpread);
 
   // A thumb's tint is its paint (a white knob at rest), so it covers rather than colors.
   if (f.tint.a > 0.0) seen = mix(seen, f.tint.rgb, f.tint.a);
   seen += (1.0 - seen) * f.light * (uOptics.x > 0.5 ? 0.18 : 0.3);
+#ifndef GLASS_BAR
   if (thumb) seen = thumbFace(seen, f, within / halfMin, toggle);
   if (toggle && within < 1.2 + uPixel) {
     // Sample the local backdrop separately from the transmitted image. A
@@ -771,11 +1060,16 @@ vec4 composeWithLens(vec2 p) {
     vec3 reflected = mix(left, right, smoothstep(-reach, reach, x));
     seen = mix(seen, reflected, bevel * abs(f.n.y) * lift);
   }
+#endif
+  if (tab) return vec4(seen * cover, cover) + result * (1.0 - cover);
   seen = finish(seen, f.n, f.d);
   float rim = rimCoverage(-f.d, uPixel * 0.9) / max(coverage(f.d), 1e-4);
+#ifndef GLASS_BAR
   if (thumb) {
     seen *= 1.0 - rim * mix(0.16, (toggle ? 0.4 : 0.07) * (1.0 - abs(f.n.y)), uOptics.x);
-  } else {
+  } else
+#endif
+  {
     // Shade the curved shoulder, leaving the flat centre and its labels clear.
     seen *= 1.0 - barEdge * lift * mix(0.05, 0.075, uOptics.x);
     float shown = smoothstep(0.0, 0.35, lift);
@@ -791,10 +1085,59 @@ vec4 composeWithLens(vec2 p) {
 
 void main() {
   vec2 p = gl_FragCoord.xy * uFragToLocal.xy + uFragToLocal.zw;
-#ifdef GLASS_EXTENDED
+#if defined(GLASS_COMPACT_BAR)
+  // Keep a single ground evaluation and label read, even at the tab bevel.
+  vec2 sampleAt = p;
+  lensLabelAt = p;
+  float spread = 0.0;
+  float tabLift = 0.0;
+  float cover = 0.0;
+  float shade = 0.0;
+  vec2 n = vec2(0.0, -1.0);
+  float d = 1e6;
+  if (uLensEnd == 2) {
+    // The moving selection is a capsule. Its spine gives both the edge
+    // distance and the normal without another copy of the corner solver.
+    vec2 h = uBox[1].zw;
+    float radius = min(h.x, h.y);
+    vec2 radial = capsuleRadial(p, uBox[1]);
+    float span = length(radial);
+    n = radial / max(span, 1e-4);
+    d = span - radius;
+    cover = coverage(d) * uShape[1].z;
+    lensSelection = cover;
+    float lift = uShape[1].x;
+    float band = max(1.0, uBox[1].w * 0.45);
+    float shoulder = 1.0 - smoothstep(0.0, band, -d);
+    vec2 center = uBox[1].xy;
+    vec2 image = center + (p - center) / max(uShape[1].y, 1e-3);
+    sampleAt = mix(p, image - n * (shoulder * lift * band * 0.24), cover);
+    lensLabelAt = sampleAt;
+    if (uLensKind == 3 && cover > 0.0) {
+      vec2 ray = tabRay(p, image, n, max(-d, 0.0), max(2.0 * radius, 1.0), spread);
+      tabLift = lift * cover;
+      sampleAt = mix(sampleAt, ray, tabLift);
+      spread *= tabLift;
+    }
+    shade = (1.0 - cover) * lift * uShape[1].z * 0.14 * (1.0 - smoothstep(0.0, band, d));
+  }
+  vec4 color = groundAt(sampleAt, true, spread, tabLift);
+  color = vec4(color.rgb * (1.0 - shade), color.a + (1.0 - color.a) * shade);
+  if (cover > 0.0) {
+    vec3 seen = color.rgb;
+    if (color.a < 1.0) seen += sharpAt(sampleAt) * (1.0 - color.a);
+    if (uLensKind != 3) {
+      seen = finish(seen, n, d);
+      seen += (1.0 - seen) * rimCoverage(-d, uPixel) * 0.36;
+    }
+    color = mix(color, vec4(seen, 1.0), cover);
+  }
+#elif defined(GLASS_SLIDER) || defined(GLASS_SWITCH)
+  vec4 color = composeThumb(p);
+#elif defined(GLASS_BAR) || defined(GLASS_EXTENDED)
   vec4 color = composeWithLens(p);
 #else
-  vec4 color = groundAt(p, true, 0.0);
+  vec4 color = groundAt(p, true, 0.0, 0.0);
 #endif
   outColor = color * uOpacity;
 }

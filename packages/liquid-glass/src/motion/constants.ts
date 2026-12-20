@@ -68,24 +68,33 @@ export const press = {
 /** The tab bar: a pill on the selected tab, lifted into a magnifying lens under a finger. */
 export const lens = {
   lift: {
-    rise: clamped({ dampingRatio: 0.85, response: 0.185 }),
-    fall: clamped({ dampingRatio: 0.86, response: 0.225 }),
+    rise: clamped({ dampingRatio: 0.61, response: 0.315 }),
+    fall: clamped({ dampingRatio: 0.78, response: 0.37 }),
     fallsIfPeakedOnRelease: true,
   } satisfies LiftSprings,
-  tap: clamped({ dampingRatio: 0.84, response: 0.315 }),
-  snap: clamped({ dampingRatio: 0.86, response: 0.245 }),
-  follow: { dampingRatio: 0.84, response: 0.19 },
+  // Ease through the last part of the slide as the glass comes down.
+  tap: clamped({ dampingRatio: 0.95, response: 0.36 }),
+  snap: clamped({ dampingRatio: 0.9, response: 0.32 }),
+  follow: { dampingRatio: 0.84, response: 0.235 },
   growRise: { dampingRatio: 0.74, response: 0.235 },
   growFall: { dampingRatio: 0.78, response: 0.265 },
   recoil: { dampingRatio: 0.62, response: 0.33 },
   pressWidth: 1.047,
   pressHeight: 1.06,
-  // At a 50 px resting height the lifted glass extends 14 px sideways and 11 px vertically.
-  outsetAlong: 0.28,
-  outsetAcross: 0.22,
+  // The held lens has a 10 px outset. Extra width in flight comes from travel.
+  outsetAlong: 0.2,
+  outsetAcross: 0.2,
   magnify: 1.12,
   followSlopPx: 2,
-  minLiftMs: 135,
+  minLiftMs: 190,
+  // The trailing edge catches up after the lens arrives. A jump of 80 px
+  // carries the pill about 4 px past its destination before it relaxes.
+  landing: {
+    spring: { dampingRatio: 0.58, response: 1.14 },
+    lag: 0.023,
+    maxOffset: 8,
+    compress: 1.5,
+  },
 } as const;
 
 /** A faint pill on the segment under a hovering pointer, sliding between segments. */
@@ -109,13 +118,24 @@ export interface DeformParams {
  * The lens squashes along its path with speed and wobbles back when it stops: a spring whose
  * target is the speed, kicked the other way when the finger slows down.
  */
-export const deform: DeformParams = {
+export const tabDrag: DeformParams = {
   spring: { dampingRatio: 0.52, response: 0.235 },
   fastAt: 850,
   fastest: 0.108,
   jolt: 6,
   narrowest: -0.115,
   widest: 0.14,
+};
+
+// A tap stretches more slowly than a direct manipulation. Peak width trails
+// peak speed by about 130 ms, just as the lens starts to descend.
+export const tabTap: DeformParams = {
+  spring: { dampingRatio: 0.29, response: 0.77 },
+  fastAt: 940,
+  fastest: 0.186,
+  jolt: 0,
+  narrowest: tabDrag.narrowest,
+  widest: tabDrag.widest,
 };
 
 /** A segmented control keeps its bar still and tracks the pointer more closely. */
@@ -144,7 +164,7 @@ export const segmentedDeform: DeformParams = {
   widest: 0.11,
 };
 export const segmentedSquashAcross = 2.4;
-export const tabSquashAcross = 1.65;
+export const tabSquashAcross = 2;
 
 /** A pill that follows the row under a pointer in lists and menus. */
 export const highlight = {

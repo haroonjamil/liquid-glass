@@ -6,7 +6,7 @@ precision highp int;
 uniform sampler2D uSource;
 uniform ivec2 uAxis;
 uniform int uTaps;
-// exp(-0.5 tap² / sigma²) for taps 1..16, computed once per frost on the CPU
+// exp(-0.5 tap^2 / sigma^2) for taps 1..16, computed once per frost on the CPU
 uniform float uWeights[16];
 
 out vec4 outColor;

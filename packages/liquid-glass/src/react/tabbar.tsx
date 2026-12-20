@@ -9,6 +9,7 @@ import {
 } from "react";
 import { useControllable, useMergedRef, useIsomorphicLayoutEffect } from "./hooks";
 import { GlassSegmented, GlassSegmentedItem } from "./segmented";
+import { useTabBarFold } from "./tabbar-fold";
 import type { GlassSegmentedItemProps, GlassSegmentedProps } from "./segmented";
 
 export interface GlassTabBarProps extends Omit<GlassSegmentedProps, "kind" | "floating"> {
@@ -23,6 +24,9 @@ export interface GlassTabBarProps extends Omit<GlassSegmentedProps, "kind" | "fl
   /** Element to watch for scrolling. Defaults to the window. */
   scrollTarget?: HTMLElement | null;
 }
+
+/** The compact bar is a circle as tall as the bar. */
+const COMPACT_WIDTH = 58;
 
 /**
  * The floating tab bar of iOS 26, sized and moving like it: a 58 px capsule of regular glass,
@@ -73,6 +77,9 @@ export function GlassTabBar({
     items.find((item) => item.props.value === selected && !item.props.disabled) ??
     items.find((item) => !item.props.disabled);
   const folded = compact && !!active;
+  const { folding, fold } = useTabBarFold(host, folded, active?.props.value, COMPACT_WIDTH);
+  // While the bar folds it keeps all of its tabs and its full width.
+  const compactLayout = folded && !folding;
   // Show native icons and text together while the columns are moving. Only
   // capture them into the glass once the texture can use the final layout.
   const [nativeLabels, setNativeLabels] = useState(folded);
@@ -109,25 +116,26 @@ export function GlassTabBar({
       data-minimizable={
         minimizeOnScroll || minimized !== undefined || defaultMinimized || undefined
       }
-      data-minimized={folded || undefined}
-      data-expanding={(!folded && nativeLabels) || undefined}
+      data-minimized={compactLayout || undefined}
+      data-expanding={(!folded && nativeLabels && !folding) || undefined}
       onClick={(event) => {
         onClick?.(event);
         if (folded && !props.disabled && !event.defaultPrevented) setCompact(false);
       }}
-      labelsInGlass={!folded && !nativeLabels && (props.labelsInGlass ?? true)}
+      labelsInGlass={!folded && !folding && !nativeLabels && (props.labelsInGlass ?? true)}
       style={
         {
           "--lg-tab-count": tabs.length,
           ...props.style,
-          ...(folded ? { width: 58 } : {}),
+          ...(compactLayout ? { width: COMPACT_WIDTH } : {}),
         } as CSSProperties
       }
+      fold={fold}
       kind="tabs"
       floating
       data-lg-tabbar=""
     >
-      {folded ? [active] : tabs}
+      {compactLayout ? [active] : tabs}
     </GlassSegmented>
   );
 }

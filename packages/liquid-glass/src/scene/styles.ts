@@ -44,7 +44,6 @@ export const freshClass = "lg-fresh";
 const css = `
 [data-lg-canvas]{position:absolute;display:block;z-index:-1;pointer-events:none;margin:0;padding:0;border:0;max-width:none;max-height:none;background:none}
 [data-lg-surface]{isolation:isolate}
-[data-lg-fallback]>[data-lg-canvas]{display:none}
 .${boostClass}{position:fixed;top:0;left:0;width:1px;height:1px;pointer-events:none}
 .${boostPacerClass}{position:absolute;top:0;left:0;width:8px;height:8px;overflow:scroll;scrollbar-width:none;pointer-events:none}
 .${boostPacerClass}::-webkit-scrollbar{display:none}
@@ -62,10 +61,10 @@ const css = `
 [data-lg-labels],[data-lg-labels] *{color:transparent!important;-webkit-text-fill-color:transparent!important;text-shadow:none!important;text-decoration-color:transparent!important}
 [data-lg-labels] svg,[data-lg-labels] svg *{fill:transparent!important;stroke:transparent!important}
 [data-lg-labels] :is(img,picture,video){opacity:0!important}
-:where([data-lg-fallback]){background-color:var(--lg-fallback-light,rgb(250 250 252 / .78))}
-:where([data-lg-fallback][data-lg-appearance=dark]){background-color:var(--lg-fallback-dark,rgb(44 44 46 / .78))}
 :where([data-lg-button]){-webkit-appearance:none;appearance:none;display:inline-flex;align-items:center;justify-content:center;gap:var(--lg-button-gap,4px);box-sizing:border-box;min-height:var(--lg-button-height,28px);padding:0 var(--lg-button-padding,10px);margin:0;border:0;border-radius:var(--lg-button-radius,999px);background:none;color:inherit;font:inherit;line-height:1.2;white-space:nowrap;cursor:pointer;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
 :where([data-lg-button-face]){display:inline-flex;align-items:inherit;justify-content:inherit;gap:inherit;min-width:0}
+/* Keep the DOM thumb visible while there is no lens to replace it. */
+:where(:not([data-lg-entered])>[data-lg-thumb-face]){opacity:1!important}
 :where([data-lg-button]):disabled{cursor:default;opacity:var(--lg-disabled-opacity,.45)}
 @keyframes lg-enter{from{opacity:0;transform:translateY(-12px) scale(.93)}}
 @media (prefers-reduced-motion:no-preference){
@@ -79,15 +78,39 @@ const css = `
 :where([data-lg-expand=false])>button{pointer-events:auto}
 :where([data-lg-expand=false])>input{opacity:0}
 :where([data-lg-expand=false][data-lg-fallback]){clip-path:circle(23px at 23px 50%)}
+:where([data-lg-field=search]){position:relative}
+:where([data-lg-search-ring]){
+  position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none;
+  stroke:#007aff;opacity:0
+}
+:where([data-lg-search-ring])>path:first-child{filter:blur(1.25px)}
+:where([data-lg-search-ring])>path:nth-child(2){filter:blur(.65px)}
+:where([data-lg-field]:has(>input:focus-visible))>[data-lg-search-ring]{opacity:1}
+/* Without the renderer the field is a circular CSS capsule. */
+:where([data-lg-fallback])>[data-lg-search-ring]{
+  border-radius:inherit;outline:2px solid #007aff;box-shadow:0 0 3px 3px rgb(0 122 255 / .4)
+}
+:where([data-lg-fallback])>[data-lg-search-ring]>path{display:none}
+/* Keep native outlines for custom focus styles and high contrast. */
+:where([data-lg-field]:has(>[data-lg-search-ring]):has(>input:focus-visible)){outline:var(--lg-focus-ring,none)}
+@container style(--lg-focus-ring){
+  :where([data-lg-search-ring]){display:none}
+}
+@media (forced-colors:active){
+  :where([data-lg-search-ring]){display:none}
+  :where([data-lg-field]:has(>[data-lg-search-ring]):has(>input:focus-visible)){outline:2px solid Highlight}
+}
 @media (prefers-reduced-motion:no-preference){
  :where([data-lg-expand=true])>input{transition:opacity 140ms ease-out 90ms}
- :where([data-lg-expand=true]:has(input:focus-visible)){animation:lg-search-focus 240ms}
+ :where([data-lg-search-ring]){transition:opacity 140ms ease-out}
+ :where([data-lg-search-ring])>path:first-child{opacity:0;transition:opacity 140ms ease-out}
+ :where([data-lg-field]:has(>input:focus-visible))>[data-lg-search-ring]{transition:opacity 180ms ease-out}
+ :where([data-lg-field]:has(>input:focus-visible))>[data-lg-search-ring]>path:first-child{opacity:.32;transition:opacity 200ms ease-out 40ms}
 }
-@keyframes lg-search-focus{from,70%{outline-color:transparent}}
 :where([data-lg-field]>input){appearance:none;min-width:0;flex:1;background:transparent;border:0;padding:0;outline:none;color:inherit;font:inherit;font-size:16px;line-height:1.4}
 :where([data-lg-field]>input)::placeholder{color:currentColor;opacity:.65}
 :where([data-lg-field]>input)::-webkit-search-cancel-button{appearance:none}
-:where([data-lg-field]:has(input:focus-visible),[data-lg-field]>button:focus-visible,[data-lg-notice]>button:focus-visible){outline:var(--lg-focus-ring,2px solid Highlight);outline-offset:2px}
+:where([data-lg-field=composer]:has(input:focus-visible),[data-lg-field]>button:focus-visible,[data-lg-notice]>button:focus-visible){outline:var(--lg-focus-ring,2px solid Highlight);outline-offset:2px}
 :where([data-lg-field],[data-lg-notice])>button{display:inline-flex;align-items:center;justify-content:center;flex:none;min-width:36px;min-height:36px;border:none;border-radius:999px;padding:0 6px;color:inherit;font:inherit;font-weight:600;background:none;cursor:pointer;touch-action:manipulation}
 :where([data-lg-field])>button[data-lg-send]{background:var(--lg-send,#007aff);color:white}
 :where([data-lg-field],[data-lg-notice])>button:disabled{opacity:.45;cursor:default}
@@ -108,8 +131,10 @@ const css = `
   appearance:none;position:relative;display:inline-block;flex:none;box-sizing:border-box;
   width:var(--lg-switch-width,54px);height:var(--lg-switch-height,24px);padding:0;margin:0;border:0;border-radius:999px;
   background:none;cursor:pointer;vertical-align:middle;
-  -webkit-tap-highlight-color:transparent;touch-action:pan-y
+  -webkit-tap-highlight-color:transparent
 }
+/* Over a page's own rule for every button: without it the browser takes a sideways drag. */
+[data-lg-switch]{touch-action:pan-y!important}
 :where([data-lg-switch]:has([data-lg-switch-thumb][data-lg-appearance=dark])){color-scheme:dark}
 :where([data-lg-switch]:has([data-lg-switch-thumb][data-lg-appearance=light])){color-scheme:light}
 :where([data-lg-switch-track]){
@@ -218,12 +243,16 @@ const css = `
  :where([data-lg-tabbar][data-expanding] :is([data-lg-tab-label],[data-lg-tab]:not([data-selected])>[data-lg-tab-icon])){animation:lg-tab-reveal 160ms ease-out}
  :where([data-lg-tabbar][data-minimizable] [data-selected]>[data-lg-tab-icon]){transition:transform 180ms cubic-bezier(.2,.82,.22,1)}
  :where([data-lg-tabbar][data-minimized] [data-lg-tab-label]){transition:opacity 90ms ease-out}
+ /* On touch screens the glass itself folds (see tabbar-fold.ts). */
+ @media(pointer:coarse){
+  :where([data-lg-tabbar]:not([data-lg-fallback])),:where([data-lg-tabbar]:not([data-lg-fallback]) :is([data-lg-tab-icon],[data-lg-tab-label])){transition:none}
+ }
 }
 :where([data-lg-tabbar][data-minimized] [data-lg-tab-label]){opacity:0}
 :where([data-lg-tabbar][data-minimized] [data-lg-tab-icon]){transform:translateY(calc((12px + var(--lg-tab-gap,1px))/2))}
 :where([data-lg-tabbar]){--_lg-selection:var(--lg-tab-selected-color,#0091ff);--lg-segmented-padding:4px;padding-inline:9px;--lg-segment-height:50px;--lg-segment-padding:2px;--lg-segment-gap:0px;width:calc(var(--lg-tab-count,5) * var(--lg-tab-width,80px) + 18px);max-width:100%;font-size:10px;font-weight:600;letter-spacing:.01em}
 :where([data-lg-tab]){flex:1 1 0;min-width:0;flex-direction:column;gap:var(--lg-tab-gap,1px);padding-top:1px}
-[data-lg-segmented]:is([data-lg-native-labels],[data-lg-fallback]) [data-lg-segment][data-selected]{color:var(--_lg-selection)!important}
+[data-lg-segmented]:is([data-lg-native-labels],[data-lg-fallback],[data-lg-ink]) [data-lg-segment][data-selected]{color:var(--_lg-selection)!important}
 :where([data-lg-segmented][data-lg-fallback] [data-lg-segment][data-selected]){background:rgb(0 0 0 / .075)}
 :where([data-lg-segmented][data-lg-fallback][data-lg-appearance=dark] [data-lg-segment][data-selected]){background:rgb(0 0 0 / .34)}
 :where([data-lg-tab-icon]){display:inline-flex;align-items:center;justify-content:center;flex:none;width:var(--lg-tab-icon-size,28px);height:var(--lg-tab-icon-size,28px);--icon-size:var(--lg-tab-icon-size,28px)}
@@ -345,9 +374,10 @@ const css = `
 :where([data-lg-scroll-cue]>svg){width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
 :where([data-lg-dialog-overlay]){position:fixed;inset:0;z-index:45;display:grid;place-items:center;padding:16px;box-sizing:border-box}
 :where([data-lg-popover]){max-width:calc(100vw - 16px);outline:none;box-sizing:border-box;font:var(--lg-popover-font,400 16px/1.35 -apple-system,BlinkMacSystemFont,"Inter Variable",system-ui,sans-serif)}
+:where([data-lg-popover-clip]){border-radius:inherit}
 :where([data-lg-popover-scroll]){overflow:auto;overscroll-behavior:contain;border-radius:inherit}
 :where([data-lg-popover-content]){overflow:clip;padding:var(--lg-popover-padding,18px);display:flex;flex-direction:column;gap:12px}
-:where([data-lg-popover]:not([data-lg-entered],[data-lg-fallback])>[data-lg-popover-scroll]){background:light-dark(rgb(250 250 252 / .9),rgb(36 36 40 / .9))}
+:where([data-lg-popover]:not([data-lg-entered],[data-lg-fallback])>[data-lg-popover-clip]){background:light-dark(rgb(250 250 252 / .9),rgb(36 36 40 / .9))}
 :where([data-lg-popover-source]){pointer-events:none;opacity:var(--_lg-source-opacity,0)}
 :where([data-lg-popover]){--_lg-dialog-sec:rgb(128 128 128 / .18);--_lg-dialog-sec-hover:rgb(128 128 128 / .25);--_lg-dialog-sec-active:rgb(128 128 128 / .32)}
 :where([data-lg-dialog-overlay][data-placement=bottom]){align-items:end;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);padding-bottom:max(16px,env(safe-area-inset-bottom));overflow:hidden}
@@ -437,9 +467,21 @@ const css = `
 :where([data-lg-color-knob],[data-lg-color-point]){position:absolute;translate:-50% -50%;border-radius:50%;pointer-events:none}
 :where([data-lg-color-knob]){width:14px;height:14px;background:var(--lg-color);box-shadow:0 0 0 2px #fff,0 1px 4px rgb(0 0 0 / .3)}
 :where([data-lg-color-point]){width:6px;height:6px;background:var(--lg-color);box-shadow:0 0 0 1.5px rgb(255 255 255 / .95),0 0 0 2.5px rgb(0 0 0 / .16)}
+/* After control resets so background:none on buttons cannot erase the fallback. */
+:where([data-lg-fallback],[data-lg-group]:not([data-lg-entered]) [data-lg-button]){
+  background-color:var(--lg-fallback-light,rgb(250 250 252 / .82));
+  box-shadow:inset 0 0 0 1px rgb(255 255 255 / .4),0 1px 5px rgb(0 0 0 / .14);
+  -webkit-backdrop-filter:blur(8px) saturate(1.3);backdrop-filter:blur(8px) saturate(1.3)
+}
+:where([data-lg-fallback][inert]:is([data-lg-menu-popup],[data-lg-popover],[data-lg-dialog-popup])){
+  box-shadow:inset 0 0 0 1px rgb(255 255 255 / .4)
+}
+:where([data-lg-fallback]:is([data-lg-tone=dark],[data-lg-appearance=dark]:not([data-lg-tone])),[data-lg-group][data-lg-appearance=dark]:not([data-lg-entered]) [data-lg-button]){
+  background-color:var(--lg-fallback-dark,rgb(44 44 46 / .82))
+}
 [data-lg-surface][data-lg-appearance=dark][data-lg-tone=light]:not([data-lg-labels]){color:var(--lg-label-light,#000)!important}
 [data-lg-surface][data-lg-appearance=light][data-lg-tone=dark]:not([data-lg-labels]){color:var(--lg-label-dark,#fff)!important}
-[data-lg-surface][data-lg-fading]:not([data-lg-labels]){transition:color ${TONE_FADE_S}s cubic-bezier(.45,0,.55,1)!important}
+[data-lg-surface][data-lg-fading]:not([data-lg-labels],[data-lg-lifted]){transition:color ${TONE_FADE_S}s cubic-bezier(.45,0,.55,1)!important}
 }
 `;
 

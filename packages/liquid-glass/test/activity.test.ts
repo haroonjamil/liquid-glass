@@ -335,3 +335,25 @@ test("non-CSS animations moving a surface vs inside root are tracked and cleaned
 
   activity.destroy();
 });
+
+test("a CSS animation that began before the scene listened keeps surfaces measured until it ends", () => {
+  for (const kind of ["css-anim", "css-trans"] as const) {
+    const env = harness();
+    const entrance = new FakeAnimation(new FakeElement({ hasSurfaceDescendant: true }), kind);
+    const unrelated = new FakeAnimation(new FakeElement(), kind);
+    env.setAnimations([entrance, unrelated]);
+    let changes = 0;
+
+    // Its start event has already fired, so only a scan can find it.
+    const activity = createActivity(env.doc, () => {
+      changes += 1;
+    });
+    expect(activity.active).toBe(true);
+
+    changes = 0;
+    entrance.emit("finish");
+    expect(changes).toBe(1);
+    expect(activity.active).toBe(false);
+    activity.destroy();
+  }
+});
