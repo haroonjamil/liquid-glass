@@ -11,6 +11,47 @@ const library = (path: string) =>
 
 const useDist = process.env.LG_DIST === "1";
 
+const ORIGIN = "https://moerat.dev";
+
+/** What a link to the library unfurls into on Discord, X, Slack and the like. */
+const LIBRARY_CARD = {
+  title: "Liquid Glass",
+  description:
+    "Liquid Glass components for React and the web. Glass bends, frosts and catches light from the page behind it, and stretches and springs when you press or drag it.",
+  image: `${ORIGIN}/og/liquid-glass.jpg`,
+  imageAlt: "A glass panel with a switch, a slider and a segmented control over sand dunes",
+  imageWidth: 1044,
+  imageHeight: 547,
+};
+
+function withCard(html: string, route: string): string {
+  const card = LIBRARY_CARD;
+  const tags = [
+    ["property", "og:type", "website"],
+    ["property", "og:site_name", "moerat"],
+    ["property", "og:title", card.title],
+    ["property", "og:description", card.description],
+    ["property", "og:url", `${ORIGIN}/${route}`],
+    ["property", "og:image", card.image],
+    ["property", "og:image:width", String(card.imageWidth)],
+    ["property", "og:image:height", String(card.imageHeight)],
+    ["property", "og:image:alt", card.imageAlt],
+    ["name", "twitter:card", "summary_large_image"],
+    ["name", "twitter:title", card.title],
+    ["name", "twitter:description", card.description],
+    ["name", "twitter:image", card.image],
+    ["name", "twitter:image:alt", card.imageAlt],
+  ]
+    .map(([key, name, value]) => `<meta ${key}="${name}" content="${value}" />`)
+    .join("\n    ");
+  return html
+    .replace(
+      /<meta name="description" content="[^"]*" \/>/,
+      `<meta name="description" content="${card.description}" />\n    ${tags}`,
+    )
+    .replace(/<title>[^<]*<\/title>/, `<title>${card.title} · moerat</title>`);
+}
+
 /** GitHub Pages serves files, not routes: each page gets a copy of the app, so a direct link
     answers 200 with or without a trailing slash. 404.html catches the rest. */
 function emitRoutePages(): Plugin {
@@ -46,7 +87,7 @@ function emitRoutePages(): Plugin {
       const libraryPage = html.replace("</head>", `  ${hints}\n  </head>`);
       for (const route of routes) {
         mkdirSync(resolve(dist, route), { recursive: true });
-        const page = route.startsWith("liquid-glass") ? libraryPage : html;
+        const page = route.startsWith("liquid-glass") ? withCard(libraryPage, route) : html;
         writeFileSync(resolve(dist, `${route}.html`), page);
         writeFileSync(resolve(dist, route, "index.html"), page);
       }
