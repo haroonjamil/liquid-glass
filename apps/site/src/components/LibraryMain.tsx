@@ -189,7 +189,7 @@ export function LibraryMain({
             <h1>{entry.name}</h1>
             <span className="export-name">{entry.exportName}</span>
           </div>
-          <p className="lib-summary">{entry.summary}</p>
+          {entry.summary && <p className="lib-summary">{entry.summary}</p>}
         </header>
 
         <div className="stage-bar" data-in="" style={enter(140, 6)}>

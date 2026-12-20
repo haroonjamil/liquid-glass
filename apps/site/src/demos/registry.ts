@@ -56,7 +56,7 @@ export interface Entry {
   readonly group: GroupId;
   readonly name: string;
   readonly exportName: string;
-  readonly summary: string;
+  readonly summary?: string;
   readonly icon: ComponentId;
   readonly stageHeight?: number;
   readonly color: string;
@@ -81,8 +81,7 @@ export const REGISTRY: readonly Entry[] = [
     group: "foundations",
     name: "Overview",
     exportName: "@moerat/liquid-glass",
-    summary:
-      "Liquid Glass for React: refraction, frost and rim light, drawn by one WebGL2 renderer in a worker.",
+    summary: "React renders the controls in the DOM. A worker draws the glass with WebGL2.",
     icon: "overview",
     stageHeight: 380,
     controls: [],
@@ -108,7 +107,7 @@ export function App() {
     group: "foundations",
     name: "Surface",
     exportName: "GlassSurface",
-    summary: "Any element can be glass. Drag this one and watch it bend what's behind.",
+    summary: "Drag the glass around. Double-click to recenter it.",
     icon: "surface",
     controls: [
       {
@@ -155,7 +154,6 @@ export function App() {
     group: "foundations",
     name: "Materials",
     exportName: "material",
-    summary: "Regular glass frosts and tints what's behind it. Clear glass barely touches it.",
     icon: "materials",
     controls: [
       {
@@ -194,7 +192,6 @@ export function App() {
     group: "foundations",
     name: "Morph",
     exportName: "GlassMorph",
-    summary: "Tap the first button to merge the tools or spread them apart.",
     icon: "morph",
     color: "",
     Demo: MorphDemo,
@@ -220,7 +217,6 @@ export function App() {
     group: "controls",
     name: "Button",
     exportName: "GlassButton",
-    summary: "A real button that grows, lights up under the pointer and springs back.",
     icon: "button",
     controls: [
       {
@@ -256,7 +252,6 @@ export function App() {
     group: "controls",
     name: "Switch",
     exportName: "GlassSwitch",
-    summary: "A switch whose thumb lifts into a lens while you hold it.",
     icon: "switch",
     controls: [
       {
@@ -281,7 +276,6 @@ export function App() {
     group: "controls",
     name: "Slider",
     exportName: "GlassSlider",
-    summary: "A slider whose thumb lifts into a lens while you drag it.",
     icon: "slider",
     controls: [
       {
@@ -308,7 +302,7 @@ export function App() {
     group: "controls",
     name: "Segmented",
     exportName: "GlassSegmented",
-    summary: "Tabs or a choice, on a pill that stretches into a lens as you drag it.",
+    summary: "You can drag the selection between options.",
     icon: "segmented",
     controls: [
       {
@@ -348,7 +342,7 @@ export function App() {
     group: "controls",
     name: "Page Control",
     exportName: "GlassPageControl",
-    summary: "Tap a dot or drag across the capsule to move between pages.",
+    summary: "Drag across the dots to flip through pages.",
     icon: "page-control",
     color: "",
     Demo: PageControlDemo,
@@ -367,7 +361,6 @@ export function App() {
     group: "bars",
     name: "Toolbar",
     exportName: "GlassToolbar",
-    summary: "A row of tools on one piece of glass, split into pieces by spacers.",
     icon: "toolbar",
     controls: [
       {
@@ -415,7 +408,7 @@ export function App() {
     group: "bars",
     name: "Tab Bar",
     exportName: "GlassTabBar",
-    summary: "The floating tab bar. Drag the selection and the bar stretches at its ends.",
+    summary: "Drag the active tab past either end to stretch the bar.",
     icon: "tab-bar",
     controls: [
       {
@@ -456,7 +449,6 @@ export function App() {
     group: "overlays",
     name: "Menu",
     exportName: "GlassMenu",
-    summary: "A menu whose button morphs into its panel, and back.",
     icon: "menu",
     stageHeight: 580,
     controls: [
@@ -556,7 +548,6 @@ export function App() {
     group: "overlays",
     name: "Select",
     exportName: "GlassSelect",
-    summary: "A select with icons, groups, scrollable lists, sizes, invalid and disabled states.",
     icon: "select",
     stageHeight: 380,
     controls: [
@@ -696,7 +687,6 @@ export function App() {
     group: "overlays",
     name: "Dialog",
     exportName: "GlassDialog",
-    summary: "A floating Liquid Glass alert with concentric pill actions and spring motion.",
     icon: "dialog",
     stageHeight: 380,
     controls: [
@@ -771,7 +761,6 @@ export function App() {
     group: "overlays",
     name: "Popover",
     exportName: "GlassPopover",
-    summary: "A floating settings panel anchored to its button.",
     icon: "popover",
     color: "",
     stageHeight: 420,
@@ -798,7 +787,6 @@ export function App() {
     group: "overlays",
     name: "Action Sheet",
     exportName: "GlassActionSheet",
-    summary: "A stack of choices that slides up from the bottom edge.",
     icon: "action-sheet",
     color: "",
     stageHeight: 420,
@@ -828,7 +816,6 @@ export function App() {
     group: "overlays",
     name: "Callout",
     exportName: "GlassCallout",
-    summary: "A floating panel whose tip points at what it explains.",
     icon: "callout",
     controls: [
       {
@@ -852,7 +839,6 @@ export function App() {
     group: "fields",
     name: "Search",
     exportName: "GlassSearchField",
-    summary: "A search field on glass that can start folded into a button.",
     icon: "search",
     controls: [
       {
@@ -888,7 +874,6 @@ export function App() {
     group: "fields",
     name: "Composer",
     exportName: "GlassComposer",
-    summary: "A message field with a send button, on glass.",
     icon: "composer",
     controls: [],
     color: "",

@@ -999,12 +999,16 @@ section.rows ul {
 }
 
 @media (min-width: 1080px) {
+  .site:has(> .lib-rail) {
+    --pad-top: min(80px, 8dvh);
+    --pad-bottom: min(96px, 9dvh);
+  }
+
   .lib-rail {
     display: flex;
     flex-direction: column;
-    /* Same insets as the page, so the repo link sits at the foot and the rail never shifts
-       when the page reaches its end. A short window lets it follow the list instead. */
-    min-height: calc(100dvh - var(--pad-top) - var(--pad-bottom));
+    /* Only the component list scrolls. Keep both ends of the rail in view. */
+    height: calc(100dvh - var(--pad-top) - var(--pad-bottom));
     grid-column: 1;
     grid-row: 2;
     justify-self: end;
@@ -1020,10 +1024,11 @@ section.rows ul {
    component list by the same gap the header kept above content. */
 .rail-top {
   display: flex;
+  flex: none;
   align-items: center;
   justify-content: space-between;
   padding-left: 8px;
-  margin-bottom: var(--s-3);
+  margin-bottom: min(var(--s-3), 4dvh);
 }
 
 .rail-home {
@@ -1034,6 +1039,7 @@ section.rows ul {
 
 .rail-repo {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 10px;
   width: fit-content;
@@ -1066,7 +1072,16 @@ section.rows ul {
 
 .lib-rail-list {
   position: relative;
-  padding-bottom: var(--s-2);
+  min-height: 0;
+  /* Room inside the scroller for an item grown on hover and its focus ring, so neither is
+     clipped at the edges. The negative margins keep the items where they were. */
+  margin: -4px -12px 0 0;
+  padding: 4px 12px min(var(--s-2), 3dvh) 0;
+  overflow: hidden auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--faint) transparent;
+  scroll-padding-block: 4px;
 }
 
 .lib-rail h2 {
@@ -1194,7 +1209,7 @@ section.rows ul {
   display: none;
 }
 
-@media (max-width: 1079px) {
+@media (width < 1080px) {
   .site:has(.dock) {
     padding-bottom: calc(var(--pad-bottom) + 64px + env(safe-area-inset-bottom, 0px));
   }
