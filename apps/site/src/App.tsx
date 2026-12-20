@@ -305,7 +305,6 @@ export function App() {
           />
           <div className={`lib-main-slot ${viewClass ?? ""}`.trim()}>
             <LibraryMain
-              key={currentEntry.id}
               entry={currentEntry}
               values={currentValues}
               onChangeValue={changePlayground}

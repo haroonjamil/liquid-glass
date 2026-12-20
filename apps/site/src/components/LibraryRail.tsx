@@ -5,6 +5,7 @@ import { ComponentIcon, SocialIcon } from "../icons";
 import { enter } from "../motion";
 import { hrefOf, SITE } from "../site";
 import type { ComponentId, View } from "../site";
+import { ThemeToggle } from "./ThemeToggle";
 
 interface LibraryRailProps {
   readonly current: ComponentId;
@@ -64,15 +65,12 @@ export function LibraryRail({ current, hot, onHot, onNavigate, className }: Libr
       onBlur={handleBlur}
       onKeyDown={handleKeyDown}
     >
-      <a
-        className="rail-home"
-        href="/"
-        data-in=""
-        style={enter(0, 0)}
-        onClick={(event) => onNavigate(event, { kind: "home" })}
-      >
-        {SITE.name}
-      </a>
+      <div className="rail-top" data-in="" style={enter(0, 0)}>
+        <a className="rail-home" href="/" onClick={(event) => onNavigate(event, { kind: "home" })}>
+          {SITE.name}
+        </a>
+        <ThemeToggle />
+      </div>
       <div className="lib-rail-list" data-in="" style={enter(120, 0)}>
         {GROUPS.map((group, groupIndex) => {
           const items = REGISTRY.filter((entry) => entry.group === group.id);

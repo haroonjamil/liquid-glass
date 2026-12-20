@@ -2,6 +2,7 @@ import type { MouseEvent } from "react";
 import { enter } from "../motion";
 import { SITE } from "../site";
 import type { View } from "../site";
+import { ThemeToggle } from "./ThemeToggle";
 
 interface SiteHeaderProps {
   readonly view: View;
@@ -25,6 +26,7 @@ export function SiteHeader({ view, onNavigate, className }: SiteHeaderProps) {
       >
         {SITE.name}
       </a>
+      <ThemeToggle />
     </header>
   );
 }

@@ -2052,6 +2052,13 @@ export const API: Readonly<Record<ComponentId, readonly ApiTable[]>> = {
           description: "Starts folded into a round button and opens on focus.",
         },
         {
+          name: "focusRing",
+          type: "boolean",
+          default: "true",
+          required: false,
+          description: "Show a focus ring with a softer outer edge around the search field.",
+        },
+        {
           name: "label",
           type: "string",
           default: null,

@@ -44,9 +44,13 @@ export function Seg<T extends string>({
     const glide = glideRef.current;
     if (!row || !glide) return;
 
+    let placed = "";
     const place = (instant: boolean) => {
       const active = row.querySelector<HTMLElement>(`[data-value="${CSS.escape(value)}"]`);
       if (!active) return;
+      const next = `${active.offsetLeft}+${active.offsetWidth}`;
+      if (next === placed) return;
+      placed = next;
       if (instant) glide.dataset.instant = "";
       glide.style.width = `${active.offsetWidth}px`;
       glide.style.transform = `translateX(${active.offsetLeft}px)`;
@@ -56,18 +60,13 @@ export function Seg<T extends string>({
       }
     };
 
-    // First placement snaps; later ones glide. A real resize (a font swap, a wrap) snaps too,
-    // but not the observer's first report, which fires on every observe.
+    // First placement snaps; later ones glide. The active item moving or resizing
+    // (a font swap, a wrap) snaps too. The row alone can't tell: a full-width one keeps its size.
     place(!("placed" in glide.dataset));
     glide.dataset.placed = "";
-    let size = `${row.offsetWidth}x${row.offsetHeight}`;
-    const observer = new ResizeObserver(() => {
-      const next = `${row.offsetWidth}x${row.offsetHeight}`;
-      if (next === size) return;
-      size = next;
-      place(true);
-    });
+    const observer = new ResizeObserver(() => place(true));
     observer.observe(row);
+    for (const item of row.querySelectorAll("button")) observer.observe(item);
     return () => observer.disconnect();
   }, [value]);
 

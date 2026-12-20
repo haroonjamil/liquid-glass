@@ -1,6 +1,15 @@
 import { GlassScene } from "@moerat/liquid-glass/react";
 import type { TintAmount } from "@moerat/liquid-glass/react";
-import { lazy, Suspense, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useDeferredValue,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { CSSProperties, MouseEvent } from "react";
 import { CodeBlock, CopyButton } from "../code-highlight";
 import { enter, prefersReducedMotion } from "../motion";
@@ -59,9 +68,8 @@ export function LibraryMain({
   const swapTimer = useRef<number | null>(null);
   const demoBodyRef = useRef<HTMLDivElement>(null);
   const valuesSig = JSON.stringify(values, (key, value) => (key === "color" ? undefined : value));
-  const lastValuesSig = useRef(valuesSig);
-  // The backdrop being left, kept over the new stage while it fades: the stage remounts on a
-  // backdrop or photo change, and the veil hides that cut and the new glass's first frames.
+  const lastValues = useRef({ id: entry.id, valuesSig });
+  // Keep the previous backdrop over the scene while the new image arrives.
   const [veil, setVeil] = useState<{
     readonly fromBackdrop: Backdrop;
     readonly fromPhoto: PhotoId;
@@ -88,15 +96,29 @@ export function LibraryMain({
   const photoStyle = (id: PhotoId) =>
     ({ "--stage-photo": `url(${(PHOTO_BY_ID.get(id) ?? PHOTOS[0]!).src})` }) as CSSProperties;
 
-  useEffect(() => {
+  // Keep the scene (and any shader compilation in progress) across demos. Only
+  // the demo itself and its local controls should start over on navigation.
+  const [activeEntry, setActiveEntry] = useState(entry.id);
+  if (activeEntry !== entry.id) {
+    setActiveEntry(entry.id);
+    setTargetMode("preview");
+    setShownMode("preview");
+    setModePhase("idle");
+    setVeil(null);
+  }
+  useLayoutEffect(() => {
     return () => {
       if (swapTimer.current !== null) window.clearTimeout(swapTimer.current);
+      swapTimer.current = null;
     };
-  }, []);
+    // Cancel a mode swap if its demo is replaced.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entry.id]);
 
   useEffect(() => {
-    if (lastValuesSig.current === valuesSig) return;
-    lastValuesSig.current = valuesSig;
+    const last = lastValues.current;
+    lastValues.current = { id: entry.id, valuesSig };
+    if (last.id !== entry.id || last.valuesSig === valuesSig) return;
     if (prefersReducedMotion()) return;
     const el = demoBodyRef.current;
     if (!el || typeof el.animate !== "function") return;
@@ -109,7 +131,7 @@ export function LibraryMain({
       ],
       { duration: 240, easing: "cubic-bezier(0.23, 1, 0.32, 1)" },
     );
-  }, [valuesSig]);
+  }, [entry.id, valuesSig]);
 
   const switchMode = (next: StageMode) => {
     if (next === targetMode) return;
@@ -137,14 +159,16 @@ export function LibraryMain({
   const snippet = entry.code(values);
   const deferredSnippet = useDeferredValue(snippet);
   const docs = useMemo(
-    () => <ComponentDocs entry={entry} snippet={deferredSnippet} style={enter(300, 4)} />,
+    () => (
+      <ComponentDocs key={entry.id} entry={entry} snippet={deferredSnippet} style={enter(300, 4)} />
+    ),
     [entry, deferredSnippet],
   );
   const { prev, next } = neighboursOf(entry.id);
   const Demo = entry.Demo;
   const demo = (
     <div ref={demoBodyRef} className="demo-stage-body">
-      <Demo values={values} backdrop={backdrop} />
+      <Demo key={entry.id} values={values} backdrop={backdrop} />
     </div>
   );
   const isCode = targetMode === "code";
@@ -195,9 +219,17 @@ export function LibraryMain({
                   aria-label={p.label}
                   title={p.label}
                   aria-pressed={photo === p.id}
-                  style={{ backgroundImage: `url(${p.src})` }}
                   onClick={() => changePhoto(p.id)}
-                />
+                >
+                  {backdrop === "photo" && (
+                    <img
+                      alt=""
+                      src={p.src}
+                      decoding="async"
+                      fetchPriority={photo === p.id ? "high" : "low"}
+                    />
+                  )}
+                </button>
               ))}
             </div>
             <span className="bar-sep" aria-hidden="true" data-hidden={isCode ? "" : undefined} />
@@ -213,10 +245,9 @@ export function LibraryMain({
               ? ""
               : undefined
           }
-          data-in=""
-          style={
-            { "--stage-h": `${entry.stageHeight ?? 340}px`, ...enter(160, 8) } as CSSProperties
-          }
+          // Not part of the entrance: the stage is where the glass appears, and fading it in
+          // would hold its first frames back and composite each at partial opacity.
+          style={{ ["--stage-h" as string]: `${entry.stageHeight ?? 340}px` }}
         >
           {shownMode === "code" ? (
             <div className="code-stage">
@@ -224,7 +255,6 @@ export function LibraryMain({
             </div>
           ) : (
             <GlassScene
-              key={`${entry.id}-${backdrop}-${backdrop === "photo" ? photo : ""}`}
               className="stage"
               data-backdrop={backdrop}
               data-photo-tone={backdrop === "photo" ? activePhoto.appearance : undefined}
@@ -296,6 +326,7 @@ export function LibraryMain({
             <span className="pg-label">Color</span>
             <Suspense fallback={<span className="pg-color-placeholder" />}>
               <TintPicker
+                key={entry.id}
                 value={values.color ?? entry.color}
                 initial={entry.color}
                 onChange={(color) => onChangeValue("color", color)}

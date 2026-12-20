@@ -6,7 +6,7 @@
       name="viewport"
       content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
     />
-    <meta name="color-scheme" content="only light" />
+    <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" content="#fdfdfc" />
     <meta name="description" content="moerat makes software for the desktop and the web." />
     <link
@@ -16,6 +16,14 @@
     />
     <title>moerat</title>
     <script>
+      {
+        let theme;
+        try {
+          theme = localStorage.getItem("theme");
+        } catch {}
+        document.documentElement.dataset.theme =
+          theme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+      }
       try {
         if (sessionStorage.getItem("calm-seen") === "1") {
           document.documentElement.classList.add("calm-seen");

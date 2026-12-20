@@ -5,6 +5,7 @@ import type { Entry } from "../demos/registry";
 import { ComponentIcon } from "../icons";
 import { hrefOf, SITE } from "../site";
 import type { View } from "../site";
+import { ThemeToggle } from "./ThemeToggle";
 
 interface ComponentDockProps {
   readonly current: Entry;
@@ -166,7 +167,10 @@ export function ComponentDock({ current, onNavigate, className }: ComponentDockP
           >
             {SITE.name}
           </a>
-          <span className="sheet-title">Components</span>
+          <span className="sheet-end">
+            <span className="sheet-title">Components</span>
+            <ThemeToggle />
+          </span>
         </div>
         <div className="sheet-body">
           {GROUPS.map((group) => (

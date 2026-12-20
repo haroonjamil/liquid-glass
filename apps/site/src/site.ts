@@ -26,7 +26,7 @@ export type View =
 
 export type Backdrop = "light" | "dark" | "photo";
 
-export type PhotoId = "dunes" | "night" | "coast" | "flora" | "prism";
+export type PhotoId = "dunes" | "night" | "tulips" | "surf" | "autumn" | "aurora";
 
 export interface Photo {
   readonly id: PhotoId;
@@ -39,9 +39,10 @@ export interface Photo {
 export const PHOTOS: readonly Photo[] = [
   { id: "dunes", label: "Dunes", src: "/photo-day.webp", appearance: "light" },
   { id: "night", label: "Night", src: "/photo-night.webp", appearance: "dark" },
-  { id: "coast", label: "Coast", src: "/photo-coast.webp", appearance: "light" },
-  { id: "flora", label: "Flora", src: "/photo-flora.webp", appearance: "dark" },
-  { id: "prism", label: "Prism", src: "/photo-prism.webp", appearance: "dark" },
+  { id: "tulips", label: "Tulips", src: "/photo-tulips.webp", appearance: "light" },
+  { id: "surf", label: "Surf", src: "/photo-surf.webp", appearance: "dark" },
+  { id: "autumn", label: "Autumn", src: "/photo-autumn.webp", appearance: "dark" },
+  { id: "aurora", label: "Aurora", src: "/photo-aurora.webp", appearance: "dark" },
 ];
 
 export const PHOTO_BY_ID: ReadonlyMap<PhotoId, Photo> = new Map(PHOTOS.map((p) => [p.id, p]));

@@ -881,6 +881,7 @@ export function SearchDemo({ values }: DemoProps) {
       key={expandable ? "folded" : "open"}
       placeholder="Search"
       expandable={expandable}
+      focusRing={values.focusRing !== "off"}
       className="demo-search"
     />
   );

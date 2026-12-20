@@ -1,19 +1,26 @@
 @layer ui-sdk;
 
 :root {
-  color-scheme: light;
+  color-scheme: only light;
 
+  /* What lines, washes and quiet text are mixed from: black on paper, cream in the dark. */
+  --tone: 0 0 0;
   --paper: #fdfdfc;
+  /* Things that float over the page: the dock, the sheet, popovers, chips. */
+  --raised: var(--paper);
   --ink: #111111;
-  --ink-2: rgba(0, 0, 0, 0.72);
-  --dim: rgba(0, 0, 0, 0.42);
-  --faint: rgba(0, 0, 0, 0.2);
-  --rule: rgba(0, 0, 0, 0.13);
-  --rule-soft: rgba(0, 0, 0, 0.08);
-  --wash: rgba(0, 0, 0, 0.055);
+  --ink-2: rgb(var(--tone) / 0.72);
+  --dim: rgb(var(--tone) / 0.42);
+  --label-ink: #70706e;
+  --faint: rgb(var(--tone) / 0.2);
+  --rule: rgb(var(--tone) / 0.13);
+  --rule-soft: rgb(var(--tone) / 0.08);
+  --wash: rgb(var(--tone) / 0.055);
   --well: #ecebe7;
   --code-bg: #f4f4f2;
   --focus: #1668ff;
+  --action: #065fc3;
+  --scrim: rgb(0 0 0 / 0.24);
 
   --stage-light: #ecebe7;
   --stage-dark: #151515;
@@ -49,6 +56,30 @@
   --t-press: 140ms;
   --t-hover: 160ms;
   --t-glide: 240ms;
+}
+
+/* Dark is coffee: an espresso page, with text the color of milk foam. */
+[data-theme="dark"] {
+  color-scheme: only dark;
+
+  --tone: 239 228 216;
+  --paper: #231914;
+  --raised: #352821;
+  --ink: #f0e8e0;
+  --ink-2: rgb(var(--tone) / 0.78);
+  --dim: rgb(var(--tone) / 0.58);
+  --label-ink: var(--dim);
+  --faint: rgb(var(--tone) / 0.3);
+  --rule: rgb(var(--tone) / 0.12);
+  --rule-soft: rgb(var(--tone) / 0.07);
+  --wash: rgb(var(--tone) / 0.075);
+  --well: #3a2d26;
+  --code-bg: #2b2019;
+  --focus: #7fb0ff;
+  --action: #8fb8ee;
+  --scrim: rgb(0 0 0 / 0.5);
+
+  --stage-dark: #170f0b;
 }
 
 @media (max-width: 899px) {
@@ -106,7 +137,7 @@ button,
 }
 
 ::selection {
-  background: rgba(0, 0, 0, 0.1);
+  background: rgb(var(--tone) / 0.1);
   color: inherit;
 }
 
@@ -182,7 +213,6 @@ button,
   from {
     opacity: 0;
     transform: translateY(calc(var(--dir, 1) * 6px));
-    filter: blur(2px);
   }
 }
 
@@ -200,6 +230,12 @@ html:not(.calm-seen) [data-in] {
 .view-enter [data-in] {
   animation: enter-in 440ms var(--ease-out) both;
   animation-delay: calc(var(--d, 0ms) * 0.5);
+}
+
+/* Let the controls appear together without moving the scene during GPU startup. */
+html:not(.calm-seen) .lib-content > [data-in],
+.view-enter .lib-content > [data-in] {
+  animation: fade-in 200ms var(--ease-out) both;
 }
 
 .lib-content[data-phase="out"] {
@@ -253,6 +289,104 @@ html:not(.calm-seen) [data-in] {
   .site-name:not([aria-current]):hover {
     color: var(--dim);
     transition-duration: 70ms;
+  }
+}
+
+/* Theme. A sun in the light; in the dark its rays turn and pull in, the disc grows, and a
+   circle slides over it and leaves a crescent. The page itself crossfades (theme.ts), so color transitions sit out
+   that moment: left on, text would lag behind the page it sits on. */
+.theme-toggle {
+  -webkit-tap-highlight-color: transparent;
+  appearance: none;
+  position: relative;
+  flex: none;
+  align-self: center;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin-right: -2px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--dim);
+  cursor: pointer;
+  transition:
+    color var(--t-hover) ease,
+    transform var(--t-press) var(--ease-out);
+}
+
+/* A full-size target around a small mark. */
+.theme-toggle::after {
+  content: "";
+  position: absolute;
+  inset: -12px;
+}
+
+.theme-toggle:active {
+  transform: scale(0.86);
+}
+
+.theme-toggle:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .theme-toggle:hover {
+    color: var(--ink);
+    transition-duration: 70ms, var(--t-press);
+  }
+}
+
+.theme-dot {
+  transform: scale(0.56);
+  transform-origin: 8px 8px;
+  transition: transform 420ms var(--ease-drawer);
+}
+
+.theme-rays {
+  transform-origin: 8px 8px;
+  transition:
+    transform 420ms var(--ease-drawer),
+    opacity 200ms var(--ease-out);
+}
+
+[data-theme="dark"] .theme-rays {
+  opacity: 0;
+  transform: rotate(45deg) scale(0.4);
+}
+
+.theme-bite {
+  transform: translate(12px, -12px);
+  transition: transform 420ms var(--ease-drawer);
+}
+
+[data-theme="dark"] .theme-dot,
+[data-theme="dark"] .theme-bite {
+  transform: none;
+}
+
+::view-transition {
+  pointer-events: none;
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 320ms;
+  animation-timing-function: var(--ease-out);
+}
+
+html:active-view-transition :not(.theme-dot, .theme-bite, .theme-rays) {
+  transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .theme-dot,
+  .theme-bite,
+  .theme-rays {
+    transition: none;
   }
 }
 
@@ -373,7 +507,7 @@ html:not(.calm-seen) [data-in] {
   border-radius: 7px;
   object-fit: cover;
   box-shadow:
-    0 0 0 0.5px rgba(0, 0, 0, 0.12),
+    0 0 0 0.5px rgb(var(--tone) / 0.12),
     0 10px 24px -8px rgba(0, 0, 0, 0.35);
 }
 
@@ -391,13 +525,13 @@ html:not(.calm-seen) [data-in] {
   height: 28px;
   padding: 0 11px 0 9px;
   border-radius: 999px;
-  background: #fff;
+  background: var(--raised);
   color: var(--ink);
   font-size: 12.5px;
   line-height: 28px;
   white-space: nowrap;
   box-shadow:
-    0 0 0 0.5px rgba(0, 0, 0, 0.09),
+    0 0 0 0.5px rgb(var(--tone) / 0.09),
     0 8px 20px -8px rgba(0, 0, 0, 0.28);
 }
 
@@ -673,7 +807,7 @@ section.rows ul {
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.06);
+  box-shadow: inset 0 0 0 1px rgb(var(--tone) / 0.06);
   pointer-events: none;
   z-index: 1;
 }
@@ -846,11 +980,15 @@ section.rows ul {
 
 /* The way home, where the header's name used to be: top of the rail, set apart from the
    component list by the same gap the header kept above content. */
-.rail-home {
-  display: block;
-  width: fit-content;
+.rail-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   padding-left: 8px;
   margin-bottom: var(--s-3);
+}
+
+.rail-home {
   color: var(--ink);
   text-decoration: none;
   transition: color var(--t-hover) ease;
@@ -968,7 +1106,7 @@ section.rows ul {
    the rail never flashes the page. Once engaged, moving item to item is immediate; letting
    go eases the page back a little slower than it went, so it doesn't snap. */
 @media (hover: hover) and (pointer: fine) and (min-width: 1080px) {
-  .rail-home,
+  .rail-top,
   .rail-repo,
   .lib-main-slot {
     transition:
@@ -976,7 +1114,7 @@ section.rows ul {
       filter 260ms var(--ease-out);
   }
 
-  .site[data-engaged] :is(.rail-home, .rail-repo, .lib-main-slot) {
+  .site[data-engaged] :is(.rail-top, .rail-repo, .lib-main-slot) {
     filter: blur(4px) opacity(0.45);
     transition-duration: 200ms;
   }
@@ -998,7 +1136,7 @@ section.rows ul {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .site[data-engaged] :is(.rail-home, .rail-repo, .lib-main-slot) {
+  .site[data-engaged] :is(.rail-top, .rail-repo, .lib-main-slot) {
     filter: opacity(0.45);
   }
   .site[data-engaged] .lib-rail-list a:not([data-hot]) {
@@ -1042,11 +1180,11 @@ section.rows ul {
     padding: 4px;
     border-radius: 999px;
     transform: translateX(-50%);
-    background: rgba(253, 253, 252, 0.72);
+    background: color-mix(in srgb, var(--raised) 72%, transparent);
     -webkit-backdrop-filter: blur(18px) saturate(1.8);
     backdrop-filter: blur(18px) saturate(1.8);
     box-shadow:
-      0 0 0 0.5px rgba(0, 0, 0, 0.08),
+      0 0 0 0.5px rgb(var(--tone) / 0.08),
       0 8px 28px -6px rgba(0, 0, 0, 0.18),
       0 2px 6px -2px rgba(0, 0, 0, 0.08);
     animation: dock-in 480ms var(--ease-drawer) 120ms both;
@@ -1123,7 +1261,7 @@ section.rows ul {
     position: fixed;
     inset: 0;
     z-index: 50;
-    background: rgba(0, 0, 0, 0.24);
+    background: var(--scrim);
     opacity: 0;
     pointer-events: none;
     transition: opacity 220ms var(--ease-out);
@@ -1147,7 +1285,7 @@ section.rows ul {
     max-height: min(78dvh, 640px);
     padding-bottom: env(safe-area-inset-bottom, 0px);
     border-radius: 20px 20px 0 0;
-    background: var(--paper);
+    background: var(--raised);
     box-shadow: 0 -12px 40px -12px rgba(0, 0, 0, 0.24);
     transform: translateY(100%);
     visibility: hidden;
@@ -1184,7 +1322,7 @@ section.rows ul {
     width: 36px;
     height: 5px;
     border-radius: 3px;
-    background: rgba(0, 0, 0, 0.16);
+    background: rgb(var(--tone) / 0.16);
   }
 
   .sheet-head {
@@ -1193,6 +1331,12 @@ section.rows ul {
     align-items: baseline;
     justify-content: space-between;
     padding: 4px var(--pad-x) 6px;
+  }
+
+  .sheet-end {
+    display: flex;
+    align-items: center;
+    gap: 14px;
   }
 
   .sheet-home {
@@ -1206,7 +1350,8 @@ section.rows ul {
     color: var(--dim);
   }
 
-  .sheet-title {
+  .sheet-end .sheet-title {
+    margin: 0;
     color: var(--dim);
   }
 
@@ -1453,7 +1598,7 @@ section.rows ul {
   border: 0;
   border-radius: 50%;
   background: var(--well) center / cover no-repeat;
-  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.1);
+  box-shadow: inset 0 0 0 1px rgb(var(--tone) / 0.1);
   cursor: pointer;
   scale: 0.86;
   opacity: 0.78;
@@ -1467,9 +1612,17 @@ section.rows ul {
   scale: 1;
   opacity: 1;
   box-shadow:
-    inset 0 0 0 1px rgb(0 0 0 / 0.1),
+    inset 0 0 0 1px rgb(var(--tone) / 0.1),
     0 0 0 2px var(--paper),
-    0 0 0 3.5px rgb(0 0 0 / 0.38);
+    0 0 0 3.5px rgb(var(--tone) / 0.38);
+}
+
+.bar-photo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -1501,7 +1654,7 @@ section.rows ul {
   display: inline-block;
   width: 1px;
   height: 12px;
-  background: rgba(0, 0, 0, 0.12);
+  background: rgb(var(--tone) / 0.12);
   margin: 0 3px;
   transition: opacity 200ms var(--ease-out);
 }
@@ -1620,13 +1773,27 @@ section.rows ul {
 }
 
 @media (max-width: 560px) {
+  /* View and Copy on the first row, so the backdrops and every photo fit on the second. */
   .stage-bar {
-    flex-wrap: wrap;
-    row-gap: 8px;
+    display: grid;
+    grid-template-columns: auto auto;
+    justify-content: space-between;
+    gap: 8px 0;
   }
   .bar-right {
-    width: 100%;
-    justify-content: space-between;
+    display: contents;
+  }
+  .bar-right .copy-pill {
+    order: -1;
+    justify-self: end;
+  }
+  .stage-bar > .seg {
+    order: -2;
+    justify-self: start;
+  }
+  .bar-photos {
+    justify-self: end;
+    gap: 4px;
   }
   .bar-sep {
     display: none;
@@ -1696,7 +1863,7 @@ section.rows ul {
   animation: mode-in 220ms var(--ease-out) both;
 }
 
-/* The backdrop being left, laid over the remounted stage and faded out. */
+/* Fade the previous backdrop away while the scene updates. */
 @keyframes veil-out {
   to {
     opacity: 0;
@@ -1730,6 +1897,8 @@ section.rows ul {
   display: grid;
   place-items: center;
   isolation: isolate;
+  /* The stage has its own light and dark, whatever the page is in. */
+  color-scheme: light;
   --stage-ink: #111111;
   --stage-dim: rgba(0, 0, 0, 0.48);
   color: var(--stage-ink);
@@ -1851,8 +2020,8 @@ section.rows ul {
   font-feature-settings: "tnum";
 }
 
-/* Syntax colors: a few calm hues on the light code surface, each above 4.5:1 on
-   --code-bg. Identifiers stay ink; punctuation steps back. */
+/* Syntax colors: a few calm hues, each above 4.5:1 on --code-bg in both themes.
+   Identifiers stay ink; punctuation steps back. */
 .code-pre {
   --tok-kw: #c4245e;
   --tok-str: #2e7d43;
@@ -1860,6 +2029,15 @@ section.rows ul {
   --tok-tag: #1660c9;
   --tok-attr: #7845c8;
   --tok-fn: #0e7383;
+}
+
+[data-theme="dark"] .code-pre {
+  --tok-kw: #f08aa4;
+  --tok-str: #9ccb9a;
+  --tok-num: #e6a674;
+  --tok-tag: #8fb8ee;
+  --tok-attr: #c3a5ec;
+  --tok-fn: #82c4c6;
 }
 
 .tok-kw {
@@ -1887,11 +2065,11 @@ section.rows ul {
 }
 
 .tok-comment {
-  color: rgba(0, 0, 0, 0.4);
+  color: var(--dim);
 }
 
 .tok-punct {
-  color: rgba(0, 0, 0, 0.42);
+  color: var(--dim);
 }
 
 /* Playground controls */
@@ -1909,7 +2087,7 @@ section.rows ul {
 
 .pg-label,
 .pg-options button {
-  color: #70706e;
+  color: var(--label-ink);
 }
 
 .pg-options {
@@ -1975,7 +2153,7 @@ section.rows ul {
   height: 18px;
   border-radius: 50%;
   background: var(--color-picker-color);
-  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.1);
+  box-shadow: inset 0 0 0 1px rgb(var(--tone) / 0.1);
 }
 .pg-color .pg-spectrum {
   background: conic-gradient(#ff375f, #ffcc00, #30d158, #32ade6, #5856d6, #bf5af2, #ff375f);
@@ -1987,7 +2165,7 @@ section.rows ul {
   overscroll-behavior: contain;
   padding: 16px;
   margin: 0;
-  background: var(--paper);
+  background: var(--raised);
   color: var(--ink);
   border: 0;
   border-radius: 20px;
@@ -2013,7 +2191,7 @@ section.rows ul {
   margin: 0;
 }
 .pg-color-head button {
-  color: #065fc3;
+  color: var(--action);
 }
 .pg-color [data-slot="color-picker-area"],
 .pg-color [data-slot="color-picker-slider"] {
