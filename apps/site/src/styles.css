@@ -247,6 +247,41 @@ html:not(.calm-seen) .lib-content > [data-in],
   animation: content-in 240ms var(--ease-out) both;
 }
 
+/* Home's first visit is a gust of wind (GustIntro.tsx). Its front crosses each block from
+   left to right at a steady speed and uncovers it, and what it uncovers drifts the last few
+   pixels into place. */
+@keyframes gust-front {
+  from {
+    mask: linear-gradient(104deg, #000 43%, transparent 57%) 90% 0 / 300% 100% no-repeat;
+  }
+  to {
+    mask: linear-gradient(104deg, #000 43%, transparent 57%) 10% 0 / 300% 100% no-repeat;
+  }
+}
+
+@keyframes gust-drift {
+  from {
+    transform: translateX(-12px);
+    filter: blur(3px);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not(.calm-seen) .site:has(.home) > .site-head,
+  html:not(.calm-seen) .home [data-in] {
+    animation:
+      gust-front 700ms linear backwards,
+      gust-drift 900ms var(--ease-out) backwards;
+    animation-delay: calc(60ms + var(--d, 0ms));
+  }
+}
+
+.gust canvas {
+  position: absolute;
+  z-index: 20;
+  pointer-events: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   /* Same moments, no travel and no wait: everything fades in together. */
   html:not(.calm-seen) [data-in],
@@ -268,13 +303,16 @@ html:not(.calm-seen) .lib-content > [data-in],
   align-items: baseline;
   justify-content: space-between;
   column-gap: 16px;
+  /* Reaches down to the hairline without pushing the page. */
+  padding-bottom: 11px;
+  margin-bottom: -11px;
 }
 
 .site-rule {
   position: absolute;
   left: 0;
   right: 0;
-  bottom: -11px;
+  bottom: 0;
   height: 1px;
   background: var(--rule);
 }

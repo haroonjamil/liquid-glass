@@ -8,6 +8,7 @@ import { ComponentIcon, SocialIcon } from "../icons";
 import { enter } from "../motion";
 import { useBurst } from "./Burst";
 import type { BurstSet } from "./Burst";
+import { GustIntro } from "./GustIntro";
 
 interface HomeProps {
   readonly onNavigate: (event: MouseEvent<HTMLAnchorElement>, view: View) => void;
@@ -159,6 +160,7 @@ export function Home({ onNavigate }: HomeProps) {
 
   return (
     <main className="home">
+      <GustIntro />
       <p ref={introRef} className="home-intro" data-in="" style={enter(80, 10)}>
         {SITE.intro.map((part) => {
           if (typeof part === "string") return part;
