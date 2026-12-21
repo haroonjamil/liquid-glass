@@ -441,6 +441,25 @@ function headingInto(
   return !(negative && positive);
 }
 
+/**
+ * How far `row` sits below the top of `panel`, in layout px: unlike its bounding box, without the
+ * transforms of a panel still opening, less what it's scrolled by. Null when `panel` isn't among
+ * its offset parents.
+ */
+function layoutTop(row: HTMLElement, panel: HTMLElement): number | null {
+  let top = 0;
+  let node: Element | null = row;
+  while (node instanceof HTMLElement && node !== panel) {
+    top += node.offsetTop;
+    node = node.offsetParent;
+    if (node instanceof HTMLElement) top += node.clientTop;
+  }
+  if (node !== panel) return null;
+  for (let parent = row.parentElement; parent && parent !== panel; parent = parent.parentElement)
+    top -= parent.scrollTop;
+  return top;
+}
+
 /** The panel's inset around its rows, a row's height and its line of text, px (styles.ts). */
 const PANEL_INSET = 6;
 
@@ -530,19 +549,29 @@ interface PanelProps extends Omit<GlassMenuPopupProps, "container"> {
   keepTrigger?: boolean;
 }
 
+/** Where the enclosing menu's panel renders; its submenus render there too. */
+const PanelContainer = createContext<HTMLElement | null>(null);
+
 /** A menu's panel or a select's listbox, over the page (see `GlassMenuPopup`). */
 export function MenuPopup(props: PanelProps & { container?: HTMLElement | null }) {
   const menu = useMenu("GlassMenuPopup");
   const scene = useContext(SceneContext);
-  if (menu.sub && !menu.stacked) return <MenuPanel {...props} />;
+  const parent = useContext(PanelContainer);
   const { container, ...rest } = props;
+  // A submenu beside its row renders over the page too: inside its menu's scrolling content,
+  // the content's mask and clipping would hide it, and its open motion would move it.
   const target =
-    container ?? scene?.root ?? (typeof document === "undefined" ? null : document.body);
+    container ??
+    (menu.sub ? parent : null) ??
+    scene?.root ??
+    (typeof document === "undefined" ? null : document.body);
   if (!target) return null;
   // Out of any group the trigger sits in: the panel is glass of its own, over the page.
   return createPortal(
     <GroupContext value={null}>
-      <MenuPanel {...rest} />
+      <PanelContainer value={target}>
+        <MenuPanel {...rest} />
+      </PanelContainer>
     </GroupContext>,
     target,
   );
@@ -699,6 +728,20 @@ function MenuPanel({
           : anchor.y;
       anchor = { ...anchor, x: parent.offsetLeft, width: parent.offsetWidth, y: rowTop - 10 };
       node.style.width = `${anchor.width}px`;
+    } else if (menu.sub && anchorElement) {
+      // Beside its row, measured from the menu's edge rather than the row's inset one, and from
+      // layout: while the menu opens, its rows are still scaled and shifted on their way in.
+      const edge = anchorElement.closest<HTMLElement>("[data-lg-menu-popup]");
+      if (edge) {
+        const box = edge.getBoundingClientRect();
+        const top = layoutTop(anchorElement, edge);
+        anchor = {
+          x: box.left,
+          width: box.width,
+          y: top === null ? anchor.y : box.top + top,
+          height: anchorElement.offsetHeight,
+        };
+      }
     }
     // Before measuring: a panel may be at least as wide as its trigger.
     node.style.setProperty("--lg-anchor-width", `${anchor.width}px`);
@@ -966,7 +1009,7 @@ function MenuPanel({
         return;
       }
       const scale = SEED + (1 - SEED) * p;
-      // At rest it has no scale: a submenu inside it is placed against the window.
+      // At rest it has no scale: even a near-identity one rounds its text and icons differently.
       node.style.scale = Math.abs(scale - 1) < 1e-3 ? "" : `${scale}`;
       node.style.opacity = p >= 1 ? "" : `${Math.min(1, Math.max(0, p * 2.2))}`;
       node.style.setProperty("--lg-menu-content", `${Math.min(1, Math.max(0, (p - 0.45) / 0.45))}`);
@@ -1237,12 +1280,14 @@ function MenuPanel({
         pending.current = null;
         // A safe path: with a submenu open, a row is only held back while the pointer is
         // heading into the submenu (inside the triangle from where it was to the submenu's near
-        // edge); moving any other way switches at once.
+        // edge); moving any other way switches at once. The submenu renders over the page, not
+        // inside this panel, so it's found by its id.
+        const root = panel.current?.getRootNode();
         const submenu =
-          openSub !== null && item.dataset.lgSubmenu !== openSub
-            ? panel.current?.querySelector<HTMLElement>(
-                `[data-lg-menu-submenu]:has(> [data-lg-submenu="${openSub}"]) > [data-lg-menu-popup]`,
-              )
+          openSub !== null &&
+          item.dataset.lgSubmenu !== openSub &&
+          (root instanceof Document || root instanceof ShadowRoot)
+            ? root.getElementById(`${openSub}-popup`)
             : null;
         if (submenu && previous && headingInto(previous, point, submenu.getBoundingClientRect())) {
           pending.current = item;
@@ -1691,12 +1736,17 @@ export interface GlassMenuSubmenuPopupProps extends Omit<
 > {
   /** Which side of its row it opens on; it moves to the other when there's no room. Default: "right". */
   side?: "left" | "right";
+  /**
+   * In side presentation, how far the panel sits past its menu's edge, px. Default: -8: like a
+   * desktop context menu's, it overlaps the menu a little.
+   */
+  offset?: number;
 }
 
 /** The nested panel. In side presentation its first row lines up with its trigger. */
 export function GlassMenuSubmenuPopup({
   side = "right",
-  offset = 10,
+  offset = -8,
   ...props
 }: GlassMenuSubmenuPopupProps) {
   return <GlassMenuPopup side={side} align="start" offset={offset} {...props} />;
