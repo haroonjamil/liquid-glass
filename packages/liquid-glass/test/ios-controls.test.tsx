@@ -255,14 +255,31 @@ test("dragging either button joins the shader bodies, then releases above the re
       bleed: [0, 0, 0, 0],
       labelsInGlass: false,
     }).merge;
-  const pointer = (button: HTMLElement, type: string, clientX: number) => {
-    const event = new MouseEvent(type, { bubbles: true, clientX, clientY: 16 });
+  const pointer = (button: HTMLElement, type: string, clientX: number, clientY = 16) => {
+    const event = new MouseEvent(type, { bubbles: true, clientX, clientY });
     Object.defineProperty(event, "pointerId", { value: 1 });
     act(() => {
       button.dispatchEvent(event);
     });
   };
   expect(merges()).toEqual([0, 0, 0]);
+  // Pull Cancel down. The focus ring and the glass should both keep semicircular ends.
+  first.focus();
+  pointer(first, "pointerdown", 44);
+  pointer(first, "pointermove", 44, 200);
+  c.settle();
+  const cancel = c.shapes.get(group)![0];
+  const { width, height } = cancel.rect;
+  expect(height).toBeGreaterThan(40);
+  expect(cancel.radii[0]).toBeCloseTo(height / 2);
+  const focusRing = get("[data-lg-button-ring]");
+  const [rx, ry] = focusRing.style.borderRadius.split("/").map(parseFloat);
+  expect((rx * width) / 100).toBeCloseTo(height / 2);
+  expect(ry).toBeCloseTo(50);
+  pointer(first, "pointerup", 44, 200);
+  c.settle();
+  expect(focusRing.style.borderRadius).toBe("");
+
   const third = get("button:nth-of-type(3)");
   for (const [button, other, x, joined] of [
     [first, second, 170, 1],

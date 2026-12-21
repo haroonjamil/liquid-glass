@@ -24,7 +24,15 @@ import {
   stepLight,
 } from "./lift";
 import { shape } from "./shape";
-import { createPull, pullMoving, pullRelease, pullToward, stepPull, stretchedBox } from "./stretch";
+import {
+  createPull,
+  pullMoving,
+  pullRelease,
+  pullToward,
+  radiusScale,
+  stepPull,
+  stretchedBox,
+} from "./stretch";
 
 export interface PressOptions {
   /** Scale at full press. Default: from the button's width, as above. */
@@ -37,6 +45,8 @@ export interface PressOptions {
 export interface PressFrame {
   readonly body: Rect;
   readonly scale: number;
+  /** Corner scale including the pull. Defaults to the uniform press scale. */
+  readonly radiusScale?: number;
   readonly light: number;
   readonly moving: boolean;
 }
@@ -112,9 +122,11 @@ export function createPressMachine(options: PressOptions = {}): PressMachine {
         stepPull(pull, dt);
       }
       const scale = 1 + ((options.scale ?? pressScale(rest.width)) - 1) * grow.value.value;
+      const body = fromBox(stretchedBox(rest, pull, scale, scale, config.drift, config.drift));
       return {
-        body: fromBox(stretchedBox(rest, pull, scale, scale, config.drift, config.drift)),
+        body,
         scale,
+        radiusScale: radiusScale(rest, body),
         light: light.value,
         moving: lightMoving(light) || liftMoving(grow) || pullMoving(pull),
       };
@@ -122,10 +134,15 @@ export function createPressMachine(options: PressOptions = {}): PressMachine {
   };
 }
 
-/** The pressed body: the rest corners scaled with the growth, so the shape is kept. */
+/** Scale the resting corners with the stretched body, keeping adjacent corners within each edge. */
 export const pressShapes = (frame: PressFrame, radii: Radii): Shape[] => [
-  shape("body", frame.body, fitRadii(scaleRadii(radii, frame.scale), frame.body), {
-    light: frame.light,
-    stretchLabels: true,
-  }),
+  shape(
+    "body",
+    frame.body,
+    fitRadii(scaleRadii(radii, frame.radiusScale ?? frame.scale), frame.body),
+    {
+      light: frame.light,
+      stretchLabels: true,
+    },
+  ),
 ];

@@ -55,6 +55,12 @@ export function stepPull(pull: Pull, dt: number): void {
 
 export const pullMoving = (pull: Pull): boolean => pull.x.active || pull.y.active;
 
+/** Preserve each corner's share of the short side, even when a pull swaps the axes. */
+export function radiusScale(rest: Rect, body: Rect): number {
+  const shortSide = Math.min(rest.width, rest.height);
+  return shortSide > 0 ? Math.min(body.width, body.height) / shortSide : 1;
+}
+
 /**
  * `rect` scaled by (sx, sy) about its centre, grown towards the pull by the pull's length and
  * squeezed across it: a pull of p along x makes it 1 / (1 + squeeze · |p| / width) as tall.

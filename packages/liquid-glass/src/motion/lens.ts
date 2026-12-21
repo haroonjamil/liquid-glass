@@ -11,7 +11,7 @@
 
 import type { Radii, Rect, Rgba, Shape } from "../protocol";
 import type { Box, RadiusSpec } from "../core/geometry";
-import { clamp, fromBox, resolveRadii, scaleRadii } from "../core/geometry";
+import { clamp, fitRadii, fromBox, resolveRadii, scaleRadii } from "../core/geometry";
 import { createSpring, springSet, springTo, stepSpring } from "../core/spring";
 import type { Spring, SpringParams } from "../core/spring";
 import {
@@ -42,7 +42,15 @@ import {
 } from "./lift";
 import type { Lift, PressLight } from "./lift";
 import { shape } from "./shape";
-import { createPull, pullMoving, pullRelease, pullToward, stepPull, stretchedBox } from "./stretch";
+import {
+  createPull,
+  pullMoving,
+  pullRelease,
+  pullToward,
+  radiusScale,
+  stepPull,
+  stretchedBox,
+} from "./stretch";
 import type { Pull } from "./stretch";
 
 export interface LensLayout {
@@ -551,12 +559,12 @@ export function lensShapes(
   const barRadii =
     radius.bar === "capsule"
       ? resolveRadii("capsule", frame.bar)
-      : scaleRadii(
-          resolveRadii(radius.bar, radius.restBar),
-          Math.min(
-            frame.bar.width / Math.max(radius.restBar.width, 1e-6),
-            frame.bar.height / Math.max(radius.restBar.height, 1e-6),
+      : fitRadii(
+          scaleRadii(
+            resolveRadii(radius.bar, radius.restBar),
+            radiusScale(radius.restBar, frame.bar),
           ),
+          frame.bar,
         );
   const shapes: Shape[] = [
     shape("body", frame.bar, barRadii, {

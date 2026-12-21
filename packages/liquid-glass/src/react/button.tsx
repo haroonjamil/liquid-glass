@@ -1,6 +1,6 @@
 import { useCallback, useContext, useMemo, useRef } from "react";
 import type { ComponentPropsWithRef, KeyboardEvent, PointerEvent } from "react";
-import type { Appearance, MaterialKind, Rect } from "../protocol";
+import type { Appearance, MaterialKind, Radii, Rect } from "../protocol";
 import type { PressMachine } from "../motion/press";
 import type { RadiusSpec } from "../core/geometry";
 import {
@@ -26,6 +26,13 @@ function faceTransform(body: Rect, width: number, height: number) {
   const dy = body.y + (body.height - height) / 2;
   if (!dx && !dy && width === body.width && height === body.height) return "";
   return `translate3d(${dx}px,${dy}px,0) scale(${body.width / width},${body.height / height})`;
+}
+
+/** Percentages resolve against each axis separately, so the scaled ring has circular corners. */
+function ringRadius({ width, height }: Rect, radii: Radii) {
+  if (width <= 0 || height <= 0) return "";
+  const axis = (length: number) => radii.map((r) => `${(r / length) * 100}%`).join(" ");
+  return `${axis(width)} / ${axis(height)}`;
 }
 
 export interface GlassButtonProps extends ComponentPropsWithRef<"button"> {
@@ -119,6 +126,8 @@ export function GlassButton({
       if (!machine || !engine) return { shapes: [], moving: false };
       machine.size(s.size.width, s.size.height);
       const frame = machine.advance(dt);
+      const resting = !frame.moving && !machine.pressed && frame.light === 0 && frame.scale === 1;
+      const shapes = resting ? [] : engine.pressShapes(frame, s.radii);
       const transform = faceTransform(frame.body, s.size.width, s.size.height);
       if (transform) pressBodies.set(s.element, frame.body);
       else pressBodies.delete(s.element);
@@ -131,11 +140,13 @@ export function GlassButton({
         (select ||
           ring.current.style.transform ||
           s.element === s.element.ownerDocument.activeElement)
-      )
+      ) {
+        ring.current.style.borderRadius =
+          transform && shapes[0] ? ringRadius(frame.body, shapes[0].radii) : "";
         glideStyle(scene, ring.current, { transform });
-      const resting = !frame.moving && !machine.pressed && frame.light === 0 && frame.scale === 1;
+      }
       if (resting) s.element.removeAttribute("data-lg-press");
-      return { shapes: resting ? [] : engine.pressShapes(frame, s.radii), moving: frame.moving };
+      return { shapes, moving: frame.moving };
     },
     "still",
   );

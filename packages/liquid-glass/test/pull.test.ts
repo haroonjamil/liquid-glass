@@ -1,6 +1,6 @@
 import { expect, test } from "vite-plus/test";
 import { createPressMachine, pressShapes } from "../src/motion/press";
-import { createLensMachine, lensRoom } from "../src/motion/lens";
+import { createLensMachine, lensRoom, lensShapes } from "../src/motion/lens";
 import { createMorph, morphFrame } from "../src/motion/menu";
 import { createHighlightMachine } from "../src/motion/highlight";
 import { createSwitchMachine } from "../src/motion/switch";
@@ -10,6 +10,48 @@ const layout = {
   segments: [5, 85, 165].map((x) => ({ x, y: 4, width: 88, height: 50 })),
   dpr: 2,
 };
+
+test("a pill keeps round ends through a pull, an axis change and recoil", () => {
+  const button = createPressMachine();
+  button.size(50, 44);
+  const step = () => {
+    const frame = button.advance(1 / 60);
+    const { width, height } = frame.body;
+    const [shape] = pressShapes(frame, [22, 22, 22, 22]);
+    for (const radius of shape.radii) expect(radius).toBeCloseTo(Math.min(width, height) / 2);
+    return frame.body;
+  };
+  button.press();
+  button.move({ x: 25, y: 400 });
+  for (let i = 0; i < 60; i++) step();
+  const tall = step();
+  expect(tall.height).toBeGreaterThan(tall.width);
+  button.move({ x: 400, y: 22 });
+  for (let i = 0; i < 60; i++) step();
+  const wide = step();
+  expect(wide.width).toBeGreaterThan(wide.height);
+  button.release();
+  for (let i = 0; i < 60; i++) step();
+  expect(step()).toEqual({ x: 0, y: 0, width: 50, height: 44 });
+});
+
+test("a vertical pull preserves custom corner proportions on buttons and bars", () => {
+  const { width, height } = layout.bar;
+  const corners = [0, 10, 20, 29] as const;
+  const button = createPressMachine();
+  button.size(width, height);
+  button.press();
+  button.move({ x: width / 2, y: 400 });
+  const frame = button.advance(0.1);
+  expect(frame.body.height).toBeGreaterThan(height * frame.scale);
+  const bar = createLensMachine(layout, 0, { profile: "tabBar" }).advance(0, 0);
+  const expected = corners.map((r) => r * (frame.body.height / height));
+  expect(pressShapes(frame, corners)[0]?.radii).toEqual(expected);
+  expect(
+    lensShapes({ ...bar, bar: frame.body }, { bar: corners, segment: null, restBar: layout.bar })[0]
+      ?.radii,
+  ).toEqual(expected);
+});
 
 for (const hz of [60, 120]) {
   test(`a flex control pulls, reverses and recoils at ${hz} Hz`, () => {
