@@ -84,7 +84,6 @@ export function animatePanelMorph({
   surface,
   radius,
   replace,
-  listbox = false,
   popupTint,
   immediate = false,
   onClosed,
@@ -100,7 +99,6 @@ export function animatePanelMorph({
   surface: GlassSurfaceHandle | null;
   radius: number;
   replace: boolean;
-  listbox?: boolean;
   popupTint?: React.RefObject<string | null | undefined>;
   immediate?: boolean;
   onClosed: () => void;
@@ -122,7 +120,7 @@ export function animatePanelMorph({
     surface.update({
       overhang: Math.ceil(
         Math.max(0, -b.x, -b.y, b.x + b.width - p.width, b.y + b.height - p.height) +
-          Math.min(b.width, b.height) * 0.43 +
+          20 +
           Math.max(8, reach),
       ),
     });
@@ -130,6 +128,14 @@ export function animatePanelMorph({
   }
   if (glass) syncFaceProxy(proxy.current, start.button, trigger);
   const ios = scene?.controllers;
+  const popover = mask.hasAttribute("data-lg-popover-clip");
+  if (popover && ios && surface && !instant) surface.element.setAttribute("data-lg-revealing", "");
+  const release = () => {
+    if (popover && surface?.element.hasAttribute("data-lg-revealing")) {
+      surface.element.removeAttribute("data-lg-revealing");
+      scene?.invalidate(surface.element);
+    }
+  };
   let faceGone = false;
   // The pacer can advance the springs without submitting a frame when the worker
   // is busy. Keep the reveal, labels and trigger face on the same glass frame.
@@ -141,7 +147,7 @@ export function animatePanelMorph({
       ...at,
       pressed: glass ? pressBodies.get(trigger) : undefined,
       seedless: !glass,
-      listbox,
+      popover,
       radius,
     });
     const buttonTint =
@@ -172,16 +178,20 @@ export function animatePanelMorph({
       view.grown >= 0.998 && opening
         ? ""
         : `inset(${p.y}px ${w - p.x - p.width}px ${h - p.y - p.height}px ${p.x}px round ${view.corner}px)`;
-    const still =
-      Math.abs(view.contentScale - 1) < 0.0005 &&
-      Math.abs(view.shift.x) < 0.05 &&
-      Math.abs(view.shift.y) < 0.05;
-    inner.style.transformOrigin = still ? "" : view.anchorRest;
-    inner.style.transform = still
-      ? ""
-      : `translate3d(${view.shift.x}px,${view.shift.y}px,0) scale(${view.contentScale})`;
-    inner.style.opacity = view.contentAlpha >= 0.999 ? "" : String(view.contentAlpha);
-    setFilter(inner, opening ? contentBlur(view.blur, view.contentAlpha) : "");
+    if (!popover) {
+      const still =
+        Math.abs(view.contentScale - 1) < 0.0005 &&
+        Math.abs(view.shift.x) < 0.05 &&
+        Math.abs(view.shift.y) < 0.05;
+      inner.style.transformOrigin = still ? "" : view.anchorRest;
+      inner.style.transform = still
+        ? ""
+        : `translate3d(${view.shift.x}px,${view.shift.y}px,0) scale(${view.contentScale})`;
+      setFilter(inner, opening ? contentBlur(view.blur, view.contentAlpha) : "");
+    }
+    const fade = popover ? mask : inner;
+    fade.style.opacity = view.contentAlpha >= 0.999 ? "" : String(view.contentAlpha);
+    if (popover && opening && view.grown >= 0.998 && view.contentAlpha >= 0.999) release();
     if (!replace) return;
     const iconTransform =
       glass && view.buttonScale > 0.01
@@ -199,7 +209,10 @@ export function animatePanelMorph({
         return;
       faceGone = view.buttonScale <= 0.01;
       host.style.opacity = view.buttonScale > 0.01 ? iconOpacity : "0";
-      host.style.transform = iconTransform || "scale(0)";
+      host.style.transform =
+        view.buttonScale === 1 && view.buttonScaleY === 1 && !view.tx && !view.ty
+          ? ""
+          : iconTransform || "scale(0)";
       // Dissolve the invalid ring before the droplet neck forms, and restore it once absorbed.
       if (host.hasAttribute("data-invalid")) {
         const ring = Math.max(0, Math.min(1, 1 - view.grown / 0.14));
@@ -213,6 +226,7 @@ export function animatePanelMorph({
     trigger.style.setProperty("--lg-menu-icon", iconOpacity);
   };
   const finish = () => {
+    release();
     if (opening) {
       surface?.setShapes([], "morph");
       return;
@@ -256,6 +270,9 @@ export function animatePanelMorph({
     return true;
   };
   // Update both the DOM and the two glass bodies on the renderer's clock.
-  // A popover can contain live glass controls that follow its content transform.
-  return runMotion(scene, tick, !mask.hasAttribute("data-lg-ignore"));
+  const stop = runMotion(scene, tick, !popover && !mask.hasAttribute("data-lg-ignore"));
+  return () => {
+    stop();
+    release();
+  };
 }

@@ -1950,7 +1950,8 @@ section.rows ul {
 .stage-veil {
   position: absolute;
   inset: 0;
-  z-index: 2;
+  /* Inside the isolated stage, fade only the backdrop behind the live controls. */
+  z-index: -1;
   border-radius: var(--radius-stage);
   pointer-events: none;
   animation: veil-out 340ms var(--ease-out) 40ms both;

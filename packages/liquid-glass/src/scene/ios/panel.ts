@@ -9,6 +9,17 @@ export const panelAnimationId = "lg-panel";
 // canvas with its labels. Otherwise each intermediate scale changes the backdrop.
 export const panelBoxes = new WeakMap<HTMLElement, Rect>();
 
+/** The popover mask only clips and fades already placed children. Both
+ * observers resume normal tracking when the panel invalidates on release. */
+export function isRevealStyle({ attributeName, target }: MutationRecord): boolean {
+  return (
+    attributeName === "style" &&
+    target instanceof HTMLElement &&
+    target.hasAttribute("data-lg-popover-clip") &&
+    target.parentElement?.hasAttribute("data-lg-revealing") === true
+  );
+}
+
 /** Undo the panel's presentation scale for glass controls drawn inside it. */
 export function panelChildBox(child: DOMRect, panel: DOMRect, destination: Rect): Rect {
   if (!panel.width || !panel.height) return fromDomRect(child);

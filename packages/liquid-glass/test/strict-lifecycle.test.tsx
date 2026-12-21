@@ -295,11 +295,74 @@ function primeTestScene(
     settled,
     destroy: () => {},
   };
+  let draw!: () => void;
   primeEngineModules(
-    () => fakeClient,
+    (options) => {
+      draw = () => options.onReady();
+      return fakeClient;
+    },
     () => fakeCapture,
   );
+  return () => draw();
 }
+
+test("iOS holds only presented, unchanged popover children until the reveal ends", async () => {
+  vi.stubGlobal("GestureEvent", Event);
+  const scroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollTo");
+  Object.defineProperty(HTMLElement.prototype, "scrollTo", { value: vi.fn(), configurable: true });
+  vi.spyOn(navigator, "userAgent", "get").mockReturnValue("iPhone");
+  vi.spyOn(globalThis, "requestAnimationFrame").mockReturnValue(1);
+  const root = document.body.appendChild(document.createElement("div"));
+  hosts.push(root);
+  const panel = root.appendChild(document.createElement("div"));
+  const child = panel.appendChild(document.createElement("button"));
+  panel.setAttribute("data-lg-popover", "");
+  panel.setAttribute("data-lg-revealing", "");
+  for (const element of [panel, child]) {
+    Object.defineProperties(element, { offsetWidth: { value: 160 }, offsetHeight: { value: 80 } });
+    element.getBoundingClientRect = () => new DOMRect(30, 30, 160, 80);
+  }
+  let present!: Parameters<RenderClient["onPresented"]>[0];
+  let frame!: Parameters<RenderClient["frame"]>[0];
+  const draw = primeTestScene(
+    (update) => {
+      frame = update;
+    },
+    undefined,
+    (listener) => {
+      present = listener;
+      return () => {};
+    },
+  );
+  const scene = createGlassScene({ root });
+  try {
+    const body = scene.addSurface(panel);
+    const button = scene.addSurface(child);
+    await Promise.resolve();
+    draw();
+    const sent = () => frame.surfaces.map((s) => s.id);
+    expect(sent()).toEqual([body.id, button.id]);
+    child.querySelector("canvas")!.width = 320;
+    present(frame.sequence, performance.now());
+    draw();
+    expect(sent()).toEqual([body.id]);
+    expect(frame.offscreen.map((s) => s.id)).toEqual([button.id]);
+    button.update({ tint: "red" });
+    draw();
+    expect(sent()).toContain(button.id);
+    draw();
+    expect(sent()).toEqual([body.id]);
+    panel.removeAttribute("data-lg-revealing");
+    scene.invalidate(panel);
+    draw();
+    expect(sent()).toEqual([body.id, button.id]);
+  } finally {
+    scene.destroy();
+    if (scroll) Object.defineProperty(HTMLElement.prototype, "scrollTo", scroll);
+    else Reflect.deleteProperty(HTMLElement.prototype, "scrollTo");
+    vi.unstubAllGlobals();
+  }
+});
 
 test("folding bars hand off the selected icon only when its new frame is ready", () => {
   const root = document.body.appendChild(document.createElement("div"));

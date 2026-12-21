@@ -1936,6 +1936,7 @@ function hashShape(h: Hash, shape: Shape): void {
   h.numbers(shape.radii);
   h.optional(shape.smoothing);
   h.json(shape.lift);
+  h.optional(shape.expansion);
   h.json(shape.magnify);
   h.json(shape.alpha);
   h.json(shape.merge);

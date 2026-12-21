@@ -10,14 +10,65 @@ const geometry = {
 } as const;
 
 for (const hz of [60, 120]) {
-  test(`select rows stay fixed through the opening rebound at ${hz} Hz`, () => {
+  test(`a replacement closes towards its trigger without kicking away at ${hz} Hz`, () => {
+    for (const side of ["top", "bottom"] as const) {
+      const motion = createMorph();
+      const at = {
+        ...geometry,
+        panel: { x: 0, y: 0, width: 284, height: 210 },
+        button: { x: 120, y: side === "bottom" ? 0 : 166, width: 44, height: 44 },
+        side,
+        popover: true,
+      };
+      retarget(motion, true, true);
+      retarget(motion, false, false);
+      let distance = 83;
+      for (let i = 0; i < hz / 2; i++) {
+        stepMorph(motion, 1 / hz);
+        const view = morphFrame(motion, at);
+        const centre = view.panel.y + view.panel.height / 2;
+        const next = Math.abs(centre - at.button.y - 22);
+        expect(next).toBeLessThanOrEqual(distance + 1e-6);
+        expect(view.contentScale).toBe(1);
+        expect(Math.abs(view.shift.y)).toBe(0);
+        expect(view.blur).toBe(0);
+        distance = next;
+      }
+      expect(distance).toBeLessThan(0.1);
+    }
+  });
+
+  for (const kind of ["menu", "select", "popover"]) {
+    test(`${kind} returns to the exact trigger box before unmount at ${hz} Hz`, () => {
+      const motion = createMorph();
+      const button =
+        kind === "menu" ? geometry.button : { x: 3.25, y: 316.375, width: 252, height: 36 };
+      const at = { ...geometry, button, popover: kind === "popover" };
+      retarget(motion, true, true);
+      retarget(motion, false, false);
+      let landed = 0;
+      for (let i = 0; i < hz; i++) {
+        stepMorph(motion, 1 / hz);
+        const view = morphFrame(motion, at);
+        if (view.grown <= 0.06) {
+          expect(view.button).toEqual(button);
+          expect([view.tx, view.ty]).toEqual([0, 0]);
+          expect(view.iconAlpha).toBe(1);
+          expect(view.merge).toBe(0);
+          landed++;
+        }
+        if (view.grown <= 0.006) break;
+      }
+      expect(landed).toBeGreaterThan(1);
+    });
+  }
+  test(`menu and select rows stay fixed through the opening rebound at ${hz} Hz`, () => {
     const motion = createMorph();
     retarget(motion, true, false);
-    const select = { ...geometry, listbox: true };
     let overshoot = false;
     for (let i = 1; i <= hz; i++) {
       stepMorph(motion, 1 / hz);
-      const frame = morphFrame(motion, select);
+      const frame = morphFrame(motion, geometry);
       if (i === hz / 10) expect(frame.contentScale).toBeGreaterThan(1);
       if (i < hz / 5) continue;
       if (frame.panel.width > geometry.panel.width) overshoot = true;

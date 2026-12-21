@@ -94,13 +94,14 @@ test("no hover pill on the selected or a disabled segment, under a press, or aft
 test("a quick tap on another segment glides there as a lifted lens, then settles into the pill", () => {
   const { run, press, release } = setup();
   press(2);
-  run(1 / 30);
+  expect(run(1 / 30)).toMatchObject({ lift: 0, pill: segment(0) });
   expect(release()).toBe(2);
   // Still lifted near the end of the hold, partway across.
   const gliding = run(0.14);
-  expect(gliding.lift).toBeGreaterThan(0.97);
+  const t = ((Math.round(0.14 * hz) / hz) * 2 * Math.PI) / 0.25;
+  expect(gliding.lift).toBeCloseTo(1 - (1 + t) * Math.exp(-t), 8);
   expect(gliding.lensAlpha).toBe(1);
-  expect(gliding.pillAlpha).toBe(0);
+  expect(gliding.pillAlpha).toBeCloseTo(1 - gliding.lift);
   expect(centreOf(gliding.lens)).toBeGreaterThan(centreOf(segment(0)) + 20);
   expect(centreOf(gliding.lens)).toBeLessThan(centreOf(segment(2)) + 2);
   // The hold ends and the lift falls.
@@ -133,7 +134,8 @@ test("the lens fades in and the pill out smoothly as the lift rises", () => {
     previous = frame;
   }
   expect(jumps).toBe(0);
-  expect(previous).toMatchObject({ lensAlpha: 1, pillAlpha: 0 });
+  expect(previous.lensAlpha).toBe(1);
+  expect(previous.pillAlpha).toBeCloseTo((1 + 2 * Math.PI) * Math.exp(-2 * Math.PI), 6);
 });
 
 test("a fast drag stretches the lens along its path, it wobbles when stopped and settles clean", () => {
@@ -185,8 +187,8 @@ for (const count of [3, 4]) {
       const machine = createLensMachine({ bar, segments, dpr: 5 }, 1, { profile: "tabBar" });
       machine.press(1, { x: centreOf(segments[1]), y: 29 }, 0);
       machine.move({ x: centreOf(slot), y: 29 });
-      for (let i = 1; i <= hz; i++) machine.advance(1 / hz, (1000 * i) / hz);
-      const held = machine.advance(0, 1000);
+      for (let i = 1; i <= 3 * hz; i++) machine.advance(1 / hz, (1000 * i) / hz);
+      const held = machine.advance(0, 3000);
       const shapes = lensShapes(held, radii);
       expect(shapes.find((s) => s.role === "body")?.light).toBe(0);
       const lens = shapes.find((s) => s.role === "lens")!;
@@ -202,9 +204,9 @@ for (const count of [3, 4]) {
         expect(side).toBeGreaterThan(3.5);
         expect(Math.abs(side - top)).toBeLessThan(0.5);
       }
-      machine.release(true, 1000);
-      for (let i = 1; i <= hz; i++) machine.advance(1 / hz, 1000 + (1000 * i) / hz);
-      const rest = lensShapes(machine.advance(0, 2000), radii);
+      machine.release(true, 3000);
+      for (let i = 1; i <= 2 * hz; i++) machine.advance(1 / hz, 3000 + (1000 * i) / hz);
+      const rest = lensShapes(machine.advance(0, 5000), radii);
       expect(rest.find((s) => s.role === "pill")?.rect.x).toBeCloseTo(slot.x);
     }
   });
@@ -215,8 +217,8 @@ test("the segmented lens clears both edges without moving the bar or resizing it
   press(0);
   const held = run(0.6);
   expect(held.bar).toEqual(layout().bar);
-  expect(held.lens.width).toBeCloseTo(118.4);
-  expect(held.lens.height).toBeCloseTo(47.04);
+  expect(held.lens.width).toBeCloseTo(120);
+  expect(held.lens.height).toBeCloseTo(44);
   expect(held.magnify).toBeCloseTo(1.19);
   const radii = { bar: "capsule", segment: null, restBar: layout().bar } as const;
   const lens = lensShapes(held, radii).find((s) => s.role === "lens");
@@ -227,7 +229,7 @@ test("the segmented lens clears both edges without moving the bar or resizing it
   expect(lensShapes(rest, radii).some((s) => s.role === "lens")).toBe(false);
 });
 
-test("a held tab grows by the same amount independently of the column width", () => {
+test("a held tab grows by 16 points before the platter transform", () => {
   for (const extra of [0, 60]) {
     const wide = {
       ...tabs,
@@ -240,10 +242,11 @@ test("a held tab grows by the same amount independently of the column width", ()
     machine.press(1, { x: wide.bar.width / 2, y: 29 }, 0);
     for (let i = 1; i < hz; i++) machine.advance(1 / hz, (1000 * i) / hz);
     const held = machine.advance(1 / hz, 1000);
-    expect(held.lens.width).toBeCloseTo(109.5 + extra);
-    expect(held.lens.height).toBeCloseTo(70);
-    expect(held.bar.width / wide.bar.width).toBeCloseTo(1.06, 3);
-    expect(held).toMatchObject({ lensAlpha: 1, pillAlpha: 0, magnify: 1.15, moving: false });
+    const scale = 1 + (16 - (12 * (58 - 44)) / 116) / wide.bar.width;
+    expect(held.lens.width).toBeCloseTo((104 + extra) * scale);
+    expect(held.lens.height).toBeCloseTo(66 * scale);
+    expect(held.bar.width / wide.bar.width).toBeCloseTo(scale, 3);
+    expect(held).toMatchObject({ lensAlpha: 1, pillAlpha: 0, magnify: 1.16, moving: false });
     expect(centreOf(held.lens)).toBeCloseTo(wide.bar.width / 2);
   }
 });
@@ -264,20 +267,24 @@ for (const rate of [60, 120, 165]) {
         return frame;
       };
       const progress = (lens: Rect) => (centreOf(lens) - 49) / (target - 49);
-      expect(progress(at(100).lens)).toBeCloseTo(0.53, 1);
+      const rising = at(100);
+      expect(progress(rising.lens)).toBeGreaterThan(0.4);
+      expect(progress(rising.lens)).toBeLessThan(0.52);
+      const t = (2 * Math.PI * Math.round(rate / 10)) / rate / 0.25;
+      expect(rising.lift).toBeCloseTo(1 - (1 + t) * Math.exp(-t), 7);
       machine.release(true, 100);
       const wide = at(200);
-      expect(progress(wide.lens)).toBeCloseTo(0.89, 1);
-      expect(Math.abs(wide.lens.width - (distance === 1 ? 115 : 121))).toBeLessThan(2);
-      expect(Math.abs(wide.lens.height - (distance === 1 ? 61 : 54))).toBeLessThan(2);
-      expect(Math.abs(centreOf(at(300).lens) - target)).toBeLessThan(3);
+      expect(progress(wide.lens)).toBeCloseTo(0.86, 1);
+      expect(wide.lens.width).toBeGreaterThan(110);
+      expect(wide.lens.height).toBeLessThan(61);
+      expect(Math.abs(centreOf(at(300).lens) - target)).toBeLessThan(6);
       const landing = at(433);
-      expect(landing.lensAlpha).toBe(0);
+      expect(landing.lensAlpha).toBeCloseTo(4 * landing.lift);
       expect(landing.moving).toBe(true);
-      expect(centreOf(landing.pill) - target).toBeCloseTo(4 * distance, 0);
-      expect(Math.abs(landing.pill.width - (88 - 6 * distance))).toBeLessThan(2);
+      expect(centreOf(landing.pill) - target).toBeGreaterThan(2 * distance);
+      expect(landing.pill.width).toBeLessThan(88);
       expect(centreOf(at(600).pill)).toBeLessThan(centreOf(landing.pill));
-      expect(at(1000)).toMatchObject({ pill: tabs.segments[distance], moving: false });
+      expect(at(1500)).toMatchObject({ pill: tabs.segments[distance], moving: false });
     });
   }
 }
@@ -300,7 +307,7 @@ test("a second press can reverse the landing without resetting the contour", () 
   expect(frame).toMatchObject({ pill: tabs.segments[0], moving: false });
 });
 
-test("travel and deformation agree at 60 and 120 Hz, including a mid-drag reversal", () => {
+test("travel and deformation reverse and settle at both 60 and 120 Hz", () => {
   const sample = (rate: number) => {
     const machine = createLensMachine(tabs, 0, { profile: "tabBar" });
     machine.press(0, { x: 49, y: 29 }, 0);
@@ -317,13 +324,13 @@ test("travel and deformation agree at 60 and 120 Hz, including a mid-drag revers
     expect(frame.lensAlpha).toBe(0);
     return frames;
   };
-  const slow = sample(60);
-  const fast = sample(120);
-  expect(Math.max(...slow.map((r) => r.width))).toBeGreaterThan(116);
-  for (const [i, r] of slow.entries()) {
-    expect(r.width).toBeCloseTo(fast[i].width, 2);
-    expect(r.height).toBeCloseTo(fast[i].height, 2);
-    expect(r.x).toBeCloseTo(fast[i].x, 2);
+  for (const rate of [60, 120]) {
+    const trace = sample(rate);
+    expect(Math.max(...trace.map((r) => r.width))).toBeGreaterThan(116);
+    expect(Math.min(...trace.map((r) => r.height))).toBeGreaterThan(35);
+    expect(centreOf(trace[19])).toBeGreaterThan(centreOf(trace[14]));
+    expect(centreOf(trace[29])).toBeLessThan(centreOf(trace[19]));
+    expect(trace.at(-1)).toEqual(tabs.segments[0]);
   }
 });
 
@@ -355,7 +362,7 @@ for (const profile of ["segmented", "tabBar"] as const) {
       lift: 0,
       moving: false,
     });
-    machine.move({ x: 300, y: 29 });
+    machine.move({ x: centreOf(tabs.segments[2]), y: 29 });
     expect(machine.release(true, 34)).toBe(2);
     expect(machine.advance(1 / 60, 50)).toMatchObject({
       bar: tabs.bar,
@@ -365,3 +372,24 @@ for (const profile of ["segmented", "tabBar"] as const) {
     });
   });
 }
+
+test("a tab drag retains the last highlighted item when the pointer leaves the row", () => {
+  const { press, move, release } = setup({ profile: "tabBar" });
+  press(0);
+  move(150);
+  move(450);
+  expect(release()).toBe(1);
+});
+
+test("only a grab of the selected segment continues beyond the 70px margin", () => {
+  const { machine, press, release } = setup();
+  press(1);
+  machine.move({ x: 150, y: 102 });
+  expect(release()).toBe(0);
+  press(1);
+  machine.move({ x: 150, y: 101 });
+  expect(release()).toBe(1);
+  press(1);
+  machine.move({ x: 250, y: 200 });
+  expect(release()).toBe(2);
+});

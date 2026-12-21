@@ -46,19 +46,16 @@ export type DialogRole = "dialog" | "alertdialog";
 export type DialogActionVariant = "secondary" | "primary" | "destructive";
 export type DialogActionsDirection = "horizontal" | "vertical";
 
-const SCALE_OPEN = { dampingRatio: 0.72, response: 0.34 };
-const SCALE_CLOSE = { dampingRatio: 0.96, response: 0.19 };
+// AlertController's critically damped spring reaches a residual of .001 at 404 ms.
+// (1 + x) exp(-x) = .001, x = omega * duration.
+const ALERT_DURATION = 0.404;
+const ALERT = { dampingRatio: 1, response: (2 * Math.PI * ALERT_DURATION) / 9.233413476 };
 const SHIFT_OPEN = { dampingRatio: 0.82, response: 0.32 };
 const SHIFT_CLOSE = { dampingRatio: 0.96, response: 0.19 };
 const ALPHA_OPEN = { dampingRatio: 1, response: 0.16 };
 const ALPHA_CLOSE = { dampingRatio: 1, response: 0.135 };
 const SCRIM_OPEN = { dampingRatio: 1, response: 0.22 };
 const SCRIM_CLOSE = { dampingRatio: 1, response: 0.15 };
-
-const SCALE_FROM = 0.88;
-const SCALE_EXIT = 0.91;
-const SHIFT_FROM = 8;
-const SHIFT_EXIT = 4;
 
 interface DialogMotion {
   readonly scale: Spring;
@@ -67,25 +64,21 @@ interface DialogMotion {
   readonly scrim: Spring;
 }
 
-function createDialogMotion(shiftFrom = SHIFT_FROM): DialogMotion {
+function createDialogMotion(shiftFrom = 0): DialogMotion {
   return {
-    scale: createSpring(SCALE_FROM),
+    scale: createSpring(shiftFrom ? 1 : 1.2),
     shift: createSpring(shiftFrom),
     alpha: createSpring(0),
     scrim: createSpring(0),
   };
 }
 
-function aimDialogMotion(
-  motion: DialogMotion,
-  opening: boolean,
-  instant: boolean,
-  shiftExit = SHIFT_EXIT,
-) {
-  springTo(motion.scale, opening ? 1 : SCALE_EXIT, opening ? SCALE_OPEN : SCALE_CLOSE);
+function aimDialogMotion(motion: DialogMotion, opening: boolean, instant: boolean, shiftExit = 0) {
+  const sheet = shiftExit !== 0;
+  springTo(motion.scale, 1, ALERT);
   springTo(motion.shift, opening ? 0 : shiftExit, opening ? SHIFT_OPEN : SHIFT_CLOSE);
-  springTo(motion.alpha, opening ? 1 : 0, opening ? ALPHA_OPEN : ALPHA_CLOSE);
-  springTo(motion.scrim, opening ? 1 : 0, opening ? SCRIM_OPEN : SCRIM_CLOSE);
+  springTo(motion.alpha, Number(opening), sheet ? (opening ? ALPHA_OPEN : ALPHA_CLOSE) : ALERT);
+  springTo(motion.scrim, Number(opening), sheet ? (opening ? SCRIM_OPEN : SCRIM_CLOSE) : ALERT);
   if (instant) {
     springSet(motion.scale, motion.scale.target);
     springSet(motion.shift, motion.shift.target);
@@ -119,14 +112,17 @@ function dialogFrames(state: DialogMotion, sheet: boolean, opening: boolean) {
   const frames = [read()];
   for (let i = 0; i < panelSampleHz; i++) {
     stepDialogMotion(sample, 1 / panelSampleHz);
-    const settled = opening
-      ? Math.abs(sample.shift.value) < 0.05 &&
-        Math.abs(sample.shift.velocity) < 1 &&
-        (sheet ||
-          (Math.abs(sample.scale.value - 1) < 0.0005 && Math.abs(sample.scale.velocity) < 0.01)) &&
-        sample.scrim.value >= 0.998 &&
-        sample.alpha.value >= 0.998
-      : sample.alpha.value <= 0.008 && sample.scrim.value <= 0.008;
+    const settled = !sheet
+      ? (i + 1) / panelSampleHz >= ALERT_DURATION
+      : opening
+        ? Math.abs(sample.shift.value) < 0.05 &&
+          Math.abs(sample.shift.velocity) < 1 &&
+          (sheet ||
+            (Math.abs(sample.scale.value - 1) < 0.0005 &&
+              Math.abs(sample.scale.velocity) < 0.01)) &&
+          sample.scrim.value >= 0.998 &&
+          sample.alpha.value >= 0.998
+        : sample.alpha.value <= 0.008 && sample.scrim.value <= 0.008;
     if (settled || i === panelSampleHz - 1) {
       for (const spring of Object.values(sample)) springSet(spring, spring.target);
       frames.push(read());
@@ -419,7 +415,7 @@ function DialogPanel({
       const dy = state.shift.value;
       const a = clamp01(state.alpha.value);
       const scrimAlpha = clamp01(state.scrim.value);
-      const blur = opening ? 3.2 * (1 - a) : 0;
+      const blur = sheet && opening ? 3.2 * (1 - a) : 0;
 
       if (scrim.current) glideStyle(scene, scrim.current, { opacity: String(scrimAlpha) });
 
@@ -506,13 +502,23 @@ function DialogPanel({
       return;
     }
 
-    let last = performance.now();
+    const start = performance.now();
+    let last = start;
     const tick = (now: number) => {
       const dt = Math.max(0, (now - last) / 1000);
       last = Math.max(now, last);
       const moving = stepDialogMotion(state, dt);
+      if (!sheet && (now - start) / 1000 >= ALERT_DURATION) {
+        for (const spring of Object.values(state)) springSet(spring, spring.target);
+        apply();
+        finish();
+        return false;
+      }
       apply();
-      if (!moving || (!opening && state.alpha.value <= 0.008 && state.scrim.value <= 0.008)) {
+      if (
+        !moving ||
+        (sheet && !opening && state.alpha.value <= 0.008 && state.scrim.value <= 0.008)
+      ) {
         finish();
         return false;
       }

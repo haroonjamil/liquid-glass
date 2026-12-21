@@ -37,7 +37,7 @@ export interface GlassSliderProps extends Omit<
   max?: number;
   /** Default: 1. 0 for continuous. */
   step?: number;
-  /** Drag weight from 0 (direct) to 2 (heaviest). 1 uses the standard spring. Omit for direct iOS touch and standard spring elsewhere. */
+  /** Drag weight from 0 (direct) to 2 (heaviest). Touch and pointer input use the same spring. Default: 1. */
   weight?: number;
   /** Show a dot at every step (with a `step` above 0 and at most 40 of them). Default: false. */
   ticks?: boolean;
@@ -129,15 +129,8 @@ export function GlassSlider({
     appearance,
     specular,
     body: false,
-    lensHeight: engine ? Math.ceil(thumbSize.height * (1 + 2 * engine.slider.growY)) : undefined,
-    overhang: engine
-      ? Math.ceil(
-          thumbSize.width * engine.slider.growX +
-            thumbSize.width * (0.5 + engine.slider.growX) * engine.slider.deform.widest +
-            engine.slider.deform.maxOffset +
-            (fixed ? engine.slider.pullLimit : 0),
-        )
-      : undefined,
+    lensHeight: Math.ceil(thumbSize.height * 1.7),
+    overhang: Math.ceil(thumbSize.width * 0.62 + (fixed ? 14 : 0)),
     labelsInGlass: undefined,
     bleed: undefined,
     floating: undefined,
@@ -149,7 +142,15 @@ export function GlassSlider({
     [engine],
   );
   const pointer = useRef<number | null>(null);
-  const grab = useRef<{ x: number; fraction: number; width: number } | null>(null);
+  const grab = useRef<{
+    x: number;
+    fraction: number;
+    width: number;
+    lastX: number;
+    time: number;
+    speed: number | null;
+    velocity: number;
+  } | null>(null);
   const excess = useRef(0);
   // The value the thumb is at, ahead of React: set on every change, synced from props after.
   const latest = useRef(shown);
@@ -172,7 +173,7 @@ export function GlassSlider({
       if (!machine || !engine || (fixed && !thumb)) return { shapes: [], moving: false };
       const width = railWidth.current || (fixed ? Math.max(0, s.size.width - thumbSize.width) : 0);
       const target = valueFraction(latest.current, range) * width;
-      const frame = machine.advance(dt, now, target, excess.current);
+      const frame = machine.advance(dt, now, target, excess.current, thumbSize, width);
       // The machine follows the finger while pressed and springs to the value on release.
       const position =
         width > 0 && (machine.pressed || frame.moving)
@@ -183,12 +184,13 @@ export function GlassSlider({
         const dir = direction.current;
         const half = thumbSize.width / 2;
         const length = width + thumbSize.width;
-        const stretch = Math.abs(frame.pull);
-        const thickness = 1 - (stretch / engine.slider.pullLimit) * engine.slider.trackSqueeze;
+        const overflow = Math.abs(frame.pull);
+        const stretch = overflow * engine.slider.stretch;
+        const thickness = 1 - (overflow / engine.slider.pullLimit) * engine.slider.trackSqueeze;
         if (track.current && frame.pull !== applied.current.pull) {
           scene.glide(track.current, {
             transform: frame.pull
-              ? `translate3d(${(dir * frame.pull) / 2}px,0,0) scale(${1 + stretch / length},${thickness})`
+              ? `translate3d(${dir * frame.pull * engine.slider.drift}px,0,0) scale(${1 + stretch / length},${thickness})`
               : "",
           });
         }
@@ -203,7 +205,8 @@ export function GlassSlider({
           scene.glide(face.current, { opacity: String(opacity) });
         applied.current = { position, face: opacity, pull: frame.pull };
         const base = dir === 1 ? 0 : width;
-        const travel = dir * (progress * width + frame.pull);
+        const travel =
+          dir * (progress * width + frame.pull * (engine.slider.drift + engine.slider.stretch / 2));
         const shapes = engine.thumbShapes(thumbSize, frame, false, "slider");
         return {
           shapes: placeThumb(
@@ -265,30 +268,50 @@ export function GlassSlider({
     setValue(next);
   };
 
-  const press = (x: number, direct = false): boolean => {
+  const press = (x: number): boolean => {
     if (disabled || !root || !rail.current || !thumb || grab.current) return false;
     const rect = rectIn(rail.current, root);
     if (rect.width <= 0) return false;
     const rtl = getComputedStyle(root).direction === "rtl";
     direction.current = rtl ? -1 : 1;
     const bounds = rectIn(face.current ?? thumb, root);
-    const onThumb = Math.abs(x - bounds.x - bounds.width / 2) <= Math.max(22, bounds.width / 2);
+    const onThumb = Math.abs(x - bounds.x - bounds.width / 2) <= Math.max(24, bounds.width / 2);
     // Grabbing the edge of a thumb must not change its value. A press on
     // the bare track still seeks directly to the chosen value.
     const along = rtl ? rect.x + rect.width - x : x - rect.x;
-    const start = onThumb ? (applied.current.position ?? fraction) : along / rect.width;
-    const width = rect.width;
-    grab.current = { x, fraction: start, width: rtl ? -width : width };
+    const trackLength = rect.width + thumbSize.width;
+    const seek = Math.min(1, Math.max(0, (along + thumbSize.width / 2) / trackLength));
+    const start = onThumb ? (applied.current.position ?? fraction) : seek;
+    const width =
+      weight !== undefined && Number.isFinite(weight) && weight <= 0 ? rect.width : trackLength;
+    grab.current = {
+      x,
+      fraction: start,
+      width: rtl ? -width : width,
+      time: performance.now(),
+      lastX: x,
+      speed: null,
+      velocity: 0,
+    };
     // A pointer press focuses the thumb without the keyboard's focus ring.
     thumb.focus({ preventScroll: true, focusVisible: false });
-    machine?.press(performance.now(), rtl, direct, weight);
-    if (!onThumb) change(valueAt(along, rect.width, range));
+    machine?.press(performance.now(), rtl, false, weight, !onThumb);
+    if (!onThumb) change(valueAt(seek, 1, range));
     wake();
     return true;
   };
   const drag = (x: number) => {
     const start = grab.current;
     if (!start || disabled) return;
+    const now = performance.now();
+    const ms = now - start.time;
+    if (ms > 0) {
+      const speed = ms < 1 ? 0 : ((x - start.lastX) * 1000) / ms;
+      start.velocity = start.speed === null ? speed : 0.2 * speed + 0.8 * start.speed;
+      start.speed = speed;
+      start.time = now;
+      start.lastX = x;
+    }
     const next = start.fraction + (x - start.x) / start.width;
     excess.current = (next - Math.max(0, Math.min(1, next))) * Math.abs(start.width);
     change(valueAt(next, 1, range));
@@ -296,10 +319,16 @@ export function GlassSlider({
   };
   const release = (commit: boolean) => {
     if (!grab.current) return;
+    const end = grab.current;
+    const now = performance.now();
+    if (commit && machine && end.speed !== null && now - end.time < 50) {
+      const projected = machine.project(end.velocity, railWidth.current, Math.abs(end.width));
+      if (projected !== null) change(valueAt(projected, 1, range));
+    }
     pointer.current = null;
     grab.current = null;
     excess.current = 0;
-    machine?.release(performance.now());
+    machine?.release(now);
     if (commit) onValueCommit?.(latest.current);
     wake();
   };
@@ -312,7 +341,7 @@ export function GlassSlider({
   const padded = useDragPad(
     scene,
     root,
-    { down: (point) => press(point.x, true), move: (point) => drag(point.x), up: release },
+    { down: (point) => press(point.x), move: (point) => drag(point.x), up: release },
     !disabled,
   );
 

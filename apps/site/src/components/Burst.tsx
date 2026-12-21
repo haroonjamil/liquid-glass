@@ -38,6 +38,17 @@ const EDGE = 118;
 // Room the fan needs on its side of the pointer, inside the window.
 const FAN_DEPTH = 230;
 
+/** The line box of a (possibly wrapped) trigger nearest to clientY. */
+function lineAt(trigger: HTMLElement, clientY: number): DOMRect {
+  const rects = Array.from(trigger.getClientRects());
+  let best = rects[0] ?? trigger.getBoundingClientRect();
+  for (const rect of rects) {
+    const distance = Math.abs(clientY - (rect.top + rect.bottom) / 2);
+    if (distance < Math.abs(clientY - (best.top + best.bottom) / 2)) best = rect;
+  }
+  return best;
+}
+
 /**
  * Hovering a phrase throws a small fan of pieces out of the pointer: they spring out of it,
  * settle in an arc above it, and trail the pointer while it moves across the phrase. A soft
@@ -59,13 +70,19 @@ export function useBurst(hostRef: RefObject<HTMLElement | null>) {
     };
   }, []);
 
-  const pointFor = (clientX: number, clientY: number) => {
+  const side = useRef<Active["side"]>("below");
+
+  // x follows the pointer; y sits on the edge of the trigger's line that the fan opens from,
+  // so the gap to the text is the same whichever edge the pointer came in over.
+  const pointFor = (trigger: HTMLElement, clientX: number, clientY: number) => {
     const host = hostRef.current;
     if (!host) return { x: 0, y: 0 };
     const rect = host.getBoundingClientRect();
+    const line = lineAt(trigger, clientY);
     const x = clientX - rect.left;
     const min = Math.min(EDGE, rect.width / 2);
-    return { x: Math.min(rect.width - min, Math.max(min, x)), y: clientY - rect.top };
+    const edge = side.current === "below" ? line.bottom : line.top;
+    return { x: Math.min(rect.width - min, Math.max(min, x)), y: edge - rect.top };
   };
 
   const write = () => {
@@ -89,16 +106,17 @@ export function useBurst(hostRef: RefObject<HTMLElement | null>) {
     }
   };
 
-  const show = (set: BurstSet, point: { x: number; y: number }, clientY: number) => {
+  const show = (set: BurstSet, trigger: HTMLElement, clientX: number, clientY: number) => {
     if (leaveTimer.current !== null) {
       window.clearTimeout(leaveTimer.current);
       leaveTimer.current = null;
     }
+    side.current =
+      clientY + FAN_DEPTH < window.innerHeight || clientY < FAN_DEPTH ? "below" : "above";
+    const point = pointFor(trigger, clientX, clientY);
     target.current = point;
     current.current = { ...point };
-    const side =
-      clientY + FAN_DEPTH < window.innerHeight || clientY < FAN_DEPTH ? "below" : "above";
-    setActive({ id: nextId.current++, set, leaving: false, side });
+    setActive({ id: nextId.current++, set, leaving: false, side: side.current });
   };
 
   const hide = () => {
@@ -118,11 +136,11 @@ export function useBurst(hostRef: RefObject<HTMLElement | null>) {
   const triggerProps = (set: BurstSet) => ({
     onPointerEnter: (event: ReactPointerEvent<HTMLElement>) => {
       if (event.pointerType !== "mouse" && event.pointerType !== "pen") return;
-      show(set, pointFor(event.clientX, event.clientY), event.clientY);
+      show(set, event.currentTarget, event.clientX, event.clientY);
     },
     onPointerMove: (event: ReactPointerEvent<HTMLElement>) => {
       if (event.pointerType !== "mouse" && event.pointerType !== "pen") return;
-      target.current = pointFor(event.clientX, event.clientY);
+      target.current = pointFor(event.currentTarget, event.clientX, event.clientY);
       if (frame.current === null && !prefersReducedMotion()) {
         frame.current = requestAnimationFrame(follow);
       }
@@ -135,7 +153,7 @@ export function useBurst(hostRef: RefObject<HTMLElement | null>) {
       if (!event.currentTarget.matches(":focus-visible")) return;
       const rect = event.currentTarget.getBoundingClientRect();
       const y = rect.top + rect.height / 2;
-      show(set, pointFor(rect.left + rect.width / 2, y), y);
+      show(set, event.currentTarget, rect.left + rect.width / 2, y);
     },
     onBlur: () => hide(),
   });

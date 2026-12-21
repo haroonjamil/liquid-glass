@@ -122,23 +122,6 @@ export function stepSpring(spring: Spring, dt: number): boolean {
 }
 
 /**
- * One semi-implicit Euler step of a spring towards `target`, for values that are pushed around
- * every frame (press light) rather than released towards a rest point.
- */
-export function stepRate(
-  value: number,
-  rate: number,
-  target: number,
-  params: SpringParams,
-  dt: number,
-): { value: number; rate: number } {
-  const omega = (2 * Math.PI) / params.response;
-  const next =
-    rate + (omega * omega * (target - value) - 2 * params.dampingRatio * omega * rate) * dt;
-  return { value: value + next * dt, rate: next };
-}
-
-/**
  * A CSS cubic-bezier timing curve evaluated at progress `x` (0..1), solved by bisection. `steps`
  * bisections give 2^-steps precision in x.
  */

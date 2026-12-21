@@ -135,7 +135,9 @@ export function useCalloutSurface({
       // During a compositor entrance the tip belongs to the final panel box.
       const box = panelBoxes.get(element);
       const target = box ? relativeToBox(pointAt, box) : rectIn(pointAt, element);
-      const pressed = pressBodies.get(pointAt);
+      // The composited panel already tracks the trigger. Following the
+      // button's spring here would redraw its glass and every control above it.
+      const pressed = box ? undefined : pressBodies.get(pointAt);
       const tip = tipRect(
         s.size,
         radius,

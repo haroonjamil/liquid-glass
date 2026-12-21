@@ -2,11 +2,11 @@ import { expect, test } from "vite-plus/test";
 import { createSwitchMachine } from "../src/motion/switch";
 import { thumbLensRect, thumbShapes } from "../src/motion/thumb";
 
-const size = { width: 32, height: 20 };
+const size = { width: 37, height: 24 };
 
 function setup(hz: number, rtl = false) {
   const control = createSwitchMachine(false);
-  control.layout({ width: 54, travel: 18, rtl });
+  control.layout({ width: 63, travel: 22, rtl });
   let now = 0;
   const step = () => control.advance(1 / hz, (now += 1000 / hz));
   const run = (seconds: number) => {
@@ -18,7 +18,7 @@ function setup(hz: number, rtl = false) {
   return {
     control,
     run,
-    press: (x = rtl ? 36 : 18) => control.press(x, now),
+    press: (x = rtl ? 45 : 18) => control.press(x, now),
     release: (commit = true) => control.release(commit, now),
   };
 }
@@ -35,11 +35,11 @@ for (const hz of [60, 120]) {
     expect(crossing.position).toBeGreaterThan(0.35);
     expect(crossing.position).toBeLessThan(0.9);
     const lens = thumbLensRect(size, crossing);
-    expect(lens.width).toBeGreaterThan(50);
-    expect(lens.width * lens.height).toBeCloseTo(50 * 33);
-    expect(run(0.2).progress).toBeLessThan(0.3);
-    const resting = run(0.75);
-    expect(resting).toMatchObject({ on: true, offset: 18, moving: false });
+    expect(lens.width).toBeGreaterThan(58);
+    expect(crossing.well).toBeLessThan(crossing.position);
+    expect(run(0.2).progress).toBeCloseTo(0.55, 1);
+    const resting = run(1.6);
+    expect(resting).toMatchObject({ on: true, offset: 22, moving: false });
     expect(thumbShapes(size, resting)).toEqual([]);
   });
 
@@ -48,15 +48,18 @@ for (const hz of [60, 120]) {
     press();
     const held = run(1);
     expect(held.moving).toBe(false);
-    expect(thumbLensRect(size, held)).toEqual({ x: -9, y: -6.5, width: 50, height: 33 });
+    expect(thumbLensRect(size, held).width).toBe(58);
+    expect(thumbLensRect(size, held).height).toBeCloseTo(115 / 3);
     control.drag(25);
-    expect(run(1)).toMatchObject({ on: false, offset: 7, moving: false });
-    control.drag(30);
-    expect(run(1)).toMatchObject({ on: true, offset: 12, moving: false });
+    expect(run(3)).toMatchObject({ on: false, offset: 7, moving: false });
+    control.drag(43);
+    expect(run(1).on).toBe(false);
+    control.drag(44);
+    expect(run(1).on).toBe(true);
     control.drag(110);
     const pulled = run(0.5);
-    expect(pulled.offset).toBeGreaterThan(18);
-    expect(pulled.offset).toBeLessThan(26);
+    expect(pulled.offset).toBeGreaterThan(22);
+    expect(pulled.offset).toBeLessThan(34);
     control.drag(-50);
     expect(run(0.5).offset).toBeLessThan(0);
     expect(release()).toBe(false);
@@ -67,10 +70,10 @@ for (const hz of [60, 120]) {
 test("a mirrored drag previews on and cancellation restores the checked state", () => {
   const { control, run, press, release } = setup(60, true);
   press();
-  control.drag(22);
+  control.drag(19);
   const preview = run(0.45);
   expect(preview.on).toBe(true);
-  expect(preview.offset).toBeCloseTo(-14);
+  expect(preview.offset).toBeCloseTo(-23.86, 1);
   expect(release(false)).toBeNull();
   expect(release()).toBeNull();
   expect(run(1)).toMatchObject({ on: false, position: 0, moving: false });
@@ -78,11 +81,11 @@ test("a mirrored drag previews on and cancellation restores the checked state", 
 
 test("reduced motion follows the finger without overscroll, delay or a tap pulse", () => {
   const control = createSwitchMachine(false, { reducedMotion: () => true });
-  control.layout({ width: 54, travel: 18, rtl: false });
+  control.layout({ width: 63, travel: 22, rtl: false });
   control.press(18, 0);
   control.drag(80);
   expect(control.advance(0, 0)).toMatchObject({
-    offset: 18,
+    offset: 22,
     progress: 1,
     stretch: 0,
     moving: false,

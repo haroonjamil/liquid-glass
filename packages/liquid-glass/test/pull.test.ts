@@ -31,7 +31,7 @@ test("a pill keeps round ends through a pull, an axis change and recoil", () => 
   const wide = step();
   expect(wide.width).toBeGreaterThan(wide.height);
   button.release();
-  for (let i = 0; i < 60; i++) step();
+  for (let i = 0; i < 120; i++) step();
   expect(step()).toEqual({ x: 0, y: 0, width: 50, height: 44 });
 });
 
@@ -88,6 +88,7 @@ for (const hz of [60, 120]) {
       rebound = Math.max(rebound, r.x + r.width / 2 - 45);
     }
     expect(rebound).toBeGreaterThan(0.5);
+    settle();
     expect(settle()).toEqual(rest);
   });
 
@@ -105,25 +106,28 @@ for (const hz of [60, 120]) {
     const held = run();
     expect(held.bar.width).toBeGreaterThan(290);
     expect(held.bar.height).toBeLessThan(58 * 1.06);
-    const icon = held.bar.x + (209 * held.bar.width) / 258;
-    expect(held.lens.x + held.lens.width / 2).toBeCloseTo(icon);
+    // The anchor can travel to the platter boundary (half a pill from the end).
+    const edge = held.bar.x + ((258 - 44) * held.bar.width) / 258;
+    expect(held.lens.x + held.lens.width / 2).toBeCloseTo(edge, 0);
     expect(held.lens.x + held.lens.width).toBeLessThan(258 + room.overhang);
     machine.release(false, now);
+    run();
     expect(run()).toMatchObject({ bar: layout.bar, pill: layout.segments[2], moving: false });
   });
 
-  test(`switch stays elongated beyond a stop until cancelled at ${hz} Hz`, () => {
+  test(`switch holds its resisted offset but loses strain when stationary at ${hz} Hz`, () => {
     const machine = createSwitchMachine(false);
     machine.layout({ width: 54, travel: 18, rtl: false });
     machine.press(18, 0);
     machine.drag(160);
-    for (let i = 1; i <= hz; i++) machine.advance(1 / hz, (i * 1000) / hz);
-    const held = machine.advance(0, 1000);
-    expect(held.stretch).toBeGreaterThan(0.04);
+    for (let i = 1; i <= hz * 3; i++) machine.advance(1 / hz, (i * 1000) / hz);
+    const held = machine.advance(0, 3000);
+    expect(held.offset).toBeCloseTo(18 + 12 * (1 - 1 / (1 + (0.55 * (160 - 18 - 18)) / 12)));
+    expect(held.stretch).toBe(0);
     expect(held.moving).toBe(false);
-    machine.release(false, 1000);
-    for (let i = 1; i <= hz; i++) machine.advance(1 / hz, 1000 + (i * 1000) / hz);
-    expect(machine.advance(0, 2000)).toMatchObject({ stretch: 0, offset: 0, moving: false });
+    machine.release(false, 3000);
+    for (let i = 1; i <= hz; i++) machine.advance(1 / hz, 3000 + (i * 1000) / hz);
+    expect(machine.advance(0, 4000)).toMatchObject({ stretch: 0, offset: 0, moving: false });
   });
 }
 

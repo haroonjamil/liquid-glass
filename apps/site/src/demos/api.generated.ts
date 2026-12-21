@@ -335,7 +335,7 @@ export const API: Readonly<Record<ComponentId, readonly ApiTable[]>> = {
         {
           name: "maxVisible",
           type: "number",
-          default: "7",
+          default: "10",
           required: false,
           description: "Largest number of dots shown at once, with a minimum of three.",
         },
@@ -742,8 +742,7 @@ export const API: Readonly<Record<ComponentId, readonly ApiTable[]>> = {
           type: "number",
           default: null,
           required: false,
-          description:
-            "Scale at full press. By default, growth is proportional and capped at 16 px across the button.",
+          description: "Scale at full press. By default, the long side grows by up to 16 px.",
         },
       ],
     },
@@ -874,10 +873,10 @@ export const API: Readonly<Record<ComponentId, readonly ApiTable[]>> = {
         {
           name: "weight",
           type: "number",
-          default: null,
+          default: "1",
           required: false,
           description:
-            "Drag weight from 0 (direct) to 2 (heaviest). 1 uses the standard spring. Omit for direct iOS touch and standard spring elsewhere.",
+            "Drag weight from 0 (direct) to 2 (heaviest). Touch and pointer input use the same spring.",
         },
         {
           name: "ticks",

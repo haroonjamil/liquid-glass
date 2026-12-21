@@ -41,7 +41,7 @@ import type { RadiusSpec } from "../core/geometry";
 import { capsuleRadii, fromDomRect, resolveRadii } from "../core/geometry";
 import type { RenderClient } from "../render/client";
 import { createActivity } from "./activity";
-import { panelBoxes, panelChildBox } from "./ios/panel";
+import { isRevealStyle, panelBoxes, panelChildBox } from "./ios/panel";
 import { createBoost } from "./ios/boost";
 import { supportsIOSPacing, isAppleTouchDevice } from "./ios/detect";
 import { createDragPad } from "./ios/drag-pad";
@@ -1111,7 +1111,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     let relevant = false;
     let restyled = false;
     for (const record of records) {
-      if (ours(record.target)) continue;
+      if (ours(record.target) || isRevealStyle(record)) continue;
       // Press elevation changes the order of independent canvases too.
       // Shared group members only reorder their DOM labels.
       if (record.attributeName === "data-lg-press" && record.target instanceof HTMLElement) {
@@ -1789,6 +1789,24 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
           // Shown again, the canvas is placed and shown afresh.
           record.placed = null;
         }
+        continue;
+      }
+      // WebKit can keep displaying a child's last canvas while its parent
+      // changes shape. Recompose once the reveal ends, or immediately if the
+      // control changes. Keep its anchor available to the capture list.
+      const parent = record.surfaceParent?.element;
+      if (
+        gesture &&
+        parent &&
+        (parent.hasAttribute("data-lg-revealing") ||
+          (panelBoxes.has(parent) && parent.hasAttribute("data-lg-popover"))) &&
+        record.placed &&
+        !record.pendingGeometry &&
+        record.sentShapes === record.shapes &&
+        !record.culled &&
+        record.enterFrom === -1
+      ) {
+        offscreen.push({ id: record.id, screen: record.screen, size: record.size });
         continue;
       }
       let surfaceMaterial = materialOf(record);

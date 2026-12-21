@@ -156,7 +156,7 @@ export function Root({ children }: { children: React.ReactNode }) {
     noteParagraphs: [
       "Try changing Step from Continuous to 10. Now the slider snaps to multiples of 10, so one step takes the volume from 40 to 50. Add `ticks` to mark each stop on the track.",
       "For finer control, use `step={0}`. Drag quickly to see the thumb stretch into a lens, then pull past either end to feel it spring back.",
-      "Weight controls how closely the thumb follows your drag. Auto follows touch directly on iOS and uses the regular spring elsewhere. Try `weight={0}` for direct movement or `weight={1.5}` for a heavier feel. The value updates immediately either way.",
+      "Weight controls how closely the thumb follows your drag. Auto uses the standard spring for touch and mouse input. Try `weight={0}` for direct movement or `weight={1.5}` for a heavier feel. The value updates immediately. A quick flick can carry it farther on release.",
       "You can style the empty and filled parts of the track separately with `--lg-slider-track` and `--lg-slider-fill`.",
     ],
     exampleFile: "VolumeSlider.tsx",

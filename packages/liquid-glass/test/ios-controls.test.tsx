@@ -149,7 +149,16 @@ function controls(children: ReactNode, controllers = true, reducedMotion = true)
   const settle = () => {
     for (let i = 0; i < 150; i++) tick();
   };
-  return { pads, shapes, played, tick, settle, render, unmount: () => act(() => root.unmount()) };
+  return {
+    pads,
+    shapes,
+    played,
+    tick,
+    settle,
+    now: () => now,
+    render,
+    unmount: () => act(() => root.unmount()),
+  };
 }
 
 const get = (selector: string) => document.querySelector<HTMLElement>(selector)!;
@@ -283,12 +292,15 @@ test("dragging either button joins the shader bodies, then releases above the re
   const third = get("button:nth-of-type(3)");
   for (const [button, other, x, joined] of [
     [first, second, 170, 1],
-    [second, first, 10, 1],
-    [second, third, 245, 2],
+    // The middle button grows 8px on each side. Pull far enough to
+    // separate its trailing edge from the other neighbour.
+    [second, first, -70, 1],
+    [second, third, 340, 2],
     [third, second, 80, 2],
   ] as const) {
     button.focus();
-    pointer(button, "pointerdown", x);
+    const start = box(button);
+    pointer(button, "pointerdown", start.x + start.width / 2);
     pointer(button, "pointermove", x);
     for (let i = 0; i < 24; i++) c.tick();
     expect(button.dataset.lgPress).toBe("held");
@@ -299,7 +311,8 @@ test("dragging either button joins the shader bodies, then releases above the re
     expect(face.style.transform).toContain("translate3d");
     expect(ring.style.transform).toBe(face.style.transform);
     pointer(button, "pointerup", x);
-    pointer(other, "pointerdown", x);
+    const next = box(other);
+    pointer(other, "pointerdown", next.x + next.width / 2);
     expect(button.dataset.lgPress).toBe("return");
     expect(other.dataset.lgPress).toBe("held");
     pointer(other, "pointercancel", x);
@@ -311,7 +324,8 @@ test("dragging either button joins the shader bodies, then releases above the re
   c.unmount();
 });
 
-test("a stacked submenu plays once and reverses in place without rebuilding the glass", () => {
+test("a stacked submenu reverses and dismisses on the scene clock without Web Animations", () => {
+  const time = vi.spyOn(performance, "now").mockReturnValue(0);
   const animations = recordPlayback();
   const c = controls(
     <GlassMenu defaultOpen>
@@ -337,44 +351,79 @@ test("a stacked submenu plays once and reverses in place without rebuilding the 
   expect(rootContent.style.filter).toBe("");
   expect(c.shapes.get(root)).toEqual([]);
   const row = get("[data-lg-menu-subtrigger]");
+  time.mockImplementation(c.now);
   act(() => row.click());
   const panel = get("[data-lg-menu-stacked]");
-  expect(panelBoxes.has(panel)).toBe(true);
+  expect(panelBoxes.has(panel)).toBe(false);
   expect(row.hasAttribute("data-lg-stack-source")).toBe(true);
   for (let i = 0; i < 8; i++) c.tick();
-  const opening = animations.filter((a) => a.id === panelAnimationId);
-  expect(opening).toHaveLength(4);
-  const child = opening.find((a) => a.element === panel)!;
-  expect(c.shapes.has(panel)).toBe(false);
-  child.currentTime = 1000 / 15;
+  const before = root.style.scale;
+  expect(Number(before)).toBeLessThan(1);
+  expect(c.shapes.get(panel)).toHaveLength(1);
   act(() => get("[data-lg-menu-back]").click());
-  expect(child.cancel).toHaveBeenCalledOnce();
-  const closing = animations.find((a) => a.element === panel && a !== child)!;
-  expect(closing.frames[0].opacity).toBeCloseTo(Number(child.frames[4].opacity));
-  expect(Number(closing.frames[0].opacity)).toBeGreaterThan(0);
-  expect(Number(closing.frames[0].opacity)).toBeLessThan(1);
-  act(() => {
-    closing.onfinish!();
-  });
-  expect(panelBoxes.has(panel)).toBe(false);
+  expect(root.style.scale).toBe(before);
+  c.settle();
   expect(panel.isConnected).toBe(false);
+  expect(root.style.scale).toBe("");
   expect(row.hasAttribute("data-lg-stack-source")).toBe(false);
-  // Selecting an item dismisses both layers in a single interaction.
   act(() => row.click());
   const second = get("[data-lg-menu-stacked]");
-  act(() => {
-    animations.find((a) => a.element === second)!.onfinish!();
-  });
-  act(() => get("[data-lg-menu-stacked] [data-lg-menu-item]:not([data-lg-menu-back])").click());
-  const dismiss = animations.find((a) => a.element === second && a.onfinish)!;
-  expect(dismiss.id).toBe(panelAnimationId);
-  act(() => {
-    dismiss.onfinish!();
-  });
-  expect(second.isConnected).toBe(false);
   c.settle();
+  expect(c.shapes.get(second)).toEqual([]);
+  act(() => get("[data-lg-menu-stacked] [data-lg-menu-item]:not([data-lg-menu-back])").click());
+  expect(second.isConnected).toBe(true);
+  c.tick();
+  expect(Number(second.style.opacity)).toBeGreaterThan(0);
+  expect(Number(second.style.opacity)).toBeLessThan(1);
+  c.settle();
+  expect(animations).toHaveLength(0);
+  expect(c.played.has(second)).toBe(false);
+  expect(c.played.has(panel)).toBe(false);
+  expect(c.played.has(root)).toBe(false);
+  expect(second.isConnected).toBe(false);
   expect(root.isConnected).toBe(false);
   expect(get("[aria-haspopup=menu]").hasAttribute("data-lg-hidden")).toBe(false);
+  c.unmount();
+});
+
+test("a side submenu and its rows avoid both animation playback paths on iOS", () => {
+  const animations = recordPlayback();
+  const c = controls(
+    <GlassMenu defaultOpen>
+      <GlassMenuTrigger>Options</GlassMenuTrigger>
+      <GlassMenuPopup>
+        <GlassMenuSubmenu presentation="side">
+          <GlassMenuSubmenuTrigger>Sort By</GlassMenuSubmenuTrigger>
+          <GlassMenuSubmenuPopup>
+            <GlassMenuItem>Name</GlassMenuItem>
+          </GlassMenuSubmenuPopup>
+        </GlassMenuSubmenu>
+      </GlassMenuPopup>
+    </GlassMenu>,
+    true,
+    false,
+  );
+  const press = (row: HTMLElement) => {
+    row.getBoundingClientRect = () => new DOMRect(0, 0, 180, 44);
+    for (const type of ["pointerdown", "pointerup"]) {
+      act(() => {
+        row.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: 20, clientY: 10 }));
+      });
+      c.tick();
+    }
+    expect(c.played.has(row)).toBe(false);
+    act(() => row.click());
+  };
+  c.settle();
+  press(get("[data-lg-menu-subtrigger]"));
+  const child = get("[data-lg-menu-subpanel]");
+  c.settle();
+  expect(child.style.scale).toBe("");
+  expect(c.played.has(child)).toBe(false);
+  press(child.querySelector<HTMLElement>("[data-lg-menu-item]")!);
+  c.settle();
+  expect(animations).toHaveLength(0);
+  expect(child.isConnected).toBe(false);
   c.unmount();
 });
 
@@ -464,13 +513,16 @@ test("replacement popover reveals controls with the presented glass and reverses
   for (let i = 0; i < 5; i++) c.tick(false);
   c.tick();
   expect(clip.style.clipPath).toBe(seed);
-  expect(content.style.opacity).toBe("0");
+  expect(clip.style.opacity).toBe("0");
+  expect(panel.hasAttribute("data-lg-revealing")).toBe(true);
   const growing = c.shapes.get(panel)![0];
   expect(growing.rect.width).toBeGreaterThan(40);
   expect(growing.rect.width).toBeLessThan(320);
   c.tick();
   expect(parseFloat(clip.style.clipPath.slice("inset(".length))).toBeCloseTo(growing.rect.y);
-  expect(Number(content.style.opacity)).toBeGreaterThan(0);
+  expect(Number(clip.style.opacity)).toBeGreaterThan(0);
+  expect(content.style.transform).toBe("");
+  expect(content.style.filter).toBe("");
   expect(panel.style.transform).toBe("");
   const partial = clip.style.clipPath;
   c.render(popup(false, true));
@@ -480,6 +532,8 @@ test("replacement popover reveals controls with the presented glass and reverses
   c.settle();
   expect(c.shapes.get(panel)).toEqual([]);
   expect(clip.style.clipPath).toBe("");
+  expect(clip.style.opacity).toBe("");
+  expect(panel.hasAttribute("data-lg-revealing")).toBe(false);
   expect(content.style.transform).toBe("");
   c.render(popup(true, false));
   expect(trigger.hasAttribute("data-lg-popover-source")).toBe(false);
@@ -652,11 +706,12 @@ test.each([true, false])(
     expect(scrim.element).toBe(backdrop);
     expect(panelBoxes.has(popup)).toBe(true);
     expect(panel.frames[0].transform).toBe(
-      sheet ? "translate3d(0,360px,0) scale(1)" : "translate3d(0,8px,0) scale(0.88)",
+      sheet ? "translate3d(0,360px,0) scale(1)" : "translate3d(0,0px,0) scale(1.2)",
     );
     expect(panel.frames.at(-1)?.transform).toBe("translate3d(0,0px,0) scale(1)");
     expect(scrim.frames.at(-1)?.opacity).toBe(1);
-    expect(panel.frames[4].opacity).not.toEqual(scrim.frames[4].opacity);
+    if (sheet) expect(panel.frames[4].opacity).not.toEqual(scrim.frames[4].opacity);
+    else expect(panel.frames[4].opacity).toEqual(scrim.frames[4].opacity);
     for (let i = 0; i < 8; i++) c.tick();
     expect(c.played.has(popup)).toBe(false);
     expect(c.shapes.has(popup)).toBe(false);
@@ -800,9 +855,9 @@ test("trackpad GestureEvent alone does not enable iOS pacing, desktop-mode iPad 
   expect(supportsIOSPacing()).toBe(true);
 });
 
-test("a slider draws the lens across a fixed canvas and preserves focus and commit", () => {
+test("a direct slider draws the lens across a fixed canvas and preserves focus and commit", () => {
   const commit = vi.fn();
-  const c = controls(<GlassSlider defaultValue={25} onValueCommit={commit} />);
+  const c = controls(<GlassSlider defaultValue={25} weight={0} onValueCommit={commit} />);
   const slider = get("[data-lg-slider]");
   const rail = get("[data-lg-slider-rail]");
   const stage = get("[data-lg-thumb-stage]");
@@ -829,9 +884,10 @@ test("a slider draws the lens across a fixed canvas and preserves focus and comm
   expect(c.pads.size).toBe(0);
 });
 
-test("a weighted touch drag commits immediately while the glass catches up", () => {
+test.each([undefined, 1.5])("touch commits while the glass catches up at weight %s", (weight) => {
   const commit = vi.fn();
-  const c = controls(<GlassSlider weight={1.5} onValueCommit={commit} />, true, false);
+  const time = vi.spyOn(performance, "now").mockReturnValue(0);
+  const c = controls(<GlassSlider weight={weight} onValueCommit={commit} />, true, false);
   const slider = get("[data-lg-slider]");
   const pad = c.pads.get(slider)!;
   Object.defineProperty(slider, "offsetWidth", { value: 237 });
@@ -839,12 +895,14 @@ test("a weighted touch drag commits immediately while the glass catches up", () 
   get("[data-lg-slider-rail]").getBoundingClientRect = () => new DOMRect(18.5, 0, 200, 44);
   act(() => {
     pad.down({ x: 118.5, y: 22 });
-    pad.move({ x: 168.5, y: 22 });
+    time.mockReturnValue(10);
+    pad.move({ x: 177.75, y: 22 });
   });
   for (let i = 0; i < 12; i++) c.tick();
   const lens = c.shapes.get(get("[data-lg-thumb-stage]"))!.at(0)!.rect;
   expect(lens.x + lens.width / 2).toBeLessThan(118.5);
   expect(get("[role=slider]").getAttribute("aria-valuenow")).toBe("75");
+  time.mockReturnValue(100); // A stationary release does not project.
   act(() => pad.up(true));
   expect(commit).toHaveBeenCalledExactlyOnceWith(75);
   c.settle();
@@ -853,12 +911,34 @@ test("a weighted touch drag commits immediately while the glass catches up", () 
   c.unmount();
 });
 
-test("RTL reverses thumb travel, with the original CSS fill easing at both ends", () => {
+test("RTL reverses thumb travel, with a 2% fill ramp at both ends", () => {
   const c = controls(<GlassSlider dir="rtl" defaultValue={75} />);
   expect(get("[role=slider]").style.transform).toContain("-150px");
   expect([0, 0.05, 0.5, 0.95, 1].map((p) => sliderFill(200, 18.5, p))).toEqual([
-    0, 20, 118.5, 217, 237,
+    0, 28.5, 118.5, 208.5, 237,
   ]);
+  c.unmount();
+});
+
+test("a switch tolerates touch pad drift and cancellation leaves the next click available", () => {
+  const changed = vi.fn();
+  const c = controls(<GlassSwitch style={{ width: 63 }} onCheckedChange={changed} />);
+  const button = get("[role=switch]");
+  get("[data-lg-switch-thumb]").style.width = "37px";
+  const pad = c.pads.get(button)!;
+  act(() => {
+    pad.down({ x: 20, y: 12 });
+    pad.move({ x: 20.33, y: 12 });
+    pad.up(true);
+  });
+  act(() => button.click());
+  expect(changed.mock.calls).toEqual([[true]]);
+  act(() => {
+    pad.down({ x: 42, y: 12 });
+    pad.up(false);
+  });
+  act(() => button.click());
+  expect(changed.mock.calls).toEqual([[true], [false]]);
   c.unmount();
 });
 
@@ -910,25 +990,36 @@ test("a two-axis wheel drag commits the last color and can be disabled mid-gestu
   c.unmount();
 });
 
-test("a native page scrub keeps the original window and uses local units under zoom", () => {
-  const change = vi.fn();
-  const c = controls(
-    <GlassPageControl count={10} maxVisible={5} defaultValue={4} onValueChange={change} />,
-  );
-  const host = get("[data-lg-pages]");
-  Object.defineProperty(host, "offsetWidth", { value: 100 });
-  host.getBoundingClientRect = () => new DOMRect(50, 0, 200, 80);
-  get("[data-lg-dots]").getBoundingClientRect = () => new DOMRect(70, 0, 160, 80);
-  const pad = c.pads.get(host)!;
-  act(() => {
-    pad.down({ x: 66, y: 20 });
-  });
-  act(() => {
-    pad.move({ x: 82, y: 20 });
-    pad.up(true);
-  });
-  expect(change.mock.calls).toEqual([[5], [6]]);
-  c.unmount();
+test("a native page scrub waits for hold and measures its deadband in local units under zoom", () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  try {
+    const change = vi.fn();
+    const c = controls(
+      <GlassPageControl count={10} maxVisible={5} defaultValue={4} onValueChange={change} />,
+    );
+    const host = get("[data-lg-pages]");
+    Object.defineProperty(host, "offsetWidth", { value: 100 });
+    host.getBoundingClientRect = () => new DOMRect(50, 0, 200, 80);
+    get("[data-lg-dots]").getBoundingClientRect = () => new DOMRect(70, 0, 160, 80);
+    const pad = c.pads.get(host)!;
+    act(() => {
+      pad.down({ x: 66, y: 20 });
+    });
+    act(() => {
+      vi.advanceTimersByTime(150);
+      pad.move({ x: 82, y: 20 });
+      expect(change).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(60);
+      pad.move({ x: 84, y: 20 });
+      vi.advanceTimersByTime(60);
+      pad.move({ x: 98, y: 20 });
+      pad.up(true);
+    });
+    expect(change.mock.calls).toEqual([[5], [6]]);
+    c.unmount();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("a morph measures the spring even while the compositor still shows a collapsed piece", () => {

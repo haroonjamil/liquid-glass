@@ -58,7 +58,6 @@ export function placeThumb(
 
 /** Same end easing as the CSS clamp on the fill, expressed in unscaled track pixels. */
 export function sliderFill(travel: number, half: number, fraction: number): number {
-  const at = travel * fraction;
-  const width = travel + 2 * half;
-  return Math.max(width - 2 * (travel - at), Math.min(half + at, 2 * at));
+  const effective = half * Math.min(1, fraction / 0.02, (1 - fraction) / 0.02);
+  return effective + fraction * (travel + 2 * (half - effective));
 }

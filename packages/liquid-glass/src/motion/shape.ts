@@ -7,6 +7,7 @@ export const shape = (
   radii: Radii,
   extra: {
     lift?: number;
+    expansion?: number;
     magnify?: number;
     alpha?: number;
     merge?: number;
@@ -22,6 +23,7 @@ export const shape = (
   rect,
   radii,
   lift: extra.lift ?? 0,
+  ...(extra.expansion === undefined ? {} : { expansion: extra.expansion }),
   magnify: extra.magnify ?? 1,
   alpha: extra.alpha ?? 1,
   merge: extra.merge ?? 0,
@@ -60,6 +62,7 @@ export function sameShapes(a: readonly Shape[], b: readonly Shape[], epsilon = 1
       Math.abs(p.radii[2] - q.radii[2]) > epsilon ||
       Math.abs(p.radii[3] - q.radii[3]) > epsilon ||
       Math.abs(p.lift - q.lift) > epsilon ||
+      Math.abs((p.expansion ?? p.lift) - (q.expansion ?? q.lift)) > epsilon ||
       Math.abs(p.magnify - q.magnify) > epsilon ||
       Math.abs(p.alpha - q.alpha) > epsilon ||
       Math.abs(p.merge - q.merge) > epsilon ||

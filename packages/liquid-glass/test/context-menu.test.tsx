@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeAll, expect, test } from "vite-plus/test";
+import { afterEach, beforeAll, expect, test, vi } from "vite-plus/test";
 import {
   GlassContextMenu,
   GlassContextMenuTrigger,
@@ -49,6 +49,7 @@ let root: ReturnType<typeof createRoot> | null = null;
 afterEach(() => {
   act(() => root?.unmount());
   root = null;
+  vi.useRealTimers();
   document.body.replaceChildren();
   frames = [];
   reducedMotion = true;
@@ -126,4 +127,58 @@ test("a right-click while the menu closes grows it afresh from the new point", (
   step(60);
   expect(at()).toEqual(["400px", "300px"]);
   expect(clip.style.clipPath).toBe("");
+});
+
+function touch(type: string, clientX = 100) {
+  const event = new MouseEvent(type, { bubbles: true, clientX, clientY: 100 });
+  Object.defineProperties(event, { pointerType: { value: "touch" }, pointerId: { value: 1 } });
+  act(() => {
+    area().dispatchEvent(event);
+  });
+}
+
+function waitForTouch(ms: number) {
+  act(() => {
+    vi.advanceTimersByTime(ms);
+  });
+}
+
+test("a context press opens on release at 400ms or automatically at 725ms", () => {
+  vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+  mount();
+  touch("pointerdown");
+  waitForTouch(399);
+  touch("pointerup");
+  expect(popup()).toBeNull();
+  touch("pointerdown");
+  waitForTouch(400);
+  expect(popup()).toBeNull();
+  touch("pointerup");
+  expect(at()).toEqual(["100px", "100px"]);
+  touch("pointerdown", 250);
+  waitForTouch(724);
+  expect(popup()).toBeNull();
+  waitForTouch(1);
+  expect(at()).toEqual(["250px", "100px"]);
+});
+
+test("touch movement cancels outside 10px before highlight and 20px after it", () => {
+  vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+  mount();
+  for (const [ms, delta] of [
+    [149, 11],
+    [150, 21],
+  ] as const) {
+    touch("pointerdown");
+    waitForTouch(ms);
+    touch("pointermove", 100 + delta);
+    waitForTouch(725);
+    touch("pointerup");
+    expect(popup()).toBeNull();
+  }
+  touch("pointerdown");
+  waitForTouch(150);
+  touch("pointermove", 120);
+  waitForTouch(575);
+  expect(at()).toEqual(["100px", "100px"]);
 });

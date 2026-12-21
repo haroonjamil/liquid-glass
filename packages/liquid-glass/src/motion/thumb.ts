@@ -1,10 +1,7 @@
-/** Switch lift and shared geometry for glass thumbs. */
-
 import type { Rect, Shape } from "../protocol";
-import { clamp, resolveRadii, scaleRect } from "../core/geometry";
-import { createSpring, springSet, springTo, stepSpring } from "../core/spring";
-import { slider, thumb as config } from "./constants";
-import { createLift, liftMoving, liftPress, liftRelease, stepLift } from "./lift";
+import { resolveRadii, scaleRect } from "../core/geometry";
+import { createDeform } from "./deform";
+import { createLensLift } from "./lift";
 import { shape } from "./shape";
 
 export interface ThumbFrame {
@@ -14,6 +11,9 @@ export interface ThumbFrame {
   readonly stretch: number;
   /** Visual shift from the fill along the screen axis, in px. */
   readonly lensOffset?: number;
+  /** Size follows a separate spring and may overshoot. */
+  readonly expansion?: number;
+  readonly crossScale?: number;
   readonly moving: boolean;
 }
 
@@ -21,18 +21,22 @@ export interface ThumbMachine {
   press(now: number): void;
   release(now: number): void;
   /** `position` is where the thumb is along its path (px), for its speed. */
-  advance(dt: number, now: number, position: number): ThumbFrame;
+  advance(
+    dt: number,
+    now: number,
+    position: number,
+    size?: { width: number; height: number },
+  ): ThumbFrame;
   readonly pressed: boolean;
 }
 
-export function createThumbMachine(options: { reducedMotion?: () => boolean } = {}): ThumbMachine {
-  const lift = createLift();
-  const stretch = createSpring();
+const standard = { width: 37, height: 24 };
+export function createThumbMachine(
+  options: { reducedMotion?: () => boolean; kind?: ThumbKind } = {},
+): ThumbMachine {
+  const lift = createLensLift(true);
+  const flex = createDeform();
   let pressed = false;
-  let lastTime = 0;
-  let fallAt: number | null = null;
-  let lastPosition: number | null = null;
-
   return {
     get pressed() {
       return pressed;
@@ -40,45 +44,34 @@ export function createThumbMachine(options: { reducedMotion?: () => boolean } = 
     press(now) {
       if (pressed) return;
       pressed = true;
-      lastTime = now;
-      fallAt = now + config.minLiftMs;
-      liftPress(lift, config.lift);
+      lift.press(now);
     },
     release(now) {
       if (!pressed) return;
       pressed = false;
-      fallAt = Math.max(now, fallAt ?? now);
+      lift.release(now);
     },
-    advance(dt, now, position) {
+    advance(dt, now, position, size = standard) {
       const reduced = options.reducedMotion?.() ?? false;
-      if (reduced) {
-        springSet(lift.value, pressed ? 1 : 0);
-        lift.phase = pressed ? "peaked" : "resting";
-        springSet(stretch, 0);
-        fallAt = null;
-      } else {
-        // Split a frame at lift-off so a fast click still shows the whole rise.
-        if (!pressed && fallAt !== null && now >= fallAt) {
-          stepLift(lift, Math.max(0, fallAt - lastTime) / 1000, config.lift);
-          liftRelease(lift, config.lift);
-          lastTime = fallAt;
-          fallAt = null;
-        }
-        stepLift(lift, Math.max(0, now - lastTime) / 1000, config.lift);
+      if (reduced) lift.reset(pressed);
+      else lift.advance(now);
+      if (reduced || (!lift.raised && !lift.moving)) flex.reset();
+      else {
+        const slider = options.kind === "slider";
+        flex.advance(
+          dt,
+          position,
+          size.width * (lift.raised ? (slider ? 1.55 : 58 / 37) : 1),
+          size.height * (lift.raised ? (slider ? 1.55 : 115 / 72) : 1),
+        );
       }
-      lastTime = now;
-      const progress = clamp(lift.value.value, 0, 1);
-      const speed = lastPosition !== null && dt > 0 ? Math.abs(position - lastPosition) / dt : 0;
-      lastPosition = position;
-      const target = Math.min(config.stretchMax, speed * config.stretchPerSpeed) * progress;
-      if (!reduced && progress > 0) {
-        if (target !== stretch.target) springTo(stretch, target, config.stretchSpring);
-        stepSpring(stretch, dt);
-      } else if (stretch.active || stretch.value !== 0) springSet(stretch, 0);
       return {
-        progress,
-        stretch: clamp(stretch.value, -config.stretchMax, config.stretchMax) * progress,
-        moving: liftMoving(lift) || (!pressed && fallAt !== null) || stretch.active,
+        progress: lift.progress,
+        stretch: flex.sx - 1,
+        ...(lift.expansion !== lift.progress && { expansion: lift.expansion }),
+        ...((flex.sy !== 1 || flex.sx !== 1) && { crossScale: flex.sy }),
+        ...(flex.offset !== 0 && { lensOffset: flex.offset }),
+        moving: lift.moving || flex.moving,
       };
     },
   };
@@ -97,9 +90,10 @@ export function thumbLensRect(
   const length = vertical ? size.height : size.width;
   const thickness = vertical ? size.width : size.height;
   const offset = frame.lensOffset ?? 0;
-  const growAlong =
-    (kind === "slider" ? slider.growX * length : config.growX * thickness) * frame.progress;
-  const growAcross = (kind === "slider" ? slider.growY : config.growY) * thickness * frame.progress;
+
+  const expansion = frame.expansion ?? frame.progress;
+  const growAlong = (kind === "slider" ? 0.275 : 10.5 / 37) * length * expansion;
+  const growAcross = (kind === "slider" ? 0.275 : 43 / 144) * thickness * expansion;
   const grown: Rect = vertical
     ? {
         x: -growAcross,
@@ -114,7 +108,7 @@ export function thumbLensRect(
         height: size.height + growAcross * 2,
       };
   const along = 1 + frame.stretch;
-  const across = 1 / along;
+  const across = frame.crossScale ?? 1 / along;
   return vertical ? scaleRect(grown, across, along) : scaleRect(grown, along, across);
 }
 
@@ -131,6 +125,7 @@ export function thumbShapes(
     shape(kind === "slider" ? "slider" : "thumb", rect, resolveRadii("capsule", rect), {
       alpha: Math.min(1, frame.progress),
       lift: frame.progress,
+      expansion: kind === "switch" ? frame.expansion : undefined,
     }),
   ];
 }

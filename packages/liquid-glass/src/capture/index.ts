@@ -56,6 +56,7 @@
 
 import type { DisplayListPatch, Rect, Rgba } from "../protocol";
 import { isScripted } from "../scene/activity";
+import { isRevealStyle } from "../scene/ios/panel";
 import { transformOnlyChange } from "../scene/stacking";
 import type { Telemetry } from "../scene/telemetry";
 import { BitmapStore } from "./bitmaps";
@@ -411,6 +412,7 @@ export function createCapture(
       if (record.type === "attributes") {
         const name = record.attributeName ?? "";
         if (name.startsWith("data-lg-")) continue;
+        if (isRevealStyle(record)) continue;
         if ((name === "style" || name === "class") && onlyMoved(target, record.oldValue, name))
           continue;
         const svg = outermostSvg(target);

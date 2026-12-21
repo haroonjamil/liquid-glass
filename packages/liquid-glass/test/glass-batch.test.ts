@@ -94,6 +94,14 @@ test("a lifted selection reserves the backdrop sampled beyond its refracted edge
   expect(readBounds(draw([{ ...lens, role: "slider" }], {}).set)).toEqual([-4, -4, 120, 76]);
 });
 
+test("backdrop bounds include outer refraction and switch displacement during release", () => {
+  const body = shape(0);
+  expect(readBounds(draw([body], {}).set)).toEqual([-20, -20, 60, 60]);
+  const thumb: Shape = { ...body, role: "thumb", lift: 0.5, expansion: 0.2 };
+  const margin = 4 + (50 - 41 * 0.2) * 0.5;
+  expect(readBounds(draw([thumb], {}).set)).toEqual([-margin, -margin, 40 + margin, 40 + margin]);
+});
+
 test("a batch of glass sets shared state once and uploads only the shapes drawn", () => {
   const recording = recordingGl();
   const glass = new GlassPass(recording.gl);

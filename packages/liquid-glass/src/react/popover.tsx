@@ -340,6 +340,7 @@ function Panel({
         glideStyle(scene, mask, null);
         glideStyle(scene, scroll, null);
         mask.style.clipPath = "";
+        mask.style.opacity = "";
         scroll.style.transform = "";
         scroll.style.transformOrigin = "";
         scroll.style.filter = "";
@@ -349,6 +350,8 @@ function Panel({
     // Changing the mode on an already visible popover should only reposition it.
     const immediate = open && wasOpen.current && !morph.current;
     glideStyle(scene, node, null);
+    glideStyle(scene, scroll, null);
+    scroll.style.opacity = "";
     node.style.transform = "";
     node.style.opacity = "";
     return animatePanelMorph({

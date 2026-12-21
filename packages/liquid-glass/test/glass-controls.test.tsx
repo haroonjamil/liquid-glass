@@ -117,6 +117,31 @@ test("a switch tap toggles once, whenever its click arrives", () => {
   }
 });
 
+test("small pointer movements still toggle a switch once, but dragging back does not", () => {
+  const changed = vi.fn();
+  render(
+    <SceneContext value={{ scene: null, engine, fallback: null, root: null }}>
+      <GlassSwitch style={{ width: 63 }} onCheckedChange={changed} />
+    </SceneContext>,
+  );
+  const control = get("[role=switch]");
+  Object.defineProperty(control, "offsetWidth", { value: 63 });
+  control.getBoundingClientRect = () => new DOMRect(0, 0, 63, 28);
+  get("[data-lg-switch-thumb]").style.width = "37px";
+  const press = (...moves: number[]) => {
+    pointer(control, "pointerdown", 22);
+    for (const x of moves) pointer(control, "pointermove", x);
+    pointer(control, "pointerup", moves.at(-1));
+    click("[role=switch]");
+  };
+  press(23, 21);
+  expect(control.getAttribute("aria-checked")).toBe("true");
+  press(18);
+  expect(control.getAttribute("aria-checked")).toBe("false");
+  press(36, 22);
+  expect(changed.mock.calls).toEqual([[true], [false]]);
+});
+
 test("morph keeps the first tool usable and makes folded children inert", () => {
   const tools = (expanded: boolean) => (
     <GlassMorph expanded={expanded}>

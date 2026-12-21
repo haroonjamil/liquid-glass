@@ -43,16 +43,12 @@ void main() {
   // Most of the bar is outside the lens even before rounding its corners.
   if (depth > -HAIRLINE_WIDTH - uPixel) depth = -cornerDistance(lens, 0.0, n);
   const float spectralDepth = 0.4;
-  float band = radius * spectralDepth;
+  float band = 14.0;
   if (depth > 0.0 && depth < band) {
-    // Over the rounded shoulder the spectrum follows the horizontal edge
-    // farther around the curve. Keep the full sample span as the axis turns.
-    float shoulder = smoothstep(0.0, 0.65, abs(n.y));
-    vec2 direction = normalize(vec2(n.x * (1.0 - 0.6 * shoulder), n.y));
     // Rotate the sampling axis 15 degrees before exchanging x and y.
     // Across the top the red image trails to the right, along the left
     // side it trails down. The order reverses at the opposite edge.
-    vec2 axis = mat2(-0.258819, 0.965926, 0.965926, 0.258819) * direction;
+    vec2 axis = mat2(-0.258819, 0.965926, 0.965926, 0.258819) * n;
     // At full lift the outer samples reach 1/19 of the lens diameter.
     vec2 stepLocal = axis * (2.0 * radius * uLift / (19.0 * 3.0));
     vec2 invSize = 1.0 / vec2(textureSize(uBar, 0));
@@ -70,10 +66,8 @@ void main() {
       vec3 cool = readLayer(uv - k * stepUV, bg - k * stepBG);
       sum += vec3(k * warm.r, (3.0 - k) * (warm.g + cool.g), k * cool.b);
     }
-    // Let more of the sampled spectrum through on the taller tab without
-    // adding saturation or changing the brightness of the transmitted image.
+    // UiUi's control foreground fades across a fixed 14-point edge band.
     float falloff = depth / band;
-    if (!uSegment) falloff *= falloff;
     float weight = (1.0 - falloff) * smoothstep(0.0, uPixel, depth);
     base.rgb = mix(base.rgb, base.a * sum / vec3(6.0, 9.0, 6.0), weight * uLift);
   }

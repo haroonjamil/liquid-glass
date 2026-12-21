@@ -1,16 +1,8 @@
-/**
- * The value changes as soon as the pointer moves. The glass can rock slightly
- * around the end of the fill without bouncing the value or the track.
- */
-
 import { clamp } from "../core/geometry";
 import { rubberBand } from "../core/rubber-band";
-import { createSpring, springSet, springTo, stepRate, stepSpring } from "../core/spring";
-import type { SpringParams } from "../core/spring";
-import { createDeform, deformMoving, stepDeform } from "./deform";
-import { slider, tunedHz } from "./constants";
-import { createLift, liftMoving, liftPress, liftRelease, stepLift } from "./lift";
-import type { ThumbFrame } from "./thumb";
+import { createSpring, springSet, springTo, stepSpring, type SpringParams } from "../core/spring";
+import { slider } from "./constants";
+import { createThumbMachine, type ThumbFrame } from "./thumb";
 
 export { snapValue, valueAt, valueFraction } from "./range";
 export type { SliderRange } from "./range";
@@ -23,136 +15,117 @@ export interface SliderFrame extends ThumbFrame {
 }
 
 export interface SliderMachine {
-  press(now: number, rtl?: boolean, direct?: boolean, weight?: number): void;
+  press(now: number, rtl?: boolean, direct?: boolean, weight?: number, seek?: boolean): void;
   release(now: number): void;
   /** Both the snapped position and the optional excess beyond an end are in px. */
-  advance(dt: number, now: number, position: number, excess?: number): SliderFrame;
+  advance(
+    dt: number,
+    now: number,
+    position: number,
+    excess?: number,
+    size?: { width: number; height: number },
+    rail?: number,
+  ): SliderFrame;
+  /** Normalized release target, or null when the gesture did not project. */
+  project(velocity: number, rail: number, track: number): number | null;
   readonly pressed: boolean;
 }
 
 export function createSliderMachine(
   options: { reducedMotion?: () => boolean } = {},
 ): SliderMachine {
-  const lift = createLift();
+  const thumb = createThumbMachine({ ...options, kind: "slider" });
   const travel = createSpring();
-  const pull = createSpring();
-  const { deform } = slider;
-  const still = { value: 0, rate: 0 };
-  let velocity = still;
-  const shape = createDeform();
   let direction = 1;
-  let pressed = false;
   let direct = false;
   let follow: SpringParams = slider.follow;
   let initialized = false;
-  let liftAt = 0;
-
+  let upperLimit = Infinity;
+  let returning = false;
+  let seeking = false;
+  let seekTarget: number | null = null;
   return {
     get pressed() {
-      return pressed;
+      return thumb.pressed;
     },
-    press(now, rtl = false, followTouch = false, weight) {
-      if (pressed) return;
-      // Pick the response once per drag so a prop change can't interrupt a gesture.
-      // Keep the standard velocity signal for deformation even in direct mode.
+    press(now, rtl = false, followTouch = false, weight, seek = false) {
+      if (thumb.pressed) return;
       const factor =
         weight !== undefined && Number.isFinite(weight) ? clamp(weight, 0, 2) : followTouch ? 0 : 1;
-      if (direct && factor > 0) springSet(travel, travel.target);
       direct = factor === 0;
-      follow =
-        direct || factor === 1
-          ? slider.follow
-          : {
-              ...slider.follow,
-              // Keep sub-frame responses numerically stable near zero.
-              response: Math.max(0.001, slider.follow.response * factor),
-            };
-      pressed = true;
+      follow = { ...slider.follow, response: Math.max(0.001, slider.follow.response * factor) };
       direction = rtl ? -1 : 1;
-      liftAt = now;
-      liftPress(lift, slider.lift);
+      returning = false;
+      seeking = seek;
+      seekTarget = null;
+      thumb.press(now);
+    },
+    project(velocity, rail, track) {
+      const distance = slider.projection * velocity * direction;
+      if (
+        !initialized ||
+        direct ||
+        options.reducedMotion?.() ||
+        rail <= 0 ||
+        track <= 0 ||
+        Math.abs(distance) < slider.minimumProjection
+      )
+        return null;
+      return clamp(travel.value / rail + distance / track, 0, 1);
     },
     release(now) {
-      if (!pressed) return;
-      pressed = false;
-      stepLift(lift, Math.max(0, now - liftAt) / 1000, slider.lift);
-      liftAt = now;
-      liftRelease(lift, slider.lift);
+      returning = true;
+      thumb.release(now);
     },
-    advance(dt, now, position, excess = 0) {
+    advance(dt, now, position, excess = 0, size, rail = Infinity) {
       const reduced = options.reducedMotion?.() ?? false;
-      if (reduced) {
-        springSet(lift.value, pressed ? 1 : 0);
-        lift.phase = pressed ? "peaked" : "resting";
-        springSet(pull, 0);
-      } else {
-        // The frame loop caps dt for continuous input. Time the short lift
-        // from the actual press, even if a frame was missed.
-        stepLift(lift, Math.max(0, now - liftAt) / 1000, slider.lift);
-        liftAt = Math.max(liftAt, now);
-        const edge = pressed ? rubberBand(excess, slider.pullLimit) : 0;
-        if (edge !== pull.target) springTo(pull, edge, slider.edge);
-        stepSpring(pull, dt);
+      // The input displacement spans the whole track. The travel spring
+      // uses rail pixels, so convert before integrating and undo it for pull.
+      const scale =
+        !direct && Number.isFinite(rail) && rail > 0 && size ? (rail + size.width) / rail : 1;
+      const target = position + (thumb.pressed && !reduced ? excess / scale : 0);
+      if (seeking) {
+        seekTarget ??= target;
+        if (target !== seekTarget) seeking = false;
       }
-
-      const progress = clamp(lift.value.value, 0, 1);
-      // Integrate the follower and both secondary springs on the same clock.
-      // Let the glass finish ringing after travel has reached its destination.
-      if (!initialized || reduced || (!pressed && !travel.active && !liftMoving(lift))) {
-        springSet(travel, position);
-      } else if (position !== travel.target) springTo(travel, position, follow);
+      if (
+        !initialized ||
+        reduced ||
+        direct ||
+        (!thumb.pressed && !travel.active && !returning && !seeking)
+      ) {
+        springSet(travel, target);
+      } else if (target !== travel.target) {
+        const spring = seeking ? slider.seek : follow;
+        springTo(travel, target, spring);
+      }
       initialized = true;
-      if (reduced || progress === 0) {
-        stepSpring(travel, dt);
-        velocity = still;
-        shape.stretch = shape.rate = shape.pace = 0;
-      } else {
-        // Interpolate the two frame samples. Sampling intermediate peaks of
-        // a stepped input would add artificial lag during constant-speed drags.
-        const duration = Math.min(dt, 0.1);
-        const previous = travel.velocity;
-        stepSpring(travel, duration);
-        for (let left = duration; left > 0; left -= 1 / tunedHz) {
-          const h = Math.min(left, 1 / tunedHz);
-          const speed = travel.velocity + (previous - travel.velocity) * (left / duration);
-          velocity = stepRate(velocity.value, velocity.rate, speed * direction, deform.spring, h);
-          stepDeform(shape, speed, deform, h);
-        }
-        // Once the fill stops, judge the remaining wobble in visible pixels.
-        if (
-          !travel.active &&
-          Math.abs(velocity.value * deform.lag) < 0.01 &&
-          Math.abs(velocity.rate * deform.lag) < 0.1
-        )
-          velocity = still;
+      if (!thumb.pressed) {
+        returning = false;
+        seeking = false;
       }
-      const speed = travel.velocity * direction;
-      const offset = clamp(
-        (velocity.value - speed) * deform.lag,
-        -deform.maxOffset,
-        deform.maxOffset,
-      );
-      // Holding beyond an end keeps the lens elongated even after the pointer stops.
-      const strain = Math.abs(pull.value) / slider.pullLimit;
-      const stretch = clamp(
-        shape.stretch + strain * slider.pullStretch,
-        deform.narrowest,
-        deform.widest,
+      stepSpring(travel, dt);
+      // The unbounded pan spring drives both the track and the lens. Apply
+      // rubber-banding only to its presented overflow.
+      // Callers of the standalone machine can omit the rail length and
+      // supply only a signed excess, including while returning from a stop.
+      if (Number.isFinite(rail)) upperLimit = rail;
+      else if (excess > 0) upperLimit = position;
+      else if (position > upperLimit) upperLimit = Infinity;
+      const at = clamp(travel.value, 0, upperLimit);
+      const pull = rubberBand((travel.value - at) * scale, slider.pullLimit);
+      const frame = thumb.advance(
+        dt,
+        now,
+        (at + pull * (slider.drift + slider.stretch / 2)) * direction,
+        size,
       );
       return {
-        progress,
-        // Direct input positions the lens immediately. Keep the follower for
-        // deformation only, including its release tail, so there is no snap back.
-        position: direct ? position : travel.value,
-        lensOffset: offset * progress,
-        pull: pull.value,
-        stretch: stretch * progress,
-        moving:
-          liftMoving(lift) ||
-          travel.active ||
-          pull.active ||
-          deformMoving(shape) ||
-          velocity !== still,
+        ...frame,
+        position: at,
+        pull,
+        lensOffset: frame.lensOffset ?? 0,
+        moving: travel.active || frame.moving,
       };
     },
   };

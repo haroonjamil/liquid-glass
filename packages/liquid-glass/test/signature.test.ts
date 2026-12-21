@@ -17,6 +17,7 @@ const shape: Required<Shape> = {
   radii: [15, 15, 15, 15],
   smoothing: 1,
   lift: 0.5,
+  expansion: 0.67,
   magnify: 1.2,
   alpha: 1,
   merge: 12,

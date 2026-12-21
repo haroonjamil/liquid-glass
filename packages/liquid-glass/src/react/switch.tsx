@@ -88,7 +88,7 @@ export function GlassSwitch({
     setKnob,
     size: thumbSize,
     setSize: setThumbSize,
-  } = useThumbStage(scene, { width: 32, height: 20 });
+  } = useThumbStage(scene, { width: 37, height: 24 });
   const rtl = useRef(false);
   const {
     ref: thumbRef,
@@ -101,18 +101,14 @@ export function GlassSwitch({
     appearance,
     specular,
     body: false,
-    lensHeight: engine ? Math.ceil(thumbSize.height * (1 + 2 * engine.thumb.growY)) : undefined,
-    overhang: engine
-      ? Math.ceil(
-          thumbSize.height * engine.thumb.growX +
-            (thumbSize.height * engine.thumb.growX + thumbSize.width / 2) * engine.thumb.stretchMax,
-        )
-      : undefined,
+    lensHeight: Math.ceil(thumbSize.height * 1.7),
+    overhang: Math.ceil(thumbSize.width * 0.62 + (fixed ? 12 : 0)),
     labelsInGlass: undefined,
     bleed: undefined,
     floating: undefined,
   });
   const thumb = fixed ? knob : element;
+  const well = useRef<HTMLSpanElement | null>(null);
   const face = useRef<HTMLSpanElement | null>(null);
   const machine: SwitchMachine | null = useMemo(
     () => engine?.createSwitchMachine(checked, { reducedMotion: prefersReducedMotion }) ?? null,
@@ -122,7 +118,7 @@ export function GlassSwitch({
   );
   const pointer = useRef<number | null>(null);
   const clickGuard = useClickGuard();
-  const applied = useRef({ offset: NaN, face: NaN, on: checked });
+  const applied = useRef({ offset: NaN, face: NaN, on: checked, well: NaN });
 
   // At rest the thumb sleeps; input, layout and new props wake it.
   const wake = useSurfaceMotion(
@@ -134,6 +130,10 @@ export function GlassSwitch({
       if (!fixed && thumb && frame.offset !== applied.current.offset) {
         applied.current.offset = frame.offset;
         thumb.style.translate = `${frame.offset}px 0`;
+      }
+      if (well.current && applied.current.well !== frame.well) {
+        applied.current.well = frame.well;
+        well.current.style.opacity = String(frame.well);
       }
       const faceOpacity = 1 - frame.progress;
       if (face.current && faceOpacity !== applied.current.face) {
@@ -175,6 +175,10 @@ export function GlassSwitch({
     const thumbWidth = Number.parseFloat(thumbStyle.width) || thumb.offsetWidth;
     return {
       width,
+      thumbSize: {
+        width: thumbWidth,
+        height: Number.parseFloat(thumbStyle.height) || thumb.offsetHeight || 24,
+      },
       travel: Math.max(0, width - thumbWidth - inset * 2),
       rtl: trackStyle.direction === "rtl",
     };
@@ -184,6 +188,13 @@ export function GlassSwitch({
     if (!measured || !thumb) return;
     rtl.current = measured.rtl;
     machine?.layout(measured);
+    if (fixed && measured.thumbSize.width > 0) {
+      setThumbSize((prev) =>
+        prev.width === measured.thumbSize.width && prev.height === measured.thumbSize.height
+          ? prev
+          : measured.thumbSize,
+      );
+    }
   };
   useIsomorphicLayoutEffect(() => {
     if (!root || !thumb) return;
@@ -235,11 +246,11 @@ export function GlassSwitch({
     if (!machine?.pressed) return;
     const result = machine.release(commit, performance.now());
     if (result !== null) {
+      clickGuard.mark();
       setChecked(result);
       // Controlled switches can decline a change. Follow the prop until it updates.
       if (checkedProp !== undefined) machine.setChecked(checkedProp);
     }
-    clickGuard.mark();
     wake();
   };
 
@@ -330,8 +341,8 @@ export function GlassSwitch({
           }
         }, onBlur)}
       >
-        <span data-lg-switch-track={fixed ? "off" : ""} aria-hidden="true" />
-        {fixed && <span data-lg-switch-track="on" aria-hidden="true" />}
+        <span data-lg-switch-track="off" aria-hidden="true" />
+        <span ref={well} data-lg-switch-track="on" aria-hidden="true" />
         {fixed && <span ref={thumbRef} data-lg-thumb-stage="" aria-hidden="true" />}
         <span
           ref={fixed ? setKnob : thumbRef}

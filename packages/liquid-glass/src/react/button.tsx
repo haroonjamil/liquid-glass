@@ -52,7 +52,7 @@ export interface GlassButtonProps extends ComponentPropsWithRef<"button"> {
   /** Adapt to what is behind this button. Default: the scene's. */
   adaptive?: boolean;
   /**
-   * Scale at full press. By default, growth is proportional and capped at 16 px across the button.
+   * Scale at full press. By default, the long side grows by up to 16 px.
    */
   pressScale?: number;
 }
@@ -98,11 +98,7 @@ export function GlassButton({
     appearance,
     adaptive,
     // Room for the full growth plus the rubber-band pull.
-    overhang: engine
-      ? (engine.press.measuredSize * (engine.press.scale - 1)) / 2 +
-        engine.press.pullLimit * (engine.press.drift + 0.5) +
-        3
-      : undefined,
+    overhang: engine ? 11 + engine.press.pullLimit * 1.8 : undefined,
     body: true,
     floating: undefined,
     lensHeight: undefined,
@@ -138,6 +134,7 @@ export function GlassButton({
       if (
         ring.current &&
         (select ||
+          ring.current.style.borderRadius ||
           ring.current.style.transform ||
           s.element === s.element.ownerDocument.activeElement)
       ) {
@@ -161,10 +158,10 @@ export function GlassButton({
 
   // Keep the original hit target. A new press must also paint above a
   // neighbour that is still springing back after its pointer was released.
-  const start = () => {
+  const start = (point?: { x: number; y: number }) => {
     if (props.disabled || !machine) return;
     element?.setAttribute("data-lg-press", "held");
-    machine.press();
+    machine.press(point);
     wake();
   };
   const end = useCallback(() => {
@@ -203,7 +200,7 @@ export function GlassButton({
         if (event.defaultPrevented || event.button !== 0 || pointer.current !== null) return;
         pointer.current = event.pointerId;
         capturePointer(event.currentTarget, event.pointerId);
-        start();
+        start(pointIn(event, event.currentTarget));
       }, onPointerDown)}
       onPointerMove={chain((event: PointerEvent<HTMLButtonElement>) => {
         if (event.pointerId !== pointer.current || !element || !machine) return;
@@ -351,9 +348,12 @@ export function useActionPress(disabled = false, kind: "action" | "surface" | "r
     view.addEventListener("pointercancel", up, true);
     view.addEventListener("blur", release);
     machine.size(width, height);
-    machine.press();
+    machine.press(pointIn(event, node));
     // Do not replace an author's own inline transform.
-    const playback = scene.controllers && !node.style.transform;
+    const playback =
+      scene.controllers &&
+      !node.style.transform &&
+      !node.closest("[data-lg-menu-submenu],[data-lg-menu-subpanel]");
     const cancel = scene.animate(
       (_now, dt) => {
         const frame = machine.advance(dt);

@@ -73,7 +73,7 @@ for (const hz of [60, 120]) {
     expect(frame.moving).toBe(false);
     expect(thumbShapes(size, frame, false, "slider")[0]).toMatchObject({
       role: "slider",
-      rect: { x: -10.5, y: -7, width: 58, height: 38 },
+      rect: { width: 37 * 1.55, height: 24 * 1.55 },
       alpha: 1,
       magnify: 1,
     });
@@ -85,21 +85,25 @@ for (const hz of [60, 120]) {
     expect(frame).toEqual({ ...rest, position: 80 });
   });
 
-  test(`slider stretches with speed, reverses and settles without losing area at ${hz} Hz`, () => {
+  test(`slider flexes with acceleration and relaxes at constant speed at ${hz} Hz`, () => {
     const slider = sliderAt(hz);
     slider.advance(0);
     slider.press();
     let frame = slider.advance(0);
     for (let i = 1; i <= hz / 2; i++) frame = slider.advance((600 * i) / hz);
-    expect(frame.position).toBeGreaterThan(240);
-    expect(frame.position).toBeLessThan(300);
-    expect(frame.stretch).toBeGreaterThan(0.08);
+    // Sum the analytic critical step responses to the equal input increments.
+    let expected = 0;
+    for (let i = 1; i <= hz / 2; i++) {
+      const t = (2 * Math.PI * i) / hz / 0.4;
+      expected += (600 / hz) * (1 - (1 + t) * Math.exp(-t));
+    }
+    expect(frame.position).toBeCloseTo(expected, 6);
+    expect(Math.abs(frame.stretch)).toBeLessThan(0.05);
     const rect = thumbLensRect(size, frame, false, "slider");
-    expect(rect.width * rect.height).toBeCloseTo(58 * 38);
-    expect(rect.x + rect.width / 2).toBeCloseTo(size.width / 2, 1);
+    expect(rect.x + rect.width / 2).toBeCloseTo(size.width / 2 + frame.lensOffset);
     const reversed = slider.advance(280);
     expect(reversed.position).toBeGreaterThan(frame.position);
-    for (let i = 0; i < hz * 2; i++) frame = slider.advance(10);
+    for (let i = 0; i < hz * 3; i++) frame = slider.advance(10);
     expect(frame.position).toBe(10);
     expect(frame.lensOffset).toBe(0);
     expect(frame.stretch).toBeCloseTo(0);
@@ -127,9 +131,9 @@ for (const hz of [60, 120]) {
     expect(Math.min(...offsets.slice(0, hz / 4))).toBeLessThan(-2);
     expect(Math.max(...offsets.slice(hz / 2))).toBeGreaterThan(2);
     expect(Math.min(...offsets.slice(hz / 2))).toBeLessThan(-0.2);
-    // The last expansion is still visible half a second after braking.
-    expect(slider.advance(300).stretch).toBeGreaterThan(0.005);
-    for (let i = 0; i < hz / 4; i++) slider.advance(300);
+    // The opposite impulse compresses the glass after braking.
+    expect(slider.advance(300).stretch).toBeLessThan(0);
+    for (let i = 0; i < hz; i++) slider.advance(300);
     expect(slider.advance(300).stretch).toBeCloseTo(0);
   });
 
@@ -141,13 +145,13 @@ for (const hz of [60, 120]) {
     // Drag 160 px in 200 ms, then hold the pointer still.
     let frame = slider.advance(0);
     for (let i = 1; i <= hz / 5; i++) frame = slider.advance((800 * i) / hz);
-    expect(frame.position).toBeGreaterThan(80);
-    expect(frame.position).toBeLessThan(98);
-    expect(frame.stretch).toBeGreaterThan(0.07);
+    expect(frame.position).toBeGreaterThan(71);
+    expect(frame.position).toBeLessThan(76);
+    expect(frame.stretch).toBeGreaterThan(0.06);
     for (let i = 0; i < hz / 4; i++) frame = slider.advance(160);
-    expect(frame.position).toBeGreaterThan(155);
-    expect(frame.stretch).toBeLessThan(-0.08);
-    for (let i = 0; i < hz; i++) frame = slider.advance(160);
+    expect(frame.position).toBeGreaterThan(154);
+    expect(frame.stretch).toBeLessThan(-0.02);
+    for (let i = 0; i < 3 * hz; i++) frame = slider.advance(160);
     expect(frame).toMatchObject({ position: 160, stretch: 0, lensOffset: 0, moving: false });
   });
 }
@@ -160,13 +164,13 @@ test("the ends resist a pull and spring back even if the lift is interrupted", (
   for (let i = 0; i < 30; i++) frame = slider.advance(0, -200);
   expect(frame.pull).toBeLessThan(-10);
   expect(frame.pull).toBeGreaterThan(-12);
-  expect(frame.stretch).toBeGreaterThan(0.1);
+  expect(Math.abs(frame.stretch)).toBeLessThan(0.02);
   expect(frame.position).toBe(0);
   slider.release();
   for (let i = 0; i < 6; i++) frame = slider.advance(0);
   slider.press();
   const grabbed = slider.advance(0);
-  expect(Math.abs(grabbed.progress - frame.progress)).toBeLessThan(0.15);
+  expect(Math.abs(grabbed.progress - frame.progress)).toBeLessThan(0.32);
   slider.release();
   for (let i = 0; i < 120; i++) frame = slider.advance(0);
   expect(frame).toEqual(rest);

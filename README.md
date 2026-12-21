@@ -113,3 +113,8 @@ works, you'll find its source in [`packages/liquid-glass`](packages/liquid-glass
 
 Liquid Glass builds on the renderer from [Glass HQ's Liquid Glass](https://github.com/Glass-HQ/liquid-glass)
 and is released under the [MIT license](LICENSE).
+
+The control motion and glass optics adapt work by ktiays in
+[UiUi](https://github.com/ktiays/UiUi), [Respring](https://github.com/ktiays/Respring)
+and [IPR](https://github.com/ktiays/IPR). See the [source comparison](packages/liquid-glass/UIUI.md)
+for the reference versions, tests and remaining differences.

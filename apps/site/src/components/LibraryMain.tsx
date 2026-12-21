@@ -4,7 +4,6 @@ import {
   lazy,
   Suspense,
   useDeferredValue,
-  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -73,9 +72,6 @@ export function LibraryMain({
   const [shownMode, setShownMode] = useState<StageMode>("preview");
   const [modePhase, setModePhase] = useState<"idle" | "out" | "in">("idle");
   const swapTimer = useRef<number | null>(null);
-  const demoBodyRef = useRef<HTMLDivElement>(null);
-  const valuesSig = JSON.stringify(values, (key, value) => (key === "color" ? undefined : value));
-  const lastValues = useRef({ id: entry.id, valuesSig });
   // Keep the previous backdrop over the scene while the new image arrives.
   const [veil, setVeil] = useState<{
     readonly fromBackdrop: Backdrop;
@@ -122,24 +118,6 @@ export function LibraryMain({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entry.id]);
 
-  useEffect(() => {
-    const last = lastValues.current;
-    lastValues.current = { id: entry.id, valuesSig };
-    if (last.id !== entry.id || last.valuesSig === valuesSig) return;
-    if (prefersReducedMotion()) return;
-    const el = demoBodyRef.current;
-    if (!el || typeof el.animate !== "function") return;
-    // The demo re-settles from where it is: a quick dip that reads as "this changed", short
-    // enough that clicking through options never waits on it.
-    el.animate(
-      [
-        { opacity: 0.55, transform: "scale(0.985)" },
-        { opacity: 1, transform: "scale(1)" },
-      ],
-      { duration: 240, easing: "cubic-bezier(0.23, 1, 0.32, 1)" },
-    );
-  }, [entry.id, valuesSig]);
-
   const switchMode = (next: StageMode) => {
     if (next === targetMode) return;
     setTargetMode(next);
@@ -174,7 +152,7 @@ export function LibraryMain({
   const { prev, next } = neighboursOf(entry.id);
   const Demo = entry.Demo;
   const demo = (
-    <div ref={demoBodyRef} className="demo-stage-body">
+    <div className="demo-stage-body">
       <Demo key={entry.id} values={values} backdrop={backdrop} />
     </div>
   );
@@ -288,21 +266,22 @@ export function LibraryMain({
               tintAmount={sceneTint}
               adaptive={sceneAdaptive}
             >
+              {veil && (
+                <div
+                  key={veil.id}
+                  className="stage-veil"
+                  data-lg-ignore=""
+                  data-backdrop={veil.fromBackdrop}
+                  style={veil.fromBackdrop === "photo" ? photoStyle(veil.fromPhoto) : undefined}
+                  aria-hidden="true"
+                  onAnimationEnd={() =>
+                    setVeil((current) => (current?.id === veil.id ? null : current))
+                  }
+                />
+              )}
               {demo}
               {fps && meterHost && <FrameMeter key={entry.id} host={meterHost} demo={entry.name} />}
             </GlassScene>
-          )}
-          {veil && shownMode === "preview" && (
-            <div
-              key={veil.id}
-              className="stage-veil"
-              data-backdrop={veil.fromBackdrop}
-              style={veil.fromBackdrop === "photo" ? photoStyle(veil.fromPhoto) : undefined}
-              aria-hidden="true"
-              onAnimationEnd={() =>
-                setVeil((current) => (current?.id === veil.id ? null : current))
-              }
-            />
           )}
         </div>
 

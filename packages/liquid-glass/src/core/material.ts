@@ -7,7 +7,7 @@ import type { Appearance, BoxShadow, Material, MaterialKind, Rgba } from "../pro
  * - `frost` is the Gaussian sigma of the blurred backdrop, CSS px, averaged on 4 px cells in a
  *   gamma that favours the lighter (light glass, 1.4) or darker (dark glass, 0.8) detail.
  * - The rim bends what is behind it inward: a point `depth` px inside the edge looks
- *   `pull × radius × (1 − depth / bezel)^falloff` px further in, red and blue split by
+ *   a circular lens profile, with the red and blue channels split by
  *   `dispersion` of that.
  * - The face's tone on luma: `seen + lift + luma × (gain − curve × luma) − luma`, then
  *   saturation around the new luma. The dark face keeps shadows deep and rolls off bright
@@ -65,8 +65,16 @@ export function panelAmount(size: number): number {
   return clamp01((size - 64) / 96);
 }
 
-/** The rim, shared by both materials and both appearances. */
-const RIM = { bezel: 15, pull: 1 / 3, falloff: 2.5, dispersion: 0.22 } as const;
+/** UiUi's clear and regular inner refraction profiles. The worker stores pull
+ * relative to the half extent. Zero falloff selects the circular section. */
+function rim(shorter: number, clear: boolean) {
+  return {
+    bezel: Math.min(20, shorter * (clear ? 0.36 : 0.25)),
+    pull: Math.min(clear ? 1.3 : 1, 120 / shorter),
+    falloff: 0,
+    dispersion: clear ? 0.22 : 0,
+  };
+}
 
 /**
  * Regular glass lets none of the sharp backdrop through: mixing it in at the rim read as clear
@@ -85,8 +93,8 @@ const LIGHTING = {
 
 /** Regular glass's face, per appearance, at tint amount 0.5. */
 const FACE = {
-  light: { frost: 10, lift: 128 / 255, gain: 0.55, curve: 0.06, saturation: 1.08 },
-  dark: { frost: 10, lift: 20 / 255, gain: 0.86, curve: 0.42, saturation: 1.28 },
+  light: { frost: 10, lift: 128 / 255, gain: 0.55, curve: 0.06, saturation: 1.2 },
+  dark: { frost: 10, lift: 20 / 255, gain: 0.86, curve: 0.42, saturation: 1.3 },
 } as const;
 
 export function resolveMaterial(options: MaterialOptions): Material {
@@ -107,7 +115,7 @@ export function resolveMaterial(options: MaterialOptions): Material {
       kind,
       appearance,
       frost: options.floating ? CLEAR_PANEL_FROST : 0,
-      ...RIM,
+      ...rim(shorter, true),
       sharp: 0,
       rimSharp: 0,
       lift: 0,
@@ -131,9 +139,7 @@ export function resolveMaterial(options: MaterialOptions): Material {
     kind,
     appearance,
     frost: face.frost * (1 + 0.8 * t),
-    ...RIM,
-    // The bend without color fringes: those are clear glass's.
-    dispersion: 0,
+    ...rim(shorter, false),
     ...SHARP[appearance],
     lift: dark ? face.lift : clamp01(face.lift * (1 + 0.5 * t)),
     // Scale the whole curve so that increasing tint can't invert the highlights.

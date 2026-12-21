@@ -9,6 +9,7 @@ import type {
 import type { Appearance, MaterialKind, Rect, Rgba } from "../protocol";
 import type { RadiusSpec } from "../core/geometry";
 import type { LensLayout, LensMachine } from "../motion/lens";
+import { tabAt } from "../motion/selection";
 import type { BarFold } from "./tabbar-fold";
 import {
   SurfaceContext,
@@ -210,8 +211,8 @@ export function GlassSegmented({
     if (!measured || !engine || !bar) return null;
     const index = Math.max(0, measured.values.indexOf(valueRef.current ?? ""));
     selectionColor.current = engine.resolveColor("var(--_lg-selection, #0091ff)", bar) ?? undefined;
-    // Tab hit targets meet edge to edge. Only the glass pill reaches
-    // four points past either side of the column, into the end padding.
+    // Each tab extends four points beyond the column. The selected
+    // item has priority within the resulting overlap.
     const layout = tabBar
       ? {
           ...measured.layout,
@@ -330,8 +331,9 @@ export function GlassSegmented({
   const press = (point: { x: number; y: number }): boolean => {
     if (disabled) return false;
     const machine = relayout();
-    const index = segmentAt(point);
-    if (!machine || index === null) return false;
+    if (!machine) return false;
+    const index = tabBar ? tabAt(slots.current, machine.selected, point.x) : segmentAt(point);
+    if (index === null || index < 0 || layoutRef.current?.layout.disabled?.[index]) return false;
     machine.press(index, point);
     wake();
     return true;

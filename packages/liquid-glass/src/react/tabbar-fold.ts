@@ -78,14 +78,14 @@ export function foldShapes(
 }
 
 /** Read both layouts, measuring the canvas while its host still fits its last frame. */
-function measureFold(bar: HTMLElement, width: number, fromCompact: boolean) {
+function measureFold(bar: HTMLElement, width: string, fromCompact: boolean) {
   const from = bar.getBoundingClientRect();
   const scale = from.width / (bar.offsetWidth || 1) || 1;
   const canvas = bar.querySelector<HTMLCanvasElement>("[data-lg-canvas]");
   // On expansion the canvas still has its compact offset until the scene moves it.
   const expanded = fromCompact ? undefined : canvas?.getBoundingClientRect();
   const before = bar.style.width;
-  bar.style.width = `${width}px`;
+  bar.style.width = width;
   const to = bar.getBoundingClientRect();
   const box = expanded ?? canvas?.getBoundingClientRect();
   bar.style.width = before;
@@ -201,7 +201,7 @@ export function useTabBarFold(
   host: RefObject<HTMLElement | null>,
   folded: boolean,
   activeValue: string | undefined,
-  compactWidth: number,
+  compactWidth: string,
 ): { folding: boolean; fold: RefObject<BarFold | null> } {
   const scene = useGlassScene();
   const engine = useGlassEngine();

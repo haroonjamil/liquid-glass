@@ -42,6 +42,7 @@ const UNIFORMS = [
   "uBodyEnd",
   "uLensEnd",
   "uLensKind",
+  "uLensExpansion",
   "uPillEnd",
   "uBox",
   "uRadii",
@@ -165,8 +166,15 @@ export function readBounds(set: ShapeSet): Box {
     const magnify = Math.max(shape.magnify, 0.05);
     const overshoot = magnify < 1 ? (1 / magnify - 1) * Math.max(r.width, r.height) * 0.5 : 0;
     // Conservative bounds for outward bend and dispersion on either shoulder.
-    const bend =
-      shape.role === "lens" ? (0.055 + 0.046) * Math.min(r.width, r.height) * shape.lift : 0;
+    const size = Math.min(r.width, r.height);
+    const expansion = shape.expansion ?? shape.lift;
+    let bend = 0;
+    if (shape.role === "body") bend = Math.max(16, 0.25 * size);
+    if (shape.role === "thumb") bend = Math.abs(50 - 41 * expansion) * shape.lift;
+    if (shape.role === "lens")
+      bend = shape.selectionLens
+        ? (9 * Math.abs(expansion) + size / 19) * shape.lift
+        : (0.055 + 0.046) * size * shape.lift;
     const margin = 4 + overshoot + bend;
     box = union(
       box,
@@ -704,7 +712,7 @@ export class GlassPass {
       material.appearance === "dark" ? 1 : 0,
       Math.max(0, material.bezel),
       Math.max(0, material.pull),
-      Math.max(0.5, material.falloff),
+      material.falloff === 0 ? 0 : Math.max(0.5, material.falloff),
     );
     // Specular glass turns its highlights to the axis it is given; other glass is lit from above.
     const angle = material.lightAngle ?? null;
@@ -906,6 +914,8 @@ export class GlassPass {
       const lens = set.lensEnd === set.bodyEnd + 1 ? set.shapes[set.bodyEnd] : null;
       const lensKind =
         lens?.role === "slider" ? 1 : lens?.role === "thumb" ? 2 : lens?.selectionLens ? 3 : 0;
+      if (lensKind === 2 || lensKind === 3)
+        gl.uniform1f(u.uLensExpansion, lens?.expansion ?? lens?.lift ?? 0);
       if (held.lensKind !== lensKind) {
         gl.uniform1i(u.uLensKind, lensKind);
         held.lensKind = lensKind;

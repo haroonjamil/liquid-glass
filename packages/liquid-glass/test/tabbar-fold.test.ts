@@ -76,6 +76,29 @@ test("a folded bar is a circle around a centred pill, whichever tab is selected"
   }
 });
 
+test("the 62px tab bar folds into concentric circles with the default four-point inset", () => {
+  const bounds = { x: 0, y: 0, width: 360, height: 62 };
+  const columns = [4, 90, 176, 262].map((x) => ({ x, y: 4, width: 94, height: 54 }));
+  const machine = createLensMachine({ bar: bounds, segments: columns, dpr: 3 }, 0, {
+    profile: "tabBar",
+  });
+  const shapes = lensShapes(machine.advance(0, 0), {
+    bar: "capsule",
+    segment: null,
+    restBar: bounds,
+  });
+  const folded = foldShapes(shapes, bounds, columns, 0, { x: 149, width: bounds.height }, 1);
+  expect(folded.find((s) => s.role === "body")?.rect).toEqual({
+    x: 149,
+    y: 0,
+    width: 62,
+    height: 62,
+  });
+  const pill = folded.find((s) => s.role === "pill")!.rect;
+  expect(pill).toMatchObject({ x: 153, y: 4, height: 54 });
+  expect(pill.width).toBeCloseTo(pill.height);
+});
+
 test("the pill stays inside the bar all the way", () => {
   for (const selected of [0, 1, 2])
     for (let progress = 0; progress <= 1; progress += 0.05) {

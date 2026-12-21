@@ -60,6 +60,7 @@ const int MAX_SHAPES = 8;
 uniform int uBodyEnd;
 uniform int uLensEnd;
 uniform int uLensKind; // 0 other lens, 1 slider, 2 switch, 3 tab
+uniform float uLensExpansion;
 uniform int uPillEnd;
 // center, half size
 uniform vec4 uBox[MAX_SHAPES];
@@ -246,10 +247,25 @@ vec3 tinted(vec3 seen, vec4 tint) {
 }
 #endif
 
+// Circular cross section shared by the glass material and displacement maps.
+float lensProfile(float within, float band) {
+  float t = clamp(within / max(band, 1e-4), 0.0, 1.0);
+  return 1.0 - sqrt(t * (2.0 - t));
+}
+
+// MaterialView applies the inner refraction to the already warped backdrop.
+// A normal displacement advances the depth seen by the next map.
+vec2 thumbRefraction(vec2 normal, float within, float size, float lift, bool toggle) {
+  float inner = min(60.0, 0.3 * size) * lift * lensProfile(within, min(20.0, 0.18 * size) * lift);
+  float below = toggle ? (50.0 - 41.0 * uLensExpansion) * lensProfile(within + inner, 36.0) : 0.0;
+  return normal * (below * lift - inner);
+}
+
 // How far the rim pulls a point inward, at `within` px inside an edge of corner radius `radius`.
 float rimPull(float within, float radius) {
   float band = clamp(uOptics.y, 1.0, radius);
   float depth = clamp(within / band, 0.0, 1.0);
+  if (uOptics.w == 0.0) return radius * uOptics.z * lensProfile(within, band);
   // Past the band the pull is pow(0, falloff) = 0 (falloff >= 0.5): the whole interior.
   return depth < 1.0 ? radius * uOptics.z * pow(1.0 - depth, uOptics.w) : 0.0;
 }
@@ -274,7 +290,8 @@ float pressLight(float light, float tabLift) {
 
 vec3 bodyColor(vec2 p, Field f, float tabLift) {
   float within = max(-f.d, 0.0);
-  float radius = max(min(f.r, min(f.h.x, f.h.y)), 1.0);
+  float halfMin = min(f.h.x, f.h.y);
+  float radius = max(uOptics.w == 0.0 ? halfMin : min(f.r, halfMin), 1.0);
   float pull = rimPull(within, radius);
   float spread = uParams.x * pull / max(radius * uOptics.z, 1e-3);
   vec2 shift = -f.n * pull;
@@ -302,6 +319,11 @@ vec3 bodyColor(vec2 p, Field f, float tabLift) {
     }
   }
   seen = face(seen * (1.0 - uParams.y));
+  // Regular glass samples both sides of the contour in its outermost point.
+  if (uOptics.w == 0.0 && uFace.x > 0.0 && within < 1.0) {
+    float outer = max(16.0, halfMin * 0.5) * lensProfile(within, max(16.0, halfMin * 0.4));
+    seen = mix(seen, behindAt(at + f.n * outer), 0.6 * (1.0 - within));
+  }
   if (uTint.a > 0.0) seen = tinted(seen, uTint);
   if (f.tint.a > 0.0) seen = tinted(seen, f.tint);
   seen += (1.0 - seen) * pressLight(f.light, tabLift);
@@ -349,20 +371,20 @@ vec3 labelOver(vec3 body, vec4 label, float selected) {
 }
 
 #if defined(GLASS_BAR) || defined(GLASS_EXTENDED) || defined(GLASS_COMPACT_BAR)
-// The label magnifies above the track. Keep the backdrop registered to
-// the page through the centre, then fold it back around the outer rim.
-vec2 tabRay(vec2 p, vec2 n, float within, float size, out float spread) {
-  float depth = clamp((within / size - 0.003) * 12.0, 0.0, 1.0);
-  float curve = 1.0 - sqrt(depth * (2.0 - depth));
-  float shoulder = 1.0 - smoothstep(0.10 * size, 0.24 * size, within);
+// The glass and the selected content each sample a different pair of
+// nested displacement maps. The 36pt backdrop is fixed to the page.
+vec2 tabRay(vec2 p, vec2 n, float within, float size, float lift, out float spread) {
+  float curve = lensProfile(within, min(0.1 * size, 20.0) * lift);
+  float inner = min(60.0, 0.15 * size) * lift * curve;
+  float below = 9.0 * uLensExpansion * lensProfile(within + inner, 36.0);
   spread = 0.05 + (0.15 + 0.75 * uPixel) * curve;
-  // The visible rim takes about 11% of the lens height, including the
-  // physical overhang. A thinner segmented track already exposes more glass.
-  float overhang = 0.5 - uBox[0].w / size;
-  float bend = clamp(0.11 - overhang, 0.032, 0.05);
-  // The ends curve on both axes, so the horizontal bend carries a little farther.
-  bend *= 1.0 + 0.18 * n.x * n.x;
-  return p + n * size * (bend * shoulder - 0.16 * curve);
+  return p + n * (below * lift - inner);
+}
+
+vec2 tabContent(vec2 p, vec2 n, float within, float size, float lift, vec2 center, float magnify) {
+  float material = 0.2 * size * lift * lensProfile(within, 0.16 * size);
+  float content = 17.5 * lift * lensProfile(within + material, 11.2);
+  return center + (p - n * (material + content) - center) / max(magnify, 1e-3);
 }
 
 // Where the lens clears the track, the far edge catches a soft reflection
@@ -485,7 +507,7 @@ vec4 composeThumb(vec2 p) {
   f.tint = vec4(0.0);
   float cover = 0.0;
   float halfMin = 1.0;
-  float fit = 0.25;
+
   float lift = 0.0;
   float shade = 0.0;
 
@@ -500,17 +522,15 @@ vec4 composeThumb(vec2 p) {
     f.d += 0.5;
     cover = coverage(f.d) * f.alpha;
     halfMin = max(min(f.h.x, f.h.y), 1.0);
-    // Lens numbers are tuned for a lens about 84 px tall and scale with it.
-    fit = clamp(halfMin / 42.0, 0.25, 1.5);
     lift = clamp(f.lift, 0.0, 1.0);
   }
 
   if (lift > 0.0 && cover < 1.0) {
-    float sigma = 9.0 * fit;
-    float drop = shapeDistanceOnly(0, p - vec2(0.0, 19.0 * fit));
-    float width = min(15.0 * fit, halfMin * 0.9);
+    float sigma = mix(1.0, 3.0, lift);
+    float drop = shapeDistanceOnly(0, p - vec2(0.0, 8.0));
+    float width = 4.0;
     float ring = gaussianEdge((drop + width) / sigma) - gaussianEdge(drop / sigma);
-    float strength = mix(0.13, 0.33, uOptics.x);
+    float strength = mix(0.15, 0.4, uOptics.x);
     shade = clamp(strength * lift * f.alpha * ring * (1.0 - cover), 0.0, 1.0);
     shade += thumbHairline(p, f.n, f.d) * f.alpha * (1.0 - shade);
   }
@@ -522,40 +542,10 @@ vec4 composeThumb(vec2 p) {
   float size = 2.0 * halfMin;
   vec3 seen = vec3(0.0);
   if (f.tint.a < 1.0) {
-    // At rest a thumb bends like the body; lifted it bends like a lens, hard and only at the
-    // very rim, with color fringes there.
-    float bodyPull = rimPull(within, max(min(f.r, halfMin), 1.0));
-    vec2 bodyShift = -f.n * bodyPull;
-    float lensBand = max((toggle ? 0.1 : 0.16) * size, 1.0);
-    float t = clamp(within / lensBand, 0.0, 1.0);
-    float lensCurve = 1.0 - sqrt(max(t * (2.0 - t), 0.0));
-    vec2 lensShift = -f.n * 0.26 * size * lensCurve;
-    float dispersion = 0.03 * size * lensCurve * lensCurve;
-    if (toggle) {
-      // At the shoulders the track pinches inward. Ease back to the original
-      // sample at the boundary, where the rails meet the undistorted track.
-      float depth = clamp(within / halfMin, 0.0, 1.0);
-      float enter = smoothstep(0.0, 0.31, depth);
-      float bend = (1.0 - depth) * (1.0 - depth);
-      lensShift = f.n * vec2(0.44, 0.34) * size * bend;
-      // The long axis also contracts through the centre. This keeps the end
-      // of the track round where the glass normal points straight up or down.
-      lensShift.x += 0.18 * (p.x - f.c.x);
-      lensShift *= enter;
-    }
-    vec2 shift = mix(bodyShift, lensShift, lift);
-    float split = mix(uParams.x * bodyPull, dispersion, lift);
+    vec2 shift = thumbRefraction(f.n, within, size, lift, toggle);
     vec2 image = f.c + (p - f.c) / max(f.magnify, 1e-3);
     vec2 at = image + shift;
-    if (!toggle && abs(split) > 0.01) {
-      seen = vec3(
-        sharpAt(at - f.n * split).r,
-        sharpAt(at).g,
-        sharpAt(at + f.n * split).b
-      );
-    } else {
-      seen = sharpAt(at);
-    }
+    seen = sharpAt(at);
   }
   // A thumb's tint is its paint (a white knob at rest), so it covers rather than colors.
   if (f.tint.a > 0.0) seen = mix(seen, f.tint.rgb, f.tint.a);
@@ -633,7 +623,7 @@ vec4 composeWithLens(vec2 p) {
   f.tint = vec4(0.0);
   float cover = 0.0;
   float halfMin = 1.0;
-  float fit = 0.25;
+
   float lift = 0.0;
   float shade = 0.0;
 
@@ -660,8 +650,6 @@ vec4 composeWithLens(vec2 p) {
 #endif
       cover = coverage(f.d) * f.alpha;
       halfMin = max(min(f.h.x, f.h.y), 1.0);
-      // Lens numbers are tuned for a lens about 84 px tall and scale with it.
-      fit = clamp(halfMin / 42.0, 0.25, 1.5);
       lift = clamp(f.lift, 0.0, 1.0);
     }
   }
@@ -670,16 +658,16 @@ vec4 composeWithLens(vec2 p) {
   // it floats clear of the bar on light and dark backdrops alike. At rest (no lift) or fully
   // covered, both weigh 0.
   if (hasLens && lift > 0.0 && cover < 1.0) {
-    float sigma = 9.0 * fit;
-    vec2 shadowPos = p - vec2(0.0, (thumb ? 19.0 : 10.0) * fit);
+    float sigma = mix(1.0, 3.0, lift);
+    vec2 shadowPos = p - vec2(0.0, 8.0);
 #ifdef GLASS_BAR
     float drop = shapeDistanceOnly(1, shadowPos);
 #else
     float drop = groupDistance(uBodyEnd, uLensEnd, shadowPos);
 #endif
-    float width = min((thumb ? 15.0 : 22.0) * fit, halfMin * 0.9);
+    float width = 4.0;
     float ring = gaussianEdge((drop + width) / sigma) - gaussianEdge(drop / sigma);
-    float strength = thumb ? mix(0.13, 0.33, uOptics.x) : mix(0.08, 0.24, uOptics.x);
+    float strength = thumb ? mix(0.15, 0.4, uOptics.x) : 0.1;
     shade = clamp(strength * lift * f.alpha * ring * (1.0 - cover), 0.0, 1.0);
     // The dispersion pass adds its own outer lip after sampling this hairline.
     float line = thumb ? thumbHairline(p, f.n, f.d)
@@ -699,16 +687,9 @@ vec4 composeWithLens(vec2 p) {
   if (cover > 0.0) {
     within = max(-f.d, 0.0);
     if (f.tint.a < 1.0) {
-      // At rest a thumb bends like the body; lifted it bends like a lens, hard and only at the
-      // very rim, with color fringes there.
-      float bodyPull = rimPull(within, max(min(f.r, halfMin), 1.0));
-      vec2 bodyShift = -f.n * bodyPull;
-      float lensBand = max((toggle ? 0.1 : 0.16) * size, 1.0);
-      float t = clamp(within / lensBand, 0.0, 1.0);
-      float lensCurve = 1.0 - sqrt(max(t * (2.0 - t), 0.0));
-      vec2 lensShift = -f.n * 0.26 * size * lensCurve;
-      float dispersion = 0.03 * size * lensCurve * lensCurve;
-      if (!thumb) {
+      vec2 lensShift = vec2(0.0);
+      float dispersion = 0.0;
+      if (!thumb && !tab) {
         // The image rolls over at the curved ends, but the flat top and
         // bottom need a shallower bend to avoid reflecting the text twice.
         float turn = smoothstep(0.0, 0.65, abs(f.n.x));
@@ -720,37 +701,21 @@ vec4 composeWithLens(vec2 p) {
         vec2 radial = (p - f.c) / max(length(p - f.c), 1.0);
         vec2 ray = mix(f.n, radial, 0.54 * roll);
         lensShift = -ray * size * mix(0.061, 0.134, turn) * roll;
-        if (!tab) {
-          // Fan out along the arc as well as across it. A stroke running
-          // straight into the edge still splits as it wraps around the lens.
-          vec2 tangent = vec2(f.n.y, -f.n.x);
-          vec2 axis = tangent * (1.0 - 2.0 * smoothstep(0.1, 0.68, abs(f.n.y))) + 0.55 * f.n;
-          float spread = mix(0.022, 0.044, turn) * shoulder * (0.25 + 0.75 * shoulder);
-          labelSpread = axis * (size * spread * lift);
-          barEdge = 1.0 - smoothstep(0.0, 0.235 * size, within);
-          splitAxis = mix(f.n, tangent + f.n * dot(f.n, uLight), lift);
-          dispersion = size * barEdge * (0.004 + mix(0.022, 0.032, uOptics.x) * turn);
-        }
+        // Fan out along the arc as well as across it. A stroke running
+        // straight into the edge still splits as it wraps around the lens.
+        vec2 tangent = vec2(f.n.y, -f.n.x);
+        vec2 axis = tangent * (1.0 - 2.0 * smoothstep(0.1, 0.68, abs(f.n.y))) + 0.55 * f.n;
+        float spread = mix(0.022, 0.044, turn) * shoulder * (0.25 + 0.75 * shoulder);
+        labelSpread = axis * (size * spread * lift);
+        barEdge = 1.0 - smoothstep(0.0, 0.235 * size, within);
+        splitAxis = mix(f.n, tangent + f.n * dot(f.n, uLight), lift);
+        dispersion = size * barEdge * (0.004 + mix(0.022, 0.032, uOptics.x) * turn);
       }
-#ifndef GLASS_BAR
-      if (toggle) {
-        // At the shoulders the track pinches inward. Ease back to the original
-        // sample at the boundary, where the rails meet the undistorted track.
-        float depth = clamp(within / halfMin, 0.0, 1.0);
-        float enter = smoothstep(0.0, 0.31, depth);
-        float bend = (1.0 - depth) * (1.0 - depth);
-        lensShift = f.n * vec2(0.44, 0.34) * size * bend;
-        // The long axis also contracts through the centre. This keeps the end
-        // of the track round where the glass normal points straight up or down.
-        lensShift.x += 0.18 * (p.x - f.c.x);
-        lensShift *= enter;
-      }
-#endif
-      vec2 shift = mix(bodyShift, lensShift, lift);
-      split = mix(uParams.x * bodyPull, dispersion, lift);
+      vec2 shift = thumb ? thumbRefraction(f.n, within, size, lift, toggle) : lensShift * lift;
+      split = dispersion * lift;
       image = f.c + (p - f.c) / max(f.magnify, 1e-3);
       at = image + shift;
-      taps = !tab && !toggle && abs(split) > (thumb ? 0.01 : 0.10 * uPixel) ? 3 : 1;
+      taps = !tab && !thumb && abs(split) > 0.10 * uPixel ? 3 : 1;
     }
   }
 
@@ -759,7 +724,8 @@ vec4 composeWithLens(vec2 p) {
   vec2 groundPos = at;
   float groundSpread = 0.0;
   if (tab && taps > 0) {
-    groundPos = mix(at, tabRay(p, f.n, within, size, groundSpread), lift);
+    at = tabContent(p, f.n, within, size, lift, f.c, f.magnify);
+    groundPos = tabRay(p, f.n, within, size, lift, groundSpread);
     groundSpread *= lift;
   } else if (!thumb && taps > 0) {
     float bend = barEdge * (0.055 - 0.061 * barEdge);
@@ -860,9 +826,12 @@ void main() {
     sampleAt = mix(p, image - n * (shoulder * lift * band * 0.24), cover);
     lensLabelAt = sampleAt;
     if (uLensKind == 3 && cover > 0.0) {
-      vec2 ray = tabRay(p, n, max(-d, 0.0), max(2.0 * radius, 1.0), spread);
+      float size = max(2.0 * radius, 1.0);
+      float within = max(-d, 0.0);
+      vec2 ray = tabRay(p, n, within, size, lift, spread);
+      lensLabelAt = mix(p, tabContent(p, n, within, size, lift, center, uShape[1].y), cover);
       tabLift = lift * cover;
-      sampleAt = mix(sampleAt, ray, tabLift);
+      sampleAt = mix(p, ray, cover);
       spread *= tabLift;
     }
     shade = (1.0 - cover) * lift * uShape[1].z * 0.14 * (1.0 - smoothstep(0.0, band, d));

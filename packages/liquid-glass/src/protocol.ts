@@ -151,6 +151,7 @@ export interface Material {
   /**
    * How far the very rim looks inward, as a share of the corner radius: a point on the edge
    * shows what is `pull × radius` further in, falling off as (1 − depth / bezel)^falloff.
+   * A zero exponent selects a circular lens with pull relative to half the short side.
    */
   readonly pull: number;
   readonly falloff: number;
@@ -213,6 +214,8 @@ export interface Shape {
   readonly smoothing?: number;
   /** 0..1: a lifted lens magnifies and casts a stronger shadow. */
   readonly lift: number;
+  /** Geometry spring for lens displacement, including overshoot. Defaults to lift. */
+  readonly expansion?: number;
   /** Center magnification, 1 for none. */
   readonly magnify: number;
   readonly alpha: number;
