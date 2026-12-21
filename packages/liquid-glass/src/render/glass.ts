@@ -17,6 +17,7 @@ import { type Box, fromRect, union, EMPTY } from "./rect";
 import cornerSource from "./shaders/corners.glsl?raw";
 import fullscreenVertex from "./shaders/fullscreen.vert.glsl?raw";
 import glassFragment from "./shaders/glass.frag.glsl?raw";
+import lightingSource from "./shaders/lighting.glsl?raw";
 import tabDispersion from "./shaders/tab-dispersion.frag.glsl?raw";
 
 export const MAX_SHAPES = 8;
@@ -60,7 +61,7 @@ const UNIFORMS = [
   "uOpacity",
   "uBar",
   "uOrigin",
-  "uLensLight",
+  "uSegment",
   "uLift",
 ] as const;
 
@@ -230,7 +231,8 @@ const VARIANT_META: readonly {
 const VARIANT_SOURCES: readonly string[] = VARIANT_META.map(({ macro, source = glassFragment }) =>
   source
     .replace(/^(#version 300 es\r?\n)/, `$1#define ${macro}\n`)
-    .replace('#include "corners.glsl"', cornerSource),
+    .replace('#include "corners.glsl"', cornerSource)
+    .replace('#include "lighting.glsl"', lightingSource),
 );
 
 /** Pick the smallest specialized shader variant that renders `set` identically to the full pass. */
@@ -489,7 +491,7 @@ export class GlassPass {
   /** Queue the programs needed together before the first blocking link check. */
   prepare(set: ShapeSet): void {
     this.begin(this.variant(set));
-    if (set.shapes[set.bodyEnd]?.tabLens) this.begin(GlassVariant.TabDispersion);
+    if (set.shapes[set.bodyEnd]?.selectionLens) this.begin(GlassVariant.TabDispersion);
   }
 
   /**
@@ -620,7 +622,7 @@ export class GlassPass {
     if (x1 <= x0 || y1 <= y0) return;
     if (!this.batching) this.forget();
     const lens = d.set.lensEnd === d.set.bodyEnd + 1 ? d.set.shapes[d.set.bodyEnd] : null;
-    if (lens?.tabLens && lens.lift > 0 && lens.alpha > 0) {
+    if (lens?.selectionLens && lens.lift > 0 && lens.alpha > 0) {
       this.drawTab(d, lens);
     } else {
       this.drawGlass(d);
@@ -688,17 +690,36 @@ export class GlassPass {
     gl.uniform4fv(pass.u.uRadii, this.radii, index * 4, 4);
     gl.uniform4fv(pass.u.uSplits, this.splits, index * 4, 4);
     gl.uniform1fv(pass.u.uSmoothing, this.smoothing, index, 1);
-    const { lightAngle, shine, sheen } = d.surface.material;
-    gl.uniform4f(
-      pass.u.uLensLight,
-      lightAngle == null ? 0 : Math.cos(lightAngle),
-      lightAngle == null ? -1 : Math.sin(lightAngle),
-      shine,
-      sheen,
-    );
+    this.setLighting(pass.u, d.surface.material);
+    gl.uniform1i(pass.u.uSegment, lens.selectionLens === "segment" ? 1 : 0);
     gl.uniform1f(pass.u.uLift, lift);
     gl.uniform1f(pass.u.uOpacity, Math.min(1, Math.max(0, d.opacity)));
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  private setLighting(u: GlassProgram["u"], material: Material): void {
+    const gl = this.gl;
+    gl.uniform4f(
+      u.uOptics,
+      material.appearance === "dark" ? 1 : 0,
+      Math.max(0, material.bezel),
+      Math.max(0, material.pull),
+      Math.max(0.5, material.falloff),
+    );
+    // Specular glass turns its highlights to the axis it is given; other glass is lit from above.
+    const angle = material.lightAngle ?? null;
+    gl.uniform2f(
+      u.uLight,
+      angle === null ? 0 : Math.cos(angle),
+      angle === null ? -1 : Math.sin(angle),
+    );
+    gl.uniform4f(
+      u.uLighting,
+      material.shine,
+      material.sheen,
+      material.hairline,
+      material.hairlineCap,
+    );
   }
 
   private bind(d: GlassDraw, glass: GlassProgram): void {
@@ -884,7 +905,7 @@ export class GlassPass {
     if (set.lensEnd > set.bodyEnd) {
       const lens = set.lensEnd === set.bodyEnd + 1 ? set.shapes[set.bodyEnd] : null;
       const lensKind =
-        lens?.role === "slider" ? 1 : lens?.role === "thumb" ? 2 : lens?.tabLens ? 3 : 0;
+        lens?.role === "slider" ? 1 : lens?.role === "thumb" ? 2 : lens?.selectionLens ? 3 : 0;
       if (held.lensKind !== lensKind) {
         gl.uniform1i(u.uLensKind, lensKind);
         held.lensKind = lensKind;
@@ -921,13 +942,7 @@ export class GlassPass {
       held.material = material;
       held.materialLo = d.materialLo;
       held.materialHi = d.materialHi;
-      gl.uniform4f(
-        u.uOptics,
-        material.appearance === "dark" ? 1 : 0,
-        Math.max(0, material.bezel),
-        Math.max(0, material.pull),
-        Math.max(0.5, material.falloff),
-      );
+      this.setLighting(u, material);
       const shadow = material.shadow;
       gl.uniform3f(
         u.uParams,
@@ -936,21 +951,7 @@ export class GlassPass {
         shadow ? shadow.color[3] : 0,
       );
       gl.uniform2f(u.uSharp, material.sharp, material.rimSharp);
-      // Specular glass turns its highlights to the axis it is given; other glass is lit from above.
-      const angle = material.lightAngle ?? null;
-      gl.uniform2f(
-        u.uLight,
-        angle === null ? 0 : Math.cos(angle),
-        angle === null ? -1 : Math.sin(angle),
-      );
       gl.uniform4f(u.uFace, material.lift, material.gain, material.curve, material.saturation);
-      gl.uniform4f(
-        u.uLighting,
-        material.shine,
-        material.sheen,
-        material.hairline,
-        material.hairlineCap,
-      );
       const glassTint = material.tint;
       if (glassTint) gl.uniform4f(u.uTint, glassTint[0], glassTint[1], glassTint[2], glassTint[3]);
       else gl.uniform4f(u.uTint, 0, 0, 0, 0);

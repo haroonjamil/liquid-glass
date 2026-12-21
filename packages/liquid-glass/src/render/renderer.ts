@@ -1927,7 +1927,7 @@ function hashShape(h: Hash, shape: Shape): void {
   h.flag(!!shape.taperMerge);
   h.numbers(shape.tint);
   if (shape.selectionColor) h.numbers(shape.selectionColor);
-  h.flag(!!shape.tabLens);
+  h.text(shape.selectionLens ?? "");
   h.flag(!!shape.stretchLabels);
   h.json(shape.light);
 }

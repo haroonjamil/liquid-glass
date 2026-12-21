@@ -94,8 +94,6 @@ uniform vec4 uTint;
 uniform vec4 uShadow;
 uniform float uOpacity;
 
-const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
-
 struct Field {
   float d;
   vec2 n;
@@ -214,9 +212,7 @@ float gaussianEdge(float x) {
   return 0.5 * (1.0 + sign(x) * e);
 }
 
-vec3 sharpAt(vec2 local) {
-  return textureLod(uBackdrop, local * uLocalToBackdrop.xy + uLocalToBackdrop.zw, 0.0).rgb;
-}
+#include "lighting.glsl"
 
 #if !defined(GLASS_SLIDER) && !defined(GLASS_SWITCH)
 // The frost as stored, in its averaging gamma.
@@ -249,54 +245,6 @@ vec3 tinted(vec3 seen, vec4 tint) {
   return mix(seen, clamp(tint.rgb * (0.75 + 0.5 * l), 0.0, 1.0), tint.a);
 }
 #endif
-
-// The light comes from straight above (y is down); specular glass turns the same highlights to
-// `uLight`, so they slide around the rim toward the pointer and stay exactly as subtle.
-const vec2 LIGHT_AXIS = vec2(0.0, -1.0);
-const float BEVEL = 1.2;
-const float SHADE_DEPTH = 18.0;
-const float SHEEN_DEPTH = 6.0;
-const float SHADE = 0.019;
-const float HAIRLINE_WIDTH = 0.85;
-
-// The lighting on the face: a faint shade inside the lit edge and along the flanks, a sheen
-// screen-blended just inside the top and bottom, and two thin specular rims on the bevel.
-vec3 finish(vec3 seen, vec2 n, float d) {
-  if (d > -SHADE_DEPTH) {
-    float within = max(-d, 0.0);
-    float facing = dot(n, uLight.xy);
-    float alignment = abs(facing);
-    // Only one of the opposing lights contributes at a time.
-    float shine = alignment * alignment * alignment;
-    float flank = 1.0 - alignment;
-    float bump = smoothstep(0.0, 7.0, within) * (1.0 - smoothstep(7.0, SHADE_DEPTH, within));
-    float flankBand = 1.0 - smoothstep(5.0, 17.0, within);
-    seen *= 1.0 - (SHADE * max(facing, 0.0) * bump + SHADE * flank * flankBand);
-    // The caller multiplies by face coverage. Keep the highlight's weight relative to
-    // the covered part of the pixel. 0.85 gives the same area as the old cos^3 bevel.
-    float bevel = rimCoverage(-d, 0.85 * BEVEL) / max(coverage(d), 1e-4);
-    float gleam = uLighting.x * shine * bevel;
-    float carried = 1.0 - clamp(within / SHEEN_DEPTH, 0.0, 1.0);
-    float sheen = uLighting.y * shine * carried;
-    seen += (1.0 - seen) * sheen;
-    seen = min(seen + gleam, vec3(1.0));
-  }
-  return seen;
-}
-
-// Darken only the part of the pixel occupied by the outer hairline. Bound the opacity
-// before weighting it, so shades near black cannot turn a sliver into a solid dot.
-float hairline(vec2 p, vec2 n, float d) {
-  float band = rimCoverage(d, HAIRLINE_WIDTH);
-  float dark = 0.0;
-  if (band > 0.0) {
-    float flank = 1.0 - abs(dot(n, LIGHT_AXIS));
-    float strength = uLighting.z * mix(uLighting.w, 1.0, flank);
-    float luma = dot(sharpAt(p), LUMA);
-    dark = band * min(strength / max(luma, 0.35), 0.9);
-  }
-  return dark;
-}
 
 // How far the rim pulls a point inward, at `within` px inside an edge of corner radius `radius`.
 float rimPull(float within, float radius) {
@@ -517,28 +465,6 @@ vec4 groundAt(vec2 p, bool includeLabels, float spread, float tabLift) {
 }
 #endif
 
-#if defined(GLASS_SLIDER) || defined(GLASS_SWITCH) || defined(GLASS_EXTENDED)
-// On a thumb the whole face catches light. Keep saturated fills vivid through
-// the glass, with a soft band of shade under the lit shoulder and at the ends.
-vec3 thumbFace(vec3 seen, Field f, float depth, bool toggle) {
-  float facing = dot(f.n, uLight);
-  float flank = 1.0 - abs(facing);
-  float shoulder = smoothstep(0.0, 0.5, depth) * (1.0 - smoothstep(0.5, 0.94, depth));
-  float shade = max(facing, 0.0) * shoulder;
-  float ends = flank * (1.0 - smoothstep(0.16, 0.56, depth));
-  vec3 chroma = seen - dot(seen, LUMA);
-  seen = mix(seen, vec3(1.0), 0.1) + 0.1 * chroma;
-  float shoulderShade = toggle ? 0.16 : 0.05;
-  if (toggle) {
-    // Let dark backdrops keep their reflected light between the rail and rim.
-    shade *= smoothstep(0.08, 0.26, dot(seen, LUMA));
-    ends *= 1.35;
-  }
-  seen = min(seen, vec3(1.0)) * (1.0 - shoulderShade * shade - mix(0.07, 0.145, uOptics.x) * ends);
-  return max(seen - 0.032 * shade, vec3(0.0));
-}
-#endif
-
 #if defined(GLASS_SLIDER) || defined(GLASS_SWITCH)
 vec4 composeThumb(vec2 p) {
 #ifdef GLASS_SWITCH
@@ -586,8 +512,7 @@ vec4 composeThumb(vec2 p) {
     float ring = gaussianEdge((drop + width) / sigma) - gaussianEdge(drop / sigma);
     float strength = mix(0.13, 0.33, uOptics.x);
     shade = clamp(strength * lift * f.alpha * ring * (1.0 - cover), 0.0, 1.0);
-    float weight = 1.45 + 0.6 * abs(f.n.y);
-    shade += min(weight * hairline(p, f.n, f.d), 0.95) * f.alpha * (1.0 - shade);
+    shade += thumbHairline(p, f.n, f.d) * f.alpha * (1.0 - shade);
   }
 
   vec4 result = vec4(0.0, 0.0, 0.0, shade);
@@ -635,7 +560,7 @@ vec4 composeThumb(vec2 p) {
   // A thumb's tint is its paint (a white knob at rest), so it covers rather than colors.
   if (f.tint.a > 0.0) seen = mix(seen, f.tint.rgb, f.tint.a);
   seen += (1.0 - seen) * f.light * (uOptics.x > 0.5 ? 0.18 : 0.3);
-  seen = thumbFace(seen, f, within / halfMin, toggle);
+  seen = thumbFace(seen, f.n, within / halfMin, toggle);
   if (toggle && within < 1.2 + uPixel) {
     // Sample the local backdrop separately from the transmitted image. A
     // pixel-integrated bevel keeps the tint stable at fractional positions.
@@ -650,9 +575,7 @@ vec4 composeThumb(vec2 p) {
     vec3 reflected = mix(left, right, smoothstep(-reach, reach, x));
     seen = mix(seen, reflected, bevel * abs(f.n.y) * lift);
   }
-  seen = finish(seen, f.n, f.d);
-  float rim = rimCoverage(-f.d, uPixel * 0.9) / max(coverage(f.d), 1e-4);
-  seen *= 1.0 - rim * mix(0.16, (toggle ? 0.4 : 0.07) * (1.0 - abs(f.n.y)), uOptics.x);
+  seen = finishThumb(seen, f.n, f.d, toggle);
   return vec4(seen * cover, cover) + result * (1.0 - cover);
 }
 #endif
@@ -759,8 +682,9 @@ vec4 composeWithLens(vec2 p) {
     float strength = thumb ? mix(0.13, 0.33, uOptics.x) : mix(0.08, 0.24, uOptics.x);
     shade = clamp(strength * lift * f.alpha * ring * (1.0 - cover), 0.0, 1.0);
     // The dispersion pass adds its own outer lip after sampling this hairline.
-    float weight = thumb ? 1.45 + 0.6 * abs(f.n.y) : (tab ? 0.3 : 1.35) * lift;
-    shade += min(weight * hairline(p, f.n, f.d), thumb ? 0.95 : 0.6) * f.alpha * (1.0 - shade);
+    float line = thumb ? thumbHairline(p, f.n, f.d)
+                       : min((tab ? 0.3 : 1.35) * lift * hairline(p, f.n, f.d), 0.6);
+    shade += line * f.alpha * (1.0 - shade);
   }
 
   float within = 0.0;
@@ -876,7 +800,7 @@ vec4 composeWithLens(vec2 p) {
   if (f.tint.a > 0.0) seen = mix(seen, f.tint.rgb, f.tint.a);
   seen += (1.0 - seen) * f.light * (uOptics.x > 0.5 ? 0.18 : 0.3);
 #ifndef GLASS_BAR
-  if (thumb) seen = thumbFace(seen, f, within / halfMin, toggle);
+  if (thumb) seen = thumbFace(seen, f.n, within / halfMin, toggle);
   if (toggle && within < 1.2 + uPixel) {
     // Sample the local backdrop separately from the transmitted image. A
     // pixel-integrated bevel keeps the tint stable at fractional positions.
@@ -893,23 +817,19 @@ vec4 composeWithLens(vec2 p) {
   }
 #endif
   if (tab) return vec4(seen * cover, cover) + result * (1.0 - cover);
-  seen = finish(seen, f.n, f.d);
-  float rim = rimCoverage(-f.d, uPixel * 0.9) / max(coverage(f.d), 1e-4);
 #ifndef GLASS_BAR
-  if (thumb) {
-    seen *= 1.0 - rim * mix(0.16, (toggle ? 0.4 : 0.07) * (1.0 - abs(f.n.y)), uOptics.x);
-  } else
+  if (thumb) return vec4(finishThumb(seen, f.n, f.d, toggle) * cover, cover) + result * (1.0 - cover);
 #endif
-  {
-    // Shade the curved shoulder, leaving the flat centre and its labels clear.
-    seen *= 1.0 - barEdge * lift * mix(0.05, 0.075, uOptics.x);
-    float shown = smoothstep(0.0, 0.35, lift);
-    float catchLight = 0.55 + 0.45 * abs(dot(f.n, uLight.xy));
-    float glint = clamp(rim * catchLight * shown, 0.0, 1.0);
-    seen += (1.0 - seen) * glint * (uOptics.x > 0.5 ? 0.22 : 0.45);
-    float inner = rimCoverage(-f.d - uPixel, uPixel * 0.9) / max(coverage(f.d), 1e-4);
-    seen *= 1.0 - inner * shown * (uOptics.x > 0.5 ? 0.23 : 0.15);
-  }
+  seen = finish(seen, f.n, f.d);
+  // Shade the curved shoulder, leaving the flat centre and its labels clear.
+  float rim = rimCoverage(-f.d, uPixel * 0.9) / max(coverage(f.d), 1e-4);
+  seen *= 1.0 - barEdge * lift * mix(0.05, 0.075, uOptics.x);
+  float shown = smoothstep(0.0, 0.35, lift);
+  float catchLight = 0.55 + 0.45 * abs(dot(f.n, uLight.xy));
+  float glint = clamp(rim * catchLight * shown, 0.0, 1.0);
+  seen += (1.0 - seen) * glint * (uOptics.x > 0.5 ? 0.22 : 0.45);
+  float inner = rimCoverage(-f.d - uPixel, uPixel * 0.9) / max(coverage(f.d), 1e-4);
+  seen *= 1.0 - inner * shown * (uOptics.x > 0.5 ? 0.23 : 0.15);
   return vec4(seen * cover, cover) + result * (1.0 - cover);
 }
 #endif

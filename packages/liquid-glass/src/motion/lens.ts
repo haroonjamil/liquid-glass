@@ -544,6 +544,7 @@ export function lensShapes(
     segment: RadiusSpec | null;
     restBar: Rect;
     selectionColor?: Rgba;
+    tabBar?: boolean;
   },
 ): Shape[] {
   // Numeric corners scale with the bar's growth so its shape is kept; capsules stay capsules.
@@ -559,7 +560,8 @@ export function lensShapes(
         );
   const shapes: Shape[] = [
     shape("body", frame.bar, barRadii, {
-      light: frame.barLight,
+      // The lifted tab catches light at the rim without whitening the whole track.
+      light: radius.tabBar ? 0 : frame.barLight,
       selectionColor: radius.selectionColor,
     }),
   ];
@@ -585,7 +587,7 @@ export function lensShapes(
         alpha: frame.lensAlpha,
         lift: frame.lift,
         magnify: frame.magnify,
-        tabLens: true,
+        selectionLens: radius.tabBar ? "tab" : "segment",
       }),
     );
   return shapes;

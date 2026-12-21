@@ -2840,7 +2840,6 @@ section.rows ul {
 
 .demo-tabbar-dock [data-lg-tabbar] {
   --lg-tab-gap: 0px;
-  font-family: system-ui, sans-serif;
   font-size: 9.5px;
   letter-spacing: normal;
 }

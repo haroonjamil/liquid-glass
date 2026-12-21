@@ -175,6 +175,7 @@ export function GlassSegmented({
         bar: radius,
         segment: segmentRadius ?? null,
         restBar: layout.bar,
+        tabBar,
         selectionColor: selectionColor.current,
       });
       const folded = fold?.current?.(shapes, layout.bar, slots.current, now, dt);

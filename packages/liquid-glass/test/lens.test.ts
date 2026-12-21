@@ -180,14 +180,17 @@ for (const count of [3, 4]) {
       width: pitch + 8,
       height: 50,
     }));
-    const radii = { bar: "capsule", segment: null, restBar: bar } as const;
+    const radii = { bar: "capsule", segment: null, restBar: bar, tabBar: true } as const;
     for (const [index, slot] of segments.entries()) {
       const machine = createLensMachine({ bar, segments, dpr: 5 }, 1, { profile: "tabBar" });
       machine.press(1, { x: centreOf(segments[1]), y: 29 }, 0);
       machine.move({ x: centreOf(slot), y: 29 });
       for (let i = 1; i <= hz; i++) machine.advance(1 / hz, (1000 * i) / hz);
       const held = machine.advance(0, 1000);
-      const lens = lensShapes(held, radii).find((s) => s.role === "lens")!;
+      const shapes = lensShapes(held, radii);
+      expect(shapes.find((s) => s.role === "body")?.light).toBe(0);
+      const lens = shapes.find((s) => s.role === "lens")!;
+      expect(lens.selectionLens).toBe("tab");
       const left = held.bar.x - lens.rect.x;
       const right = lens.rect.x + lens.rect.width - (held.bar.x + held.bar.width);
       // The captured icons scale with the pressed bar across all columns.
@@ -217,7 +220,7 @@ test("the segmented lens clears both edges without moving the bar or resizing it
   expect(held.magnify).toBeCloseTo(1.19);
   const radii = { bar: "capsule", segment: null, restBar: layout().bar } as const;
   const lens = lensShapes(held, radii).find((s) => s.role === "lens");
-  expect(lens).toMatchObject({ tabLens: true, rect: held.lens });
+  expect(lens).toMatchObject({ selectionLens: "segment", rect: held.lens });
   release();
   const rest = run(1);
   expect(rest.pill).toEqual(segment(0));

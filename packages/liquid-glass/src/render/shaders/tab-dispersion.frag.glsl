@@ -12,16 +12,17 @@ uniform vec4 uBox; // centre, half extents in local points
 uniform vec4 uRadii;
 uniform vec4 uSplits;
 uniform float uSmoothing;
-uniform vec4 uLensLight; // light axis, shine, sheen
+uniform vec2 uLight;
+uniform vec4 uLighting;
+uniform vec4 uOptics;
+uniform bool uSegment;
 uniform float uLift;
 uniform float uOpacity;
 uniform float uPixel;
 out vec4 outColor;
 
 #include "corners.glsl"
-
-const float LIP_OUTER = 0.47;
-const float LIP_INNER = 0.11;
+#include "lighting.glsl"
 
 vec3 readLayer(vec2 uv, vec2 background) {
   vec4 glass = textureLod(uBar, uv, 0.0);
@@ -40,8 +41,9 @@ void main() {
   vec2 n = vec2(0.0);
   float depth = -lens.edge;
   // Most of the bar is outside the lens even before rounding its corners.
-  if (depth > -LIP_OUTER - uPixel) depth = -cornerDistance(lens, 0.0, n);
-  float band = radius * 0.4;
+  if (depth > -HAIRLINE_WIDTH - uPixel) depth = -cornerDistance(lens, 0.0, n);
+  const float spectralDepth = 0.4;
+  float band = radius * spectralDepth;
   if (depth > 0.0 && depth < band) {
     // Over the rounded shoulder the spectrum follows the horizontal edge
     // farther around the curve. Keep the full sample span as the axis turns.
@@ -68,22 +70,27 @@ void main() {
       vec3 cool = readLayer(uv - k * stepUV, bg - k * stepBG);
       sum += vec3(k * warm.r, (3.0 - k) * (warm.g + cool.g), k * cool.b);
     }
-    float weight = (1.0 - depth / band) * smoothstep(0.0, uPixel, depth);
+    // Let more of the sampled spectrum through on the taller tab without
+    // adding saturation or changing the brightness of the transmitted image.
+    float falloff = depth / band;
+    if (!uSegment) falloff *= falloff;
+    float weight = (1.0 - falloff) * smoothstep(0.0, uPixel, depth);
     base.rgb = mix(base.rgb, base.a * sum / vec3(6.0, 9.0, 6.0), weight * uLift);
   }
-  if (depth > -LIP_OUTER - uPixel && depth < 4.5 + uPixel) {
-    float facing = abs(dot(n, uLensLight.xy));
-    float shine = facing * facing * facing;
-    // Filter both sides of the original 0.58 px lip independently so the
-    // outline keeps its weight as it moves across fractional pixels.
+  // Tabs keep the transmitted colours. Only the segment takes the thumb's face tint.
+  vec2 fade = uSegment ? vec2(0.24, 0.65) : vec2(0.16, spectralDepth);
+  if (depth > -HAIRLINE_WIDTH - uPixel && depth < radius * fade.y) {
     float face = coverage(-depth);
-    float lip = coverage(-depth - LIP_OUTER) - coverage(-depth + LIP_INNER);
-    float bevel = rimCoverage(depth, 1.44);
-    float shoulder = face * (1.0 - smoothstep(0.0, clamp(band, 0.01, 4.5), depth));
-    base.rgb *= 1.0 - 0.055 * uLift * (1.0 - shine) * shoulder;
-    float light = 0.18 * uLift * shine * (uLensLight.z * bevel + uLensLight.w * shoulder);
-    base.rgb += (base.a - base.rgb) * light;
-    base = mix(base, vec4(0.0, 0.0, 0.0, 1.0), 0.54 * uLift * lip);
+    float t = max(depth, 0.0) / max(radius, 1.0);
+    if (face > 0.0) {
+      vec3 seen = base.rgb / max(base.a, 1e-4);
+      vec3 lit = uSegment ? thumbFace(seen, n, t, false) : seen;
+      lit = finishThumb(lit, n, -depth, false);
+      float weight = face * uLift * (1.0 - smoothstep(fade.x, fade.y, t));
+      base.rgb = mix(base.rgb, base.a * lit, weight);
+    }
+    float edge = thumbHairline(p, n, -depth) * (1.0 - face) * uLift;
+    base = mix(base, vec4(0.0, 0.0, 0.0, 1.0), edge);
   }
   outColor = base * uOpacity;
 }
