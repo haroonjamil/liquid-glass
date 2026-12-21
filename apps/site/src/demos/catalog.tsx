@@ -235,6 +235,7 @@ export function SliderDemo({ values }: DemoProps) {
         value={level}
         onValueChange={setLevel}
         step={stepped ? 10 : 0}
+        weight={values.weight && values.weight !== "auto" ? Number(values.weight) : undefined}
         ticks={stepped}
         tint={tint}
         aria-label="Level"

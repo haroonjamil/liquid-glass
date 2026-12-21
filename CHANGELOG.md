@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added `weight` to `GlassSlider` and its demo to control how closely the thumb follows a drag.
 - Pressed buttons stay above their neighbors through release. Focus rings follow the glass.
   The button demo now shows how to merge nearby buttons with `GlassGroup`.
 - Removed page blur and dimming when hovering over the component sidebar.

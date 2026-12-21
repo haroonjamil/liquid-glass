@@ -872,6 +872,14 @@ export const API: Readonly<Record<ComponentId, readonly ApiTable[]>> = {
           description: "0 for continuous.",
         },
         {
+          name: "weight",
+          type: "number",
+          default: null,
+          required: false,
+          description:
+            "Drag weight from 0 (direct) to 2 (heaviest). 1 uses the standard spring. Omit for direct iOS touch and standard spring elsewhere.",
+        },
+        {
           name: "ticks",
           type: "boolean",
           default: "false",

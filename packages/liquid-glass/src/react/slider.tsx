@@ -37,6 +37,8 @@ export interface GlassSliderProps extends Omit<
   max?: number;
   /** Default: 1. 0 for continuous. */
   step?: number;
+  /** Drag weight from 0 (direct) to 2 (heaviest). 1 uses the standard spring. Omit for direct iOS touch and standard spring elsewhere. */
+  weight?: number;
   /** Show a dot at every step (with a `step` above 0 and at most 40 of them). Default: false. */
   ticks?: boolean;
   disabled?: boolean;
@@ -70,6 +72,7 @@ export function GlassSlider({
   min = 0,
   max = 100,
   step = 1,
+  weight,
   ticks = false,
   disabled = false,
   name,
@@ -278,7 +281,7 @@ export function GlassSlider({
     grab.current = { x, fraction: start, width: rtl ? -width : width };
     // A pointer press focuses the thumb without the keyboard's focus ring.
     thumb.focus({ preventScroll: true, focusVisible: false });
-    machine?.press(performance.now(), rtl, direct);
+    machine?.press(performance.now(), rtl, direct, weight);
     if (!onThumb) change(valueAt(along, rect.width, range));
     wake();
     return true;

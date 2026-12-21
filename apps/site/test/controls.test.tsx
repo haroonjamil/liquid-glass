@@ -171,6 +171,18 @@ test("the button preview and its copyable example use one glass group", () => {
   expect(button.code(values)).toContain('<GlassGroup material="clear"');
 });
 
+test("the slider preview and example keep drag weight independent of step", () => {
+  const slider = REGISTRY.find((entry) => entry.id === "slider")!;
+  const values = { weight: "0", step: "10", color: "#0088ff" };
+  mount(<slider.Demo values={values} backdrop="dark" />);
+  const node = document.querySelector<HTMLElement>("[data-lg-slider]")!;
+  expect(node.hasAttribute("weight")).toBe(false);
+  expect(node.querySelectorAll("[data-lg-slider-ticks] span")).toHaveLength(11);
+  expect(slider.code(values)).toContain("step={10} ticks weight={0}");
+  expect(slider.code({ ...values, weight: "1.5" })).toContain("weight={1.5}");
+  expect(slider.code({ ...values, weight: "auto" })).not.toContain("weight=");
+});
+
 test("arrow keys still navigate the library rail without a hover timer", () => {
   mount(<LibraryRail current="button" onNavigate={() => {}} />);
   const links = document.querySelectorAll<HTMLAnchorElement>(".lib-rail-list a");

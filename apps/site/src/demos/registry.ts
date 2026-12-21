@@ -287,12 +287,24 @@ export function App() {
           { value: "10", label: "10" },
         ],
       },
+      {
+        key: "weight",
+        label: "Weight",
+        options: [
+          { value: "auto", label: "Auto" },
+          { value: "0", label: "Direct" },
+          { value: "0.5", label: "Light" },
+          { value: "1", label: "Regular" },
+          { value: "1.5", label: "Heavy" },
+        ],
+      },
     ],
     color: "#0088ff",
     Demo: SliderDemo,
     code: (v) => {
       const extra = propsLine([
         v.step === "10" ? "step={10} ticks" : "step={0}",
+        v.weight && v.weight !== "auto" && `weight={${v.weight}}`,
         `tint="${v.color}"`,
       ]);
       return `<GlassSlider defaultValue={40}${extra} onValueChange={setValue} aria-label="Level" />`;

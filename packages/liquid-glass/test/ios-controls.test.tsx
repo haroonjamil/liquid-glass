@@ -812,6 +812,30 @@ test("a slider draws the lens across a fixed canvas and preserves focus and comm
   expect(c.pads.size).toBe(0);
 });
 
+test("a weighted touch drag commits immediately while the glass catches up", () => {
+  const commit = vi.fn();
+  const c = controls(<GlassSlider weight={1.5} onValueCommit={commit} />, true, false);
+  const slider = get("[data-lg-slider]");
+  const pad = c.pads.get(slider)!;
+  Object.defineProperty(slider, "offsetWidth", { value: 237 });
+  slider.getBoundingClientRect = () => new DOMRect(0, 0, 237, 44);
+  get("[data-lg-slider-rail]").getBoundingClientRect = () => new DOMRect(18.5, 0, 200, 44);
+  act(() => {
+    pad.down({ x: 118.5, y: 22 });
+    pad.move({ x: 168.5, y: 22 });
+  });
+  for (let i = 0; i < 12; i++) c.tick();
+  const lens = c.shapes.get(get("[data-lg-thumb-stage]"))!.at(0)!.rect;
+  expect(lens.x + lens.width / 2).toBeLessThan(118.5);
+  expect(get("[role=slider]").getAttribute("aria-valuenow")).toBe("75");
+  act(() => pad.up(true));
+  expect(commit).toHaveBeenCalledExactlyOnceWith(75);
+  c.settle();
+  c.settle();
+  expect(get("[role=slider]").style.transform).toContain("150px");
+  c.unmount();
+});
+
 test("RTL reverses thumb travel, with the original CSS fill easing at both ends", () => {
   const c = controls(<GlassSlider dir="rtl" defaultValue={75} />);
   expect(get("[role=slider]").style.transform).toContain("-150px");

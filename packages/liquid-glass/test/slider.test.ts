@@ -19,6 +19,30 @@ function sliderAt(hz: number) {
 }
 
 for (const hz of [60, 120]) {
+  test(`drag weight controls follow speed and settles at the same value at ${hz} Hz`, () => {
+    const sample = (weight?: number, touch = false) => {
+      const machine = createSliderMachine();
+      const dt = 1 / hz;
+      let now = 0;
+      machine.advance(dt, now, 0);
+      machine.press(now, false, touch, weight);
+      const tick = () => machine.advance(dt, (now += dt * 1000), 100);
+      for (let i = 1; i < hz / 10; i++) tick();
+      const position = tick().position;
+      machine.release(now);
+      for (let i = 0; i < hz * 3; i++) tick();
+      expect(tick()).toMatchObject({ position: 100, moving: false });
+      return position;
+    };
+    expect(sample(0)).toBe(100);
+    expect(sample(0.5)).toBeGreaterThan(sample(1));
+    expect(sample(1)).toBe(sample());
+    expect(sample(1.5, true)).toBeLessThan(sample(1));
+    expect(sample(1.5, true)).toBe(sample(1.5));
+    expect(sample(3)).toBe(sample(2));
+    expect(sample(NaN, true)).toBe(100);
+  });
+
   test(`native touch pins slider travel to each sample through a reversal at ${hz} Hz`, () => {
     const slider = createSliderMachine();
     const dt = 1 / hz;
@@ -151,7 +175,7 @@ test("the ends resist a pull and spring back even if the lift is interrupted", (
 test("reduced motion gives immediate feedback without lag, stretch or overscroll", () => {
   const slider = createSliderMachine({ reducedMotion: () => true });
   slider.advance(0, 0, 0);
-  slider.press(0);
+  slider.press(0, false, false, 2);
   expect(slider.advance(0, 0, 240, 100)).toEqual({
     position: 240,
     lensOffset: 0,

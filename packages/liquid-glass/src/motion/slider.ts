@@ -6,6 +6,7 @@
 import { clamp } from "../core/geometry";
 import { rubberBand } from "../core/rubber-band";
 import { createSpring, springSet, springTo, stepRate, stepSpring } from "../core/spring";
+import type { SpringParams } from "../core/spring";
 import { createDeform, deformMoving, stepDeform } from "./deform";
 import { slider, tunedHz } from "./constants";
 import { createLift, liftMoving, liftPress, liftRelease, stepLift } from "./lift";
@@ -22,7 +23,7 @@ export interface SliderFrame extends ThumbFrame {
 }
 
 export interface SliderMachine {
-  press(now: number, rtl?: boolean, direct?: boolean): void;
+  press(now: number, rtl?: boolean, direct?: boolean, weight?: number): void;
   release(now: number): void;
   /** Both the snapped position and the optional excess beyond an end are in px. */
   advance(dt: number, now: number, position: number, excess?: number): SliderFrame;
@@ -42,6 +43,7 @@ export function createSliderMachine(
   let direction = 1;
   let pressed = false;
   let direct = false;
+  let follow: SpringParams = slider.follow;
   let initialized = false;
   let liftAt = 0;
 
@@ -49,9 +51,22 @@ export function createSliderMachine(
     get pressed() {
       return pressed;
     },
-    press(now, rtl = false, followTouch = false) {
+    press(now, rtl = false, followTouch = false, weight) {
       if (pressed) return;
-      direct = followTouch;
+      // Pick the response once per drag so a prop change can't interrupt a gesture.
+      // Keep the standard velocity signal for deformation even in direct mode.
+      const factor =
+        weight !== undefined && Number.isFinite(weight) ? clamp(weight, 0, 2) : followTouch ? 0 : 1;
+      if (direct && factor > 0) springSet(travel, travel.target);
+      direct = factor === 0;
+      follow =
+        direct || factor === 1
+          ? slider.follow
+          : {
+              ...slider.follow,
+              // Keep sub-frame responses numerically stable near zero.
+              response: Math.max(0.001, slider.follow.response * factor),
+            };
       pressed = true;
       direction = rtl ? -1 : 1;
       liftAt = now;
@@ -85,7 +100,7 @@ export function createSliderMachine(
       // Let the glass finish ringing after travel has reached its destination.
       if (!initialized || reduced || (!pressed && !travel.active && !liftMoving(lift))) {
         springSet(travel, position);
-      } else if (position !== travel.target) springTo(travel, position, slider.follow);
+      } else if (position !== travel.target) springTo(travel, position, follow);
       initialized = true;
       if (reduced || progress === 0) {
         stepSpring(travel, dt);
@@ -126,7 +141,7 @@ export function createSliderMachine(
       );
       return {
         progress,
-        // A live touch positions the lens immediately. Keep the follower for
+        // Direct input positions the lens immediately. Keep the follower for
         // deformation only, including its release tail, so there is no snap back.
         position: direct ? position : travel.value,
         lensOffset: offset * progress,

@@ -152,10 +152,11 @@ export function Root({ children }: { children: React.ReactNode }) {
   },
   slider: {
     importLine: 'import { GlassSlider } from "@moerat/liquid-glass/react";',
-    noteTitle: "Choosing a step size",
+    noteTitle: "Step size and drag weight",
     noteParagraphs: [
       "Try changing Step from Continuous to 10. Now the slider snaps to multiples of 10, so one step takes the volume from 40 to 50. Add `ticks` to mark each stop on the track.",
       "For finer control, use `step={0}`. Drag quickly to see the thumb stretch into a lens, then pull past either end to feel it spring back.",
+      "Weight controls how closely the thumb follows your drag. Auto follows touch directly on iOS and uses the regular spring elsewhere. Try `weight={0}` for direct movement or `weight={1.5}` for a heavier feel. The value updates immediately either way.",
       "You can style the empty and filled parts of the track separately with `--lg-slider-track` and `--lg-slider-fill`.",
     ],
     exampleFile: "VolumeSlider.tsx",
