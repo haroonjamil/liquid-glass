@@ -1,12 +1,23 @@
-# Liquid Glass
+<a href="https://moerat.dev/liquid-glass">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset=".github/assets/overview.webp">
+    <img src=".github/assets/launch.webp" width="100%" alt="Try Liquid Glass controls over photos of dunes, forests and the coast">
+  </picture>
+</a>
 
-Liquid Glass components for React and the web. Glass bends, frosts and catches light from the page
-behind it, and it stretches and springs when you press or drag it.
+# Liquid Glass
 
 [![npm](https://img.shields.io/npm/v/@moerat/liquid-glass)](https://www.npmjs.com/package/@moerat/liquid-glass)
 [![license](https://img.shields.io/npm/l/@moerat/liquid-glass)](LICENSE)
 
-![A glass panel with a switch, a slider and a segmented control over a photo of sand dunes](.github/assets/overview.webp)
+Liquid Glass recreates the look and feel of iOS controls on the web. Use the React
+components or add glass to your own HTML with the JavaScript API.
+
+In the [tab bar demo](https://moerat.dev/liquid-glass/tab-bar), drag the selected tab
+slowly across the others. Watch the letters bend as the glass passes over them. Pull past
+the last tab and the whole bar stretches, then springs back when you let go.
+
+[Browse the demos](https://moerat.dev/liquid-glass) · [API reference](packages/liquid-glass/README.md) · [Changelog](CHANGELOG.md)
 
 ## Install
 
@@ -14,11 +25,15 @@ behind it, and it stretches and springs when you press or drag it.
 npm install @moerat/liquid-glass
 ```
 
-The components need React 19. The core also works without React.
+The components need React 19 or later. They come with their own styles, and you don't need
+to change your bundler settings. If you're working without React, start with
+[`createGlassScene`](packages/liquid-glass/README.md#vanilla).
 
-## Use it
+## Add a glass button
 
-Wrap your app in a `GlassScene`. Glass refracts whatever is inside the scene.
+Put the button and the content behind it in the same `GlassScene`. For a photo editor,
+that means wrapping the photo along with the toolbar. If you wrap just the toolbar,
+the glass can't see the photo.
 
 ```tsx
 import { GlassButton, GlassScene, GlassSurface } from "@moerat/liquid-glass/react";
@@ -35,33 +50,53 @@ export function App() {
 }
 ```
 
-There is nothing to configure in your bundler, and the styles come with the components. The
-[full documentation](packages/liquid-glass/README.md) covers every component, styling property and
-option, plus use without React.
+`GlassSurface` gives the Save button a floating, pill-shaped background. By default,
+the glass softens what's behind it. To keep the details sharp up to the curved edge,
+add `material="clear"` to the surface. [Compare both materials over a photo](https://moerat.dev/liquid-glass/materials).
 
 ## Components
 
-|                                                                                                                        |                                                                                                              |
-| ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| ![A tab bar whose selected tab is magnified by a glass lens while dragged](.github/assets/tab-bar.webp)<br>**Tab bar** | ![A slider whose thumb has turned into a clear lens while dragged](.github/assets/slider.webp)<br>**Slider** |
-| ![A glass dialog with Cancel and OK buttons over a colorful backdrop](.github/assets/dialog.webp)<br>**Dialog**        | ![An open glass select listing fruits and vegetables](.github/assets/select.webp)<br>**Select**              |
+Open a demo to play with the controls. Switch to **Code** to copy the example with your settings.
 
-- **Foundations:** `GlassScene`, `GlassSurface`, `GlassGroup`, `GlassMorph`, `GlassHighlight`
-- **Controls:** `GlassButton`, `GlassSwitch`, `GlassSlider`, `GlassSegmented`, `GlassPageControl`, `GlassColorPicker`
-- **Bars:** `GlassToolbar`, `GlassTabBar`
-- **Overlays:** `GlassMenu`, `GlassContextMenu`, `GlassSelect`, `GlassDialog`, `GlassActionSheet`, `GlassPopover`, `GlassCallout`
-- **Fields:** `GlassSearchField`, `GlassComposer`, `GlassNotice`
+<table>
+  <tr>
+    <td width="50%"><a href="https://moerat.dev/liquid-glass/tab-bar"><img src=".github/assets/tab-bar.webp" alt="A lens magnifies the selected tab"><br>Tab bar</a></td>
+    <td width="50%"><a href="https://moerat.dev/liquid-glass/slider"><img src=".github/assets/slider.webp" alt="The slider thumb turns into a clear lens as you drag"><br>Slider</a></td>
+  </tr>
+  <tr>
+    <td><a href="https://moerat.dev/liquid-glass/dialog"><img src=".github/assets/dialog.webp" alt="A glass dialog with Cancel and OK buttons"><br>Dialog</a></td>
+    <td><a href="https://moerat.dev/liquid-glass/select"><img src=".github/assets/select.webp" alt="An open menu of fruits and vegetables"><br>Select</a></td>
+  </tr>
+</table>
+
+<details>
+<summary>Components by category</summary>
+
+| Group       | Components                                                                                                        |
+| ----------- | ----------------------------------------------------------------------------------------------------------------- |
+| Foundations | `GlassScene`, `GlassSurface`, `GlassGroup`, `GlassMorph`, `GlassHighlight`                                        |
+| Controls    | `GlassButton`, `GlassSwitch`, `GlassSlider`, `GlassSegmented`, `GlassPageControl`, `GlassColorPicker`             |
+| Bars        | `GlassToolbar`, `GlassTabBar`                                                                                     |
+| Overlays    | `GlassMenu`, `GlassContextMenu`, `GlassSelect`, `GlassDialog`, `GlassActionSheet`, `GlassPopover`, `GlassCallout` |
+| Fields      | `GlassSearchField`, `GlassComposer`, `GlassNotice`                                                                |
+
+</details>
 
 ## How it works
 
-The library copies the page behind the glass into a WebGL2 renderer running in a worker, then draws
-every glass surface there. It doesn't use `backdrop-filter` or SVG filters, so the glass isn't
-tied to one browser's support for them. Your text, buttons and inputs stay real HTML, so keyboards
-and screen readers work as usual. Motion respects the reduced motion setting.
+When you drag a slider across a photo, the thumb acts like a tiny lens. To draw it,
+`GlassScene` sends a description of the page to a web worker. The worker uses WebGL2 to
+redraw the photo and bend it around the edges of the thumb. The same renderer handles
+frost and reflections without relying on `backdrop-filter` or SVG filters.
 
-## Development
+Your text, buttons and inputs stay in the DOM, so keyboard navigation and screen readers
+still work. If someone prefers reduced motion, the controls skip the spring and stretch.
+Browsers that [can't run the renderer](packages/liquid-glass/README.md#browser-support)
+show a translucent CSS background instead.
 
-You need [Bun](https://bun.sh).
+## Run the demos locally
+
+From the root of the repo, run `bun install` and `bun run dev` with [Bun](https://bun.sh).
 
 ```sh
 bun install
@@ -71,14 +106,10 @@ bun run check  # format, lint and types
 bun run build  # library and site
 ```
 
-| Folder                                           | Contents                                   |
-| ------------------------------------------------ | ------------------------------------------ |
-| [`packages/liquid-glass`](packages/liquid-glass) | The library published to npm               |
-| [`apps/site`](apps/site)                         | The site with the component docs and demos |
-
-Changes are listed in the [changelog](CHANGELOG.md).
+The demos and docs live in [`apps/site`](apps/site). If you want to see how a control
+works, you'll find its source in [`packages/liquid-glass`](packages/liquid-glass).
 
 ## Credits
 
-Built on the renderer from [Glass HQ's Liquid Glass](https://github.com/Glass-HQ/liquid-glass).
-Released under the [MIT license](LICENSE).
+Liquid Glass builds on the renderer from [Glass HQ's Liquid Glass](https://github.com/Glass-HQ/liquid-glass)
+and is released under the [MIT license](LICENSE).
