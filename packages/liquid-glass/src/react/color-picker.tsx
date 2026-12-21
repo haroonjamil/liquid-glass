@@ -5,11 +5,13 @@ import { rubberBand } from "../core/rubber-band";
 import type { Appearance } from "../protocol";
 import {
   capturePointer,
+  glideStyle,
   prefersReducedMotion,
+  useDragPad,
   useGlassEngine,
+  useGlassScene,
   useGlassSurface,
   useIsomorphicLayoutEffect,
-  useMergedRef,
   useSurfaceMotion,
 } from "./hooks";
 
@@ -184,6 +186,7 @@ export function GlassColorPicker({
   ...props
 }: GlassColorPickerProps) {
   const engine = useGlassEngine();
+  const scene = useGlassScene();
   // Hue and saturation survive a black or gray color, which has neither.
   const [hsv, setHsv] = useState<Hsv>(
     () => hexToHsv(value ?? defaultValue) ?? { h: 211, s: 1, v: 1 },
@@ -204,7 +207,11 @@ export function GlassColorPicker({
   const [image, setImage] = useState<string>();
 
   // The glass: the wheel's overlay is a surface with no body, only the lens over the knob.
-  const { ref: surfaceRef, surface } = useGlassSurface({
+  const {
+    ref: surfaceRef,
+    surface,
+    element,
+  } = useGlassSurface({
     body: false,
     material: "clear",
     appearance,
@@ -218,8 +225,6 @@ export function GlassColorPicker({
     bleed: undefined,
     floating: undefined,
   });
-  const overlay = useRef<HTMLDivElement | null>(null);
-  const mergedRef = useMergedRef<HTMLDivElement>(overlay, surfaceRef);
 
   useEffect(() => {
     let live = true;
@@ -257,13 +262,18 @@ export function GlassColorPicker({
       const moving = stepSpring(edge, dt) || lifting;
       const p = Math.max(0, state.value);
       const shown = Math.min(1, p);
-      if (knob.current) knob.current.style.opacity = String(1 - Math.min(1, shown * 3));
-      if (point.current)
-        point.current.style.opacity = String(Math.min(1, Math.max(0, shown * 2 - 1)));
-      if (p < 0.004 || !engine) return { shapes: [], moving };
       const radians = (latest.current.h * Math.PI) / 180;
       const cx = size / 2 + Math.cos(radians) * latest.current.s * (size / 2);
       const cy = size / 2 + Math.sin(radians) * latest.current.s * (size / 2);
+      const transform = scene?.controllers ? `translate3d(${cx}px,${cy}px,0)` : undefined;
+      if (knob.current)
+        glideStyle(scene, knob.current, { transform, opacity: String(1 - Math.min(1, shown * 3)) });
+      if (point.current)
+        glideStyle(scene, point.current, {
+          transform,
+          opacity: String(Math.min(1, Math.max(0, shown * 2 - 1))),
+        });
+      if (p < 0.004 || !engine) return { shapes: [], moving };
       const d = KNOB + (LENS - KNOB) * p;
       // The sampled color remains at the rim. Only the glass yields past it.
       const distance = pull.current.value * shown;
@@ -312,20 +322,46 @@ export function GlassColorPicker({
     if (hex !== before) onValueChange?.(hex);
   };
   const commit = () => onValueCommit?.(hsvToHex(latest.current));
-  const pick = (event: PointerEvent<HTMLElement>) => {
-    const box = event.currentTarget.getBoundingClientRect();
-    const dx = event.clientX - (box.left + box.width / 2);
-    const dy = event.clientY - (box.top + box.height / 2);
-    if (!box.width) return;
-    const beyond = Math.max(0, Math.hypot(dx, dy) / box.width - 0.5) * size;
+  const pick = ({ x, y }: { x: number; y: number }) => {
+    if (disabled || size <= 0) return;
+    const dx = x - size / 2;
+    const dy = y - size / 2;
+    const beyond = Math.max(0, Math.hypot(dx, dy) - size / 2);
     springTo(pull.current, rubberBand(beyond, PULL_LIMIT), RISE);
     wake();
     change({
       h: wrap((Math.atan2(dy, dx) * 180) / Math.PI),
-      s: clamp01(Math.hypot(dx, dy) / (box.width / 2)),
+      s: clamp01(Math.hypot(dx, dy) / (size / 2)),
       v: 1,
     });
   };
+  const pickPointer = (event: PointerEvent<HTMLElement>) => {
+    const box = event.currentTarget.getBoundingClientRect();
+    if (!box.width) return;
+    pick({
+      x: ((event.clientX - box.left) * size) / box.width,
+      y: ((event.clientY - box.top) * size) / box.width,
+    });
+  };
+  const padded = useDragPad(
+    scene,
+    element,
+    {
+      down(at) {
+        if (disabled || pointer.current !== null || !element) return false;
+        element.focus({ preventScroll: true, focusVisible: false });
+        setPressed("touch");
+        pick(at);
+        return true;
+      },
+      move: pick,
+      up(accepted) {
+        setPressed(null);
+        if (accepted) commit();
+      },
+    },
+    !disabled,
+  );
   const release = (event: PointerEvent<HTMLElement>) => {
     if (pointer.current !== event.pointerId) return;
     pointer.current = null;
@@ -354,10 +390,12 @@ export function GlassColorPicker({
   };
 
   const radians = (hsv.h * Math.PI) / 180;
-  const at: CSSProperties = {
-    left: `${50 + Math.cos(radians) * hsv.s * 50}%`,
-    top: `${50 + Math.sin(radians) * hsv.s * 50}%`,
-  };
+  const at: CSSProperties = scene?.controllers
+    ? { left: 0, top: 0 }
+    : {
+        left: `${50 + Math.cos(radians) * hsv.s * 50}%`,
+        top: `${50 + Math.sin(radians) * hsv.s * 50}%`,
+      };
   const wheelBackground = useMemo<CSSProperties>(
     () => (image ? { backgroundImage: `url("${image}")`, backgroundSize: "100% 100%" } : {}),
     [image],
@@ -375,7 +413,7 @@ export function GlassColorPicker({
     >
       <div data-lg-color-wheel-colors="" aria-hidden="true" style={wheelBackground} />
       <div
-        ref={mergedRef}
+        ref={surfaceRef}
         data-lg-color-wheel=""
         role="slider"
         tabIndex={disabled ? -1 : 0}
@@ -388,16 +426,17 @@ export function GlassColorPicker({
         aria-disabled={disabled || undefined}
         onPointerDown={(event) => {
           if (disabled || event.button !== 0 || pointer.current !== null) return;
+          if (padded && event.pointerType === "touch") return;
           pointer.current = event.pointerId;
           event.preventDefault();
           // Focused for the keys, without the keyboard's focus ring.
           event.currentTarget.focus({ preventScroll: true, focusVisible: false });
           capturePointer(event.currentTarget, event.pointerId);
           setPressed(event.pointerType === "touch" ? "touch" : "pointer");
-          pick(event);
+          pickPointer(event);
         }}
         onPointerMove={(event) => {
-          if (!disabled && pointer.current === event.pointerId) pick(event);
+          if (!disabled && pointer.current === event.pointerId) pickPointer(event);
         }}
         onPointerUp={release}
         onPointerCancel={release}

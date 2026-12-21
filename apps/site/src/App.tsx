@@ -41,9 +41,6 @@ const VIEW_IN_MS = 520;
 // Component swaps inside the library: frequent, so one short move and no stagger.
 const CONTENT_OUT_MS = 90;
 const CONTENT_IN_MS = 240;
-// The rail blurs the page only once the pointer settles on it, not as it passes over.
-const ENGAGE_DELAY_MS = 90;
-
 const ORDER = new Map(REGISTRY.map((entry, index) => [entry.id, index]));
 
 function titleOf(view: View): string {
@@ -85,9 +82,6 @@ export function App() {
   const [headerSwaps, setHeaderSwaps] = useState(false);
   const [backdrop, setBackdropState] = useState<Backdrop>(readBackdrop);
   const [photo, setPhotoState] = useState<PhotoId>(readPhoto);
-  const [hot, setHotState] = useState<ComponentId | null>(null);
-  const hotRef = useRef<ComponentId | null>(null);
-  const engageTimer = useRef<number | null>(null);
   const [playground, setPlayground] = useState<Partial<Record<ComponentId, Values>>>({});
   const swapTimer = useRef<number | null>(null);
 
@@ -110,29 +104,7 @@ export function App() {
   useEffect(() => {
     return () => {
       if (swapTimer.current !== null) window.clearTimeout(swapTimer.current);
-      if (engageTimer.current !== null) window.clearTimeout(engageTimer.current);
     };
-  }, []);
-
-  // Engaging waits for the pointer to settle; moving between items while engaged and leaving
-  // the rail are immediate.
-  const setHot = useCallback((id: ComponentId | null) => {
-    if (engageTimer.current !== null) {
-      window.clearTimeout(engageTimer.current);
-      engageTimer.current = null;
-    }
-    const commit = (next: ComponentId | null) => {
-      hotRef.current = next;
-      setHotState(next);
-    };
-    if (id === null || hotRef.current !== null) {
-      commit(id);
-      return;
-    }
-    engageTimer.current = window.setTimeout(() => {
-      engageTimer.current = null;
-      commit(id);
-    }, ENGAGE_DELAY_MS);
   }, []);
 
   const commitTransition = useCallback(
@@ -154,7 +126,6 @@ export function App() {
         setShownView(next);
         setViewPhase("idle");
         setContentPhase("idle");
-        if (next.kind !== "liquid-glass") setHot(null);
         window.scrollTo(0, 0);
         return;
       }
@@ -179,7 +150,6 @@ export function App() {
       setHeaderSwaps((shownView.kind === "liquid-glass") !== (next.kind === "liquid-glass"));
       setViewPhase("out");
       swapTimer.current = window.setTimeout(() => {
-        if (next.kind !== "liquid-glass") setHot(null);
         setShownView(next);
         window.scrollTo(0, 0);
         setViewPhase("in");
@@ -189,7 +159,7 @@ export function App() {
         }, VIEW_IN_MS);
       }, VIEW_OUT_MS);
     },
-    [setHot, shownView.kind, targetView],
+    [shownView.kind, targetView],
   );
 
   useEffect(() => {
@@ -268,12 +238,11 @@ export function App() {
     [currentEntry],
   );
 
-  const engaged = shownView.kind === "liquid-glass" && hot !== null;
   const viewClass =
     viewPhase === "out" ? "view-exit" : viewPhase === "in" ? "view-enter" : undefined;
 
   return (
-    <div className="site" data-engaged={engaged ? "" : undefined}>
+    <div className="site">
       {shownView.kind !== "liquid-glass" && (
         <SiteHeader
           view={targetView}
@@ -299,8 +268,6 @@ export function App() {
           <LibraryRail
             className={viewClass}
             current={targetView.kind === "liquid-glass" ? targetView.id : currentEntry.id}
-            hot={hot}
-            onHot={setHot}
             onNavigate={navigate}
           />
           <div className={`lib-main-slot ${viewClass ?? ""}`.trim()}>

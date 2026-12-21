@@ -74,8 +74,12 @@ const MARGIN = 64;
 const CANVAS_STEP = 128;
 /** Frames of history the GL canvas is sized for when it shrinks. */
 const SHRINK_AFTER_FRAMES = 60;
+// WebKit snapshots the whole shared buffer even for a small moving lens.
+// Retire a panel-sized buffer after a sustained run of much smaller draws.
+const IOS_SHRINK_AFTER_FRAMES = 12;
 
 export interface Timings {
+  redrawn?: number[];
   underlay: number;
   frost: number;
   glass: number;
@@ -685,6 +689,7 @@ export class Renderer {
       drawn.push(plan);
     }
     timings.surfaces = drawn.length;
+    if (frame.trace) timings.redrawn = drawn.map((plan) => plan.surface.id);
     // Nothing on screen changed: no GL work, no snapshot of the GL canvas, no placeholder commits.
     if (!drawn.length) {
       this.sweep(gpu);
@@ -1431,7 +1436,7 @@ export class Renderer {
    * Where each dirty surface is drawn in the GL canvas, sized for this frame. The whole canvas is
    * snapshot every frame (transferToImageBitmap), which costs in proportion to its area in some
    * engines (Gecko reads it back), so it is kept close to what the dirty surfaces need: it grows
-   * at once, and shrinks once it is more than twice what the last second needed. Resizing
+   * at once, and shrinks after a run of smaller frames. Resizing
    * reallocates the drawing buffer, so it is not done every frame. Empty when they don't fit
    * even the largest canvas: the caller then packs as it goes and copies when full.
    */
@@ -1475,13 +1480,23 @@ export class Renderer {
     this.recentCount = Math.min(this.recentCount + 1, SHRINK_AFTER_FRAMES);
     let keepWidth = 0;
     let keepHeight = 0;
-    for (let index = 0; index < this.recentCount; index += 1) {
+    const areaNow = this.canvas.width * this.canvas.height;
+    let oversized = false;
+    for (let age = 1; age <= this.recentCount; age += 1) {
+      const index = (this.recentNext + SHRINK_AFTER_FRAMES - age) % SHRINK_AFTER_FRAMES;
       keepWidth = Math.max(keepWidth, this.recentWidths[index] ?? 0);
       keepHeight = Math.max(keepHeight, this.recentHeights[index] ?? 0);
+      if (
+        this.desynchronized &&
+        age === IOS_SHRINK_AFTER_FRAMES &&
+        areaNow > 4 * keepWidth * keepHeight
+      ) {
+        this.recentCount = age;
+        oversized = true;
+        break;
+      }
     }
-    const oversized =
-      this.recentCount >= SHRINK_AFTER_FRAMES &&
-      this.canvas.width * this.canvas.height > 2 * keepWidth * keepHeight;
+    oversized ||= this.recentCount >= SHRINK_AFTER_FRAMES && areaNow > 2 * keepWidth * keepHeight;
     if (!oversized && pack(this.canvas.width, this.canvas.height)) return spots;
     this.canvas.width = Math.max(width, keepWidth);
     this.canvas.height = Math.max(height, keepHeight);

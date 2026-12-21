@@ -2,6 +2,7 @@ import { useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { createSpring, springSet, springTo, stepSpring } from "../core/spring";
 import { createMorph, type Morph } from "../motion/menu";
+import { internalScroll } from "../scene/styles";
 import { animatePanelMorph, resetTrigger, type PanelGeometry } from "./panel-morph";
 import { useCalloutSurface, type GlassCalloutProps } from "./callout";
 import {
@@ -14,6 +15,7 @@ import {
 } from "./dialog";
 import {
   GroupContext,
+  glideStyle,
   PopoverPortals,
   prefersReducedMotion,
   runMotion,
@@ -23,7 +25,7 @@ import {
   useMergedRef,
 } from "./hooks";
 import { placePanel } from "./menu";
-import { useGlassTransition } from "./transition";
+import { usePanelTransition } from "./panel-transition";
 
 export const GlassPopover = GlassDialog;
 export const GlassPopoverTrigger = GlassDialogTrigger;
@@ -117,7 +119,6 @@ function Panel({
     adaptive,
     ref: useMergedRef(panel, ref),
   });
-  const origin = useRef({ x: 0.16, y: 0.16, dx: 0, dy: 0 });
   const [portals] = useState(() => new Set<HTMLElement>());
   const [position] = useState(() => ({ x: createSpring(), y: createSpring() }));
   const inside = useRef(new WeakSet<Event>());
@@ -132,31 +133,63 @@ function Panel({
     const body = content?.firstElementChild;
     if (!source || !node || !content || !(body instanceof HTMLElement)) return;
     setAnchor(source);
-    if (replaceTrigger) {
+    if (morphing) {
       source.setAttribute("data-lg-hidden", "");
       source.setAttribute("data-lg-popover-source", "");
     }
     const { x, y } = position;
     let lastX = x.value,
       lastY = y.value;
+    const shifted = new Map<HTMLElement, { x: number; y: number }>();
+    // Keep the final layout in left/top. Only the spring's remaining distance
+    // travels on the compositor, independently of the opening scale.
+    const move = (el: HTMLElement, left: number, top: number, tx: number, ty: number) => {
+      const baseX = left - tx,
+        baseY = top - ty;
+      if (el.style.left !== baseX + "px") el.style.left = baseX + "px";
+      if (el.style.top !== baseY + "px") el.style.top = baseY + "px";
+      if (scene?.controllers && (tx || ty || shifted.has(el))) {
+        scene.glide(el, { translate: tx || ty ? `${tx}px ${ty}px` : "" });
+        if (tx || ty) shifted.set(el, { x: tx, y: ty });
+        else shifted.delete(el);
+      }
+    };
     const paint = () => {
       const dx = x.value - lastX;
       const dy = y.value - lastY;
-      if (!dx && !dy && node.style.left !== "") return;
+      const tx = scene?.controllers && x.active ? x.value - x.target : 0;
+      const ty = scene?.controllers && y.active ? y.value - y.target : 0;
+      if (!dx && !dy && node.style.left !== "" && !shifted.has(node)) return;
       lastX = x.value;
       lastY = y.value;
-      node.style.left = x.value + "px";
-      node.style.top = y.value + "px";
+      move(node, x.value, y.value, tx, ty);
       // Move the entire returning menu, including its glass and proxied face.
       // Re-placing it would jump to the newly selected row during dismissal.
       for (const portal of portals) {
-        portal.style.left = parseFloat(portal.style.left) + dx + "px";
-        portal.style.top = parseFloat(portal.style.top) + dy + "px";
+        const previous = shifted.get(portal);
+        move(
+          portal,
+          parseFloat(portal.style.left) + (previous?.x ?? 0) + dx,
+          parseFloat(portal.style.top) + (previous?.y ?? 0) + dy,
+          tx,
+          ty,
+        );
       }
     };
     let initial = true;
-    const layout = () => {
+    let anchorBox: DOMRect | undefined;
+    const layout = (trackMovement = false) => {
       const r = source.getBoundingClientRect();
+      if (
+        trackMovement &&
+        anchorBox &&
+        r.left === anchorBox.left &&
+        r.top === anchorBox.top &&
+        r.width === anchorBox.width &&
+        r.height === anchorBox.height
+      )
+        return;
+      anchorBox = r;
       if (r.bottom < 0 || r.right < 0 || r.top > window.innerHeight || r.left > window.innerWidth) {
         node.style.visibility = "hidden";
         return;
@@ -199,17 +232,12 @@ function Panel({
       const top = Math.round(next.top);
       const ax = r.left + r.width / 2 - left;
       const ay = r.top + r.height / 2 - top;
-      const sx = r.width / (size.width || 1);
-      const sy = r.height / (next.maxHeight || 1);
-      origin.current = replaceTrigger
-        ? { x: sx, y: sy, dx: (ax - size.width / 2) * sx, dy: (ay - next.maxHeight / 2) * sy }
-        : { x: 0.16, y: 0.16, dx: 0, dy: 0 };
       geometry.current = {
         panel: { x: 0, y: 0, width: size.width, height: next.maxHeight },
         button: { x: r.left - left, y: r.top - top, width: r.width, height: r.height },
         side: next.side,
       };
-      node.style.transformOrigin = `${ax}px ${ay}px`;
+      node.style.transformOrigin = replaceTrigger && !morphing ? "0px 0px" : `${ax}px ${ay}px`;
       // Spring between explicit placements, but follow scrolling and resizing
       // directly. Keep the current velocity if another choice interrupts a move.
       const animate = initial && node.style.left !== "" && !prefersReducedMotion();
@@ -249,24 +277,35 @@ function Panel({
     // Track movement caused by layout or animation even when the trigger keeps its size.
     const stop = scene?.animate(
       () => {
-        if (scene.layoutChanged) layout();
+        if (scene.layoutChanged) layout(true);
         return false;
       },
       { movesLayout: false },
     );
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(layout);
+    const refresh = () => layout();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(refresh);
     observer?.observe(source);
     observer?.observe(node);
     observer?.observe(body);
-    window.addEventListener("scroll", layout, true);
-    window.addEventListener("resize", layout);
+    const scroll = (event: Event) => {
+      if (internalScroll(event) || (event.target instanceof Node && node.contains(event.target)))
+        return;
+      layout();
+    };
+    window.addEventListener("scroll", scroll, true);
+    window.addEventListener("resize", refresh);
     return () => {
       stopMotion?.();
       stop?.();
+      for (const [el, shift] of shifted) {
+        el.style.left = parseFloat(el.style.left) + shift.x + "px";
+        el.style.top = parseFloat(el.style.top) + shift.y + "px";
+        scene?.glide(el, { translate: "" });
+      }
       observer?.disconnect();
-      window.removeEventListener("scroll", layout, true);
-      window.removeEventListener("resize", layout);
-      if (replaceTrigger) {
+      window.removeEventListener("scroll", scroll, true);
+      window.removeEventListener("resize", refresh);
+      if (morphing) {
         resetTrigger(source);
         source.removeAttribute("data-lg-popover-source");
         source.style.removeProperty("--_lg-source-opacity");
@@ -281,6 +320,7 @@ function Panel({
     offset,
     arrow,
     replaceTrigger,
+    morphing,
     maxHeight,
     width,
     position,
@@ -297,6 +337,8 @@ function Panel({
       if (morph.current) {
         surface?.setShapes([], "morph");
         morph.current = null;
+        glideStyle(scene, mask, null);
+        glideStyle(scene, scroll, null);
         mask.style.clipPath = "";
         scroll.style.transform = "";
         scroll.style.transformOrigin = "";
@@ -306,6 +348,7 @@ function Panel({
     }
     // Changing the mode on an already visible popover should only reposition it.
     const immediate = open && wasOpen.current && !morph.current;
+    glideStyle(scene, node, null);
     node.style.transform = "";
     node.style.opacity = "";
     return animatePanelMorph({
@@ -328,35 +371,16 @@ function Panel({
     });
   }, [open, shown, trigger, morphing, scene, surface, radius]);
 
-  useGlassTransition(
+  usePanelTransition({
+    enabled: shown && !morphing,
     open,
-    false,
-    (v) => {
-      const node = panel.current;
-      if (!node) return;
-      const scale = (start: number) => Math.max(0.01, start + (1 - start) * v);
-      node.style.transform =
-        v === 1
-          ? ""
-          : `translate(${origin.current.dx * (1 - v)}px,${origin.current.dy * (1 - v)}px) scale(${scale(origin.current.x)},${scale(origin.current.y)})`;
-      if (inner.current)
-        inner.current.style.opacity = String(Math.max(0, Math.min(1, (v - 0.3) * 2)));
-      const alpha = Math.min(1, Math.max(0, v * (replaceTrigger ? 5 : 2)));
-      node.style.opacity = String(alpha);
-      // Hand the glass back before the spring's invisible settling tail.
-      const source = trigger.current;
-      if (replaceTrigger && source) {
-        source.toggleAttribute("data-lg-hidden", alpha === 1);
-        source.style.setProperty("--_lg-source-opacity", String(1 - alpha));
-      }
-    },
-    {
-      enabled: !morphing,
-      onRest: () => {
-        if (!open) setShown(false);
-      },
-    },
-  );
+    panel,
+    inner,
+    trigger,
+    geometry,
+    replace: replaceTrigger,
+    onClosed: () => setShown(false),
+  });
 
   useIsomorphicLayoutEffect(() => {
     const node = panel.current;

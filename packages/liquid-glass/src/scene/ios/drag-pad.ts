@@ -83,6 +83,9 @@ export function createDragPad(
   container.setAttribute("data-lg-ignore", "");
   const scroller = document.createElement("div");
   scroller.className = padScrollerClass;
+  // Keep the 0..extent scroll range even inside RTL controls. Their machines
+  // already map the physical finger position to the logical direction.
+  scroller.dir = "ltr";
   const content = document.createElement("div");
   content.style.width = `${pad.extent}px`;
   content.style.height = `${pad.extent}px`;
@@ -176,6 +179,8 @@ export function createDragPad(
   const end = (commit: boolean) => {
     if (!on) return;
     on = false;
+    // A quick flick can end between two sampler ticks.
+    if (commit) read();
     handlers.up(commit);
     if (commit && handlers.coast) {
       // Keep reading while native momentum carries on; `idleSoon` ends it.

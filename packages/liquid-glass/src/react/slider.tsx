@@ -4,6 +4,7 @@ import type { Appearance, MaterialKind } from "../protocol";
 // Pure value math with no imports: the thumb and fill are placed before the engine loads.
 import { snapValue, valueAt, valueFraction } from "../motion/range";
 import type { SliderRange } from "../motion/range";
+import { placeThumb, sliderFill, useThumbStage } from "./thumb-stage";
 import {
   capturePointer,
   fitFace,
@@ -104,11 +105,20 @@ export function GlassSlider({
   const rootRef = useMergedRef<HTMLDivElement>(setRoot, ref);
   const rail = useRef<HTMLDivElement | null>(null);
   const face = useRef<HTMLSpanElement | null>(null);
-  const [thumbSize, setThumbSize] = useState({ width: 37, height: 24 });
+  const {
+    fixed,
+    knob,
+    setKnob,
+    size: thumbSize,
+    setSize: setThumbSize,
+  } = useThumbStage(scene, { width: 37, height: 24 });
+  const direction = useRef(1);
+  const track = useRef<HTMLDivElement>(null);
+  const fill = useRef<HTMLDivElement>(null);
   const {
     ref: thumbRef,
     surface,
-    element: thumb,
+    element,
   } = useGlassSurface({
     radius: "capsule",
     material,
@@ -121,13 +131,15 @@ export function GlassSlider({
       ? Math.ceil(
           thumbSize.width * engine.slider.growX +
             thumbSize.width * (0.5 + engine.slider.growX) * engine.slider.deform.widest +
-            engine.slider.deform.maxOffset,
+            engine.slider.deform.maxOffset +
+            (fixed ? engine.slider.pullLimit : 0),
         )
       : undefined,
     labelsInGlass: undefined,
     bleed: undefined,
     floating: undefined,
   });
+  const thumb = fixed ? knob : element;
   // Null until the engine has loaded; the slider still works then, without the lens.
   const machine = useMemo(
     () => engine?.createSliderMachine({ reducedMotion: prefersReducedMotion }),
@@ -154,16 +166,55 @@ export function GlassSlider({
     surface,
     "thumb",
     (now, dt, s) => {
-      if (!machine || !engine) return { shapes: [], moving: false };
-      const width = railWidth.current;
+      if (!machine || !engine || (fixed && !thumb)) return { shapes: [], moving: false };
+      const width = railWidth.current || (fixed ? Math.max(0, s.size.width - thumbSize.width) : 0);
       const target = valueFraction(latest.current, range) * width;
       const frame = machine.advance(dt, now, target, excess.current);
-      // Move the real fill and thumb together before the scene samples the track.
-      // Leave their layout to CSS at rest, including when the slider resizes.
+      // The machine follows the finger while pressed and springs to the value on release.
       const position =
         width > 0 && (machine.pressed || frame.moving)
           ? Math.max(0, Math.min(1, frame.position / width))
           : null;
+      if (fixed && scene && thumb) {
+        const progress = position ?? fraction;
+        const dir = direction.current;
+        const half = thumbSize.width / 2;
+        const length = width + thumbSize.width;
+        const stretch = Math.abs(frame.pull);
+        const thickness = 1 - (stretch / engine.slider.pullLimit) * engine.slider.trackSqueeze;
+        if (track.current && frame.pull !== applied.current.pull) {
+          scene.glide(track.current, {
+            transform: frame.pull
+              ? `translate3d(${(dir * frame.pull) / 2}px,0,0) scale(${1 + stretch / length},${thickness})`
+              : "",
+          });
+        }
+        if (fill.current) {
+          const filled = sliderFill(width + stretch, half, progress);
+          // The fill is also the texture under the glass. An animation over it
+          // would make capture sample a position from an earlier tick.
+          fill.current.style.transform = `scaleX(${filled / (length + stretch)})`;
+        }
+        const opacity = 1 - frame.progress;
+        if (face.current && opacity !== applied.current.face)
+          scene.glide(face.current, { opacity: String(opacity) });
+        applied.current = { position, face: opacity, pull: frame.pull };
+        const base = dir === 1 ? 0 : width;
+        const travel = dir * (progress * width + frame.pull);
+        const shapes = engine.thumbShapes(thumbSize, frame, false, "slider");
+        return {
+          shapes: placeThumb(
+            scene,
+            thumb,
+            thumbSize,
+            shapes,
+            base,
+            travel,
+            !machine.pressed && opacity > 0,
+          ),
+          moving: frame.moving,
+        };
+      }
       if (root && applied.current.position !== position) {
         applied.current.position = position;
         if (position === null) root.style.removeProperty("--_lg-position");
@@ -188,12 +239,13 @@ export function GlassSlider({
       return { shapes, moving: frame.moving };
     },
     "still",
-    { movesLayout: true },
+    { movesLayout: !fixed },
   );
 
   useIsomorphicLayoutEffect(() => {
     const node = rail.current;
     if (!node) return;
+    if (fixed) direction.current = getComputedStyle(node).direction === "rtl" ? -1 : 1;
     railWidth.current = node.offsetWidth;
     if (typeof ResizeObserver === "undefined") return;
     const resize = new ResizeObserver(() => {
@@ -203,20 +255,21 @@ export function GlassSlider({
     });
     resize.observe(node);
     return () => resize.disconnect();
-  }, [wake]);
+  }, [wake, fixed, props.dir]);
 
   const change = (next: number) => {
     latest.current = next;
     setValue(next);
   };
 
-  const press = (x: number): boolean => {
+  const press = (x: number, direct = false): boolean => {
     if (disabled || !root || !rail.current || !thumb || grab.current) return false;
     const rect = rectIn(rail.current, root);
     if (rect.width <= 0) return false;
     const rtl = getComputedStyle(root).direction === "rtl";
-    const knob = rectIn(face.current ?? thumb, root);
-    const onThumb = Math.abs(x - knob.x - knob.width / 2) <= Math.max(22, knob.width / 2);
+    direction.current = rtl ? -1 : 1;
+    const bounds = rectIn(face.current ?? thumb, root);
+    const onThumb = Math.abs(x - bounds.x - bounds.width / 2) <= Math.max(22, bounds.width / 2);
     // Grabbing the edge of a thumb must not change its value. A press on
     // the bare track still seeks directly to the chosen value.
     const along = rtl ? rect.x + rect.width - x : x - rect.x;
@@ -225,7 +278,7 @@ export function GlassSlider({
     grab.current = { x, fraction: start, width: rtl ? -width : width };
     // A pointer press focuses the thumb without the keyboard's focus ring.
     thumb.focus({ preventScroll: true, focusVisible: false });
-    machine?.press(performance.now(), rtl);
+    machine?.press(performance.now(), rtl, direct);
     if (!onThumb) change(valueAt(along, rect.width, range));
     wake();
     return true;
@@ -256,7 +309,7 @@ export function GlassSlider({
   const padded = useDragPad(
     scene,
     root,
-    { down: (point) => press(point.x), move: (point) => drag(point.x), up: release },
+    { down: (point) => press(point.x, true), move: (point) => drag(point.x), up: release },
     !disabled,
   );
 
@@ -307,7 +360,7 @@ export function GlassSlider({
       style={
         {
           ...style,
-          "--lg-slider-fraction": fraction,
+          "--lg-slider-fraction": fixed ? undefined : fraction,
           ...(tint ? { "--lg-slider-fill": tint } : {}),
         } as CSSProperties
       }
@@ -342,8 +395,8 @@ export function GlassSlider({
         if (event.pointerId === pointer.current) release(false);
       }}
     >
-      <div data-lg-slider-track="">
-        <div data-lg-slider-fill="" />
+      <div ref={track} data-lg-slider-track="">
+        <div ref={fill} data-lg-slider-fill="" />
       </div>
       {ticks && step > 0 && (max - min) / step <= 40 && (
         <div data-lg-slider-ticks="" aria-hidden="true">
@@ -353,8 +406,10 @@ export function GlassSlider({
         </div>
       )}
       <div ref={rail} data-lg-slider-rail="">
+        {fixed && <div ref={thumbRef} data-lg-thumb-stage="" aria-hidden="true" />}
         <div
-          ref={thumbRef}
+          ref={fixed ? setKnob : thumbRef}
+          data-lg-ignore={fixed ? "" : undefined}
           role="slider"
           tabIndex={disabled ? -1 : 0}
           aria-valuemin={min}

@@ -41,13 +41,16 @@ import type { RadiusSpec } from "../core/geometry";
 import { capsuleRadii, fromDomRect, resolveRadii } from "../core/geometry";
 import type { RenderClient } from "../render/client";
 import { createActivity } from "./activity";
+import { panelBoxes, panelChildBox } from "./ios/panel";
 import { createBoost } from "./ios/boost";
-import { hasGestureEvents, isAppleTouchDevice } from "./ios/detect";
+import { supportsIOSPacing, isAppleTouchDevice } from "./ios/detect";
 import { createDragPad } from "./ios/drag-pad";
 import type { DragPad, DragPadHandlers } from "./ios/drag-pad";
+import { createGlide, inlineGlide } from "./ios/glide";
+import type { GlideStyle } from "./ios/glide";
 import { createPacer } from "./pacer";
 import { rankSurfaces, transformOnlyChange } from "./stacking";
-import { freshClass, injectStyles } from "./styles";
+import { freshClass, injectStyles, internalScroll } from "./styles";
 import {
   canvasGeometry,
   clipsContent,
@@ -226,6 +229,18 @@ export interface GlassScene {
    * `shown`, so it keeps to the glass however far that trails the page.
    */
   frameOf(element: HTMLElement): { readonly next: number; readonly shown: number };
+  /**
+   * Write motion styles from an `animate` callback. Styles are set inline immediately.
+   * On iOS, short Web Animations let WebKit interpolate between page paints. Layout
+   * reads during playback see the displayed pose. Keep geometry that drives shapes
+   * separately. Pass null to cancel playback without clearing the inline styles.
+   */
+  glide(element: HTMLElement, style: GlideStyle | null): void;
+  /**
+   * How far behind the glass `glide` shows a value, ms; 0 where it only writes the style. Motion
+   * that can be computed ahead gives `glide` its value this far ahead, and lands with the glass.
+   */
+  readonly glideLead: number;
   /**
    * Resolves once every visible surface's glass is on screen and settled: the engine has loaded,
    * the capture holds everything under glass, adaptive glass has heard what is behind it, nothing
@@ -499,7 +514,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
   const doc = root.ownerDocument;
   injectStyles(doc);
 
-  const gesture = hasGestureEvents();
+  const gesture = supportsIOSPacing();
   const telemetry = createTelemetry({ enabled: options.telemetry ?? false });
   telemetry.mark("liquid-glass:scene");
 
@@ -913,6 +928,17 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
   };
 
   const boost = gesture ? createBoost(doc.body) : null;
+  // Content moved by script is painted with the page, at 60 Hz there: the compositor plays it back.
+  const glide =
+    gesture && doc.defaultView
+      ? createGlide(doc.defaultView, (element) => {
+          if (destroyed || error || element.closest("[data-lg-ignore]")) return;
+          measureAll = true;
+          scene.invalidate(element);
+        })
+      : inlineGlide;
+  /** The time of the tick whose motion is being stepped, NaN between ticks. */
+  let motionAt = NaN;
   // A scroll-driven animation of a non-composited property: keeps WebKit sending fresh scroll
   // positions to the main thread while the URL bar resizes.
   const fresh = gesture ? doc.createElement("div") : null;
@@ -1029,7 +1055,8 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
   const settledNow = (): boolean => {
     if (!client || !capture || moving || activity.active || !capture.settled()) return false;
     // A canvas waiting to take a new size or place still changes on screen.
-    for (const record of surfaces.values()) if (record.pendingGeometry) return false;
+    for (const record of surfaces.values())
+      if (record.pendingGeometry || (gesture && panelBoxes.has(record.element))) return false;
     // Glass off screen hears nothing until it is back, and shows nothing meanwhile.
     for (const record of surfaces.values())
       if (record.visible && !record.culled && adaptsOf(record) && record.adapt.shown === null)
@@ -1085,7 +1112,29 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     let restyled = false;
     for (const record of records) {
       if (ours(record.target)) continue;
+      // Press elevation changes the order of independent canvases too.
+      // Shared group members only reorder their DOM labels.
+      if (record.attributeName === "data-lg-press" && record.target instanceof HTMLElement) {
+        const surface = surfaces.get(record.target);
+        if (surface) {
+          ranksDirty = true;
+          surface.styleDirty = true;
+          relevant = true;
+        }
+        continue;
+      }
       if (record.type === "attributes" && (record.attributeName?.startsWith("data-lg-") ?? false))
+        continue;
+      // These two leaves paint under the fixed thumb. Capture tracks their
+      // transforms, but neither can move a surface or change its size.
+      if (
+        gesture &&
+        record.attributeName === "style" &&
+        record.target instanceof HTMLElement &&
+        (record.target.hasAttribute("data-lg-slider-fill") ||
+          record.target.hasAttribute("data-lg-slider-track")) &&
+        transformOnlyChange(record.oldValue, record.target.getAttribute("style"))
+      )
         continue;
       relevant = true;
       const target = record.target;
@@ -1146,7 +1195,8 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
 
   const abort = new AbortController();
   const passive = { passive: true, capture: true, signal: abort.signal } as const;
-  const onScroll = () => {
+  const onScroll = (event: Event) => {
+    if (internalScroll(event)) return;
     visibilityEpoch += 1;
     lastScrollAt = performance.now();
     measureAll = true;
@@ -1257,7 +1307,18 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     const border = record.border;
     if (border.left !== element.clientLeft || border.top !== element.clientTop)
       record.border = { left: element.clientLeft, top: element.clientTop };
-    record.screen = fromDomRect(element.getBoundingClientRect());
+    const restingBox = gesture ? panelBoxes.get(element) : undefined;
+    const parent = record.surfaceParent?.element;
+    const destination = gesture && parent ? panelBoxes.get(parent) : undefined;
+    record.screen =
+      restingBox ??
+      (destination && parent
+        ? panelChildBox(
+            element.getBoundingClientRect(),
+            parent.getBoundingClientRect(),
+            destination,
+          )
+        : fromDomRect(element.getBoundingClientRect()));
     // Where the canvas lives follows the surface's position and overflow.
     if (record.styleDirty || record.host === "sibling") {
       record.styleDirty = false;
@@ -1281,7 +1342,9 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       s.x > lastViewportWidth + far ||
       s.y > lastViewportHeight + far
         ? NaN
-        : opacityProduct(element, opacities, style);
+        : restingBox
+          ? 1
+          : opacityProduct(element, opacities, style);
     // Radii given as an option follow the size alone (a new option clears `measured`).
     if (sizeChanged || !wasMeasured || record.options.radius === null) {
       const radii = resolvedRadii(record, style);
@@ -1486,6 +1549,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
   const stepMotion = (now: number, dt: number): { moving: boolean; layoutMoving: boolean } => {
     let stillMoving = false;
     let stillLayoutMoving = false;
+    motionAt = now;
     // Write transforms before shape-only callbacks measure them. A group can
     // register before the spring moving its children, leaving the glass a frame
     // behind the icons if we only follow registration order.
@@ -1505,6 +1569,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
         }
       }
     }
+    motionAt = NaN;
     moving = stillMoving;
     layoutMoving = stillLayoutMoving;
     return { moving: stillMoving, layoutMoving: stillLayoutMoving };
@@ -2228,6 +2293,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       };
     },
     invalidate(element) {
+      if (gesture && element instanceof HTMLElement && surfaces.has(element)) measureAll = true;
       capture?.invalidate(element);
       scene.requestFrame();
     },
@@ -2242,6 +2308,17 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     frameOf(element) {
       const waiting = surfaces.get(element)?.pendingGeometry;
       return { next: sequence + 1, shown: waiting ? -1 : presentedFrame };
+    },
+    glide(element, style) {
+      if (motionQuery.matches && glide !== inlineGlide) {
+        glide.set(element, null, 0);
+        inlineGlide.set(element, style, 0);
+        return;
+      }
+      glide.set(element, style, Number.isNaN(motionAt) ? performance.now() : motionAt);
+    },
+    get glideLead() {
+      return motionQuery.matches ? 0 : glide.lead;
     },
     drawn() {
       if (destroyed || error) return Promise.resolve();
@@ -2304,6 +2381,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       colorScheme.removeEventListener?.("change", onScheme);
       boost?.remove();
       fresh?.remove();
+      glide.destroy();
       animations.clear();
       samplers.clear();
       pendingSources.clear();

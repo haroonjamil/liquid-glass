@@ -258,6 +258,8 @@ export interface SurfaceFrame {
 
 export interface FrameMessage {
   readonly type: "frame";
+  /** Request IDs of the surfaces actually redrawn, only during a frame trace. */
+  readonly trace?: boolean;
   readonly sequence: number;
   /** performance.now() on the page when the frame's inputs were read. */
   readonly time: number;
@@ -347,6 +349,7 @@ export type WorkerMessage =
       readonly type: "presented";
       readonly sequence: number;
       readonly at: number;
+      readonly redrawn?: readonly number[];
       readonly epoch?: number;
     }
   | { readonly type: "telemetry"; readonly counters: TelemetryCounters; readonly epoch?: number }

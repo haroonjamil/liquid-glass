@@ -286,6 +286,7 @@ function draw(): void {
     type: "presented",
     sequence: frame.sequence,
     at: performance.timeOrigin + performance.now(),
+    ...(timings.redrawn && { redrawn: timings.redrawn }),
     epoch,
   });
   if (!presentedOnce) {

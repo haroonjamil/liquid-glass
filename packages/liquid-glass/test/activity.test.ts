@@ -52,6 +52,7 @@ class FakeKeyframeEffect {
 }
 
 class FakeAnimation {
+  id = "";
   playState: AnimationPlayState = "running";
   readonly effect: FakeKeyframeEffect | null;
   private readonly listeners = new Map<string, Set<() => void>>();
@@ -356,4 +357,19 @@ test("a CSS animation that began before the scene listened keeps surfaces measur
     expect(activity.active).toBe(false);
     activity.destroy();
   }
+});
+
+test("the scene's own playback of inline styles is not handed to the capture", () => {
+  const h = harness();
+  const activity = createActivity(h.doc, () => {});
+  const label = new FakeAnimation(new FakeElement());
+  label.id = "lg-glide";
+  const page = new FakeAnimation(new FakeElement());
+  const panel = new FakeAnimation(new FakeElement({ surface: true }));
+  panel.id = "lg-panel";
+  h.setAnimations([label, page, panel]);
+  h.advance(SCAN_EVERY_MS);
+  expect(activity.scriptedAnimations()).toEqual([page]);
+  expect(activity.peek()).toBe(false);
+  activity.destroy();
 });

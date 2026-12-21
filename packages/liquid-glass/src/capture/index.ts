@@ -55,6 +55,7 @@
  */
 
 import type { DisplayListPatch, Rect, Rgba } from "../protocol";
+import { isScripted } from "../scene/activity";
 import { transformOnlyChange } from "../scene/stacking";
 import type { Telemetry } from "../scene/telemetry";
 import { BitmapStore } from "./bitmaps";
@@ -505,7 +506,7 @@ export function createCapture(
     const animations = shared ?? root.getAnimations({ subtree: true });
     for (const animation of animations) {
       // CSS animations and transitions are tracked by their events.
-      if ("animationName" in animation || "transitionProperty" in animation) continue;
+      if (!isScripted(animation)) continue;
       if (scripted.has(animation) || animation.playState !== "running") continue;
       const target = animation.effect instanceof KeyframeEffect ? animation.effect.target : null;
       if (shared !== null && target && root !== document.body && !root.contains(target)) continue;

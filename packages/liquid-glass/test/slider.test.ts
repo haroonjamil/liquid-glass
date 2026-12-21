@@ -19,6 +19,23 @@ function sliderAt(hz: number) {
 }
 
 for (const hz of [60, 120]) {
+  test(`native touch pins slider travel to each sample through a reversal at ${hz} Hz`, () => {
+    const slider = createSliderMachine();
+    const dt = 1 / hz;
+    let now = 0;
+    slider.advance(dt, now, 0);
+    slider.press(now, false, true);
+    for (const px of [0, 40, 100, 160, 190, 80, 20]) {
+      now += dt * 1000;
+      expect(slider.advance(dt, now, px).position).toBe(px);
+    }
+    slider.release(now);
+    for (let i = 0; i < hz; i++) {
+      now += dt * 1000;
+      expect(slider.advance(dt, now, 20).position).toBe(20);
+    }
+  });
+
   test(`slider lifts quickly, then returns more slowly at ${hz} Hz`, () => {
     const slider = sliderAt(hz);
     const rest = slider.advance(40);

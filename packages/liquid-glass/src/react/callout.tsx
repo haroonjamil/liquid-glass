@@ -1,5 +1,6 @@
 import type { ComponentPropsWithRef } from "react";
 import type { Appearance, MaterialKind, Rect, Shape } from "../protocol";
+import { panelBoxes } from "../scene/ios/panel";
 import {
   pressBodies,
   rectIn,
@@ -131,7 +132,9 @@ export function useCalloutSurface({
         light: 0,
       };
       if (!pointAt?.isConnected || !element) return { shapes: [body], moving: false };
-      const target = rectIn(pointAt, element);
+      // During a compositor entrance the tip belongs to the final panel box.
+      const box = panelBoxes.get(element);
+      const target = box ? relativeToBox(pointAt, box) : rectIn(pointAt, element);
       const pressed = pressBodies.get(pointAt);
       const tip = tipRect(
         s.size,
@@ -146,4 +149,9 @@ export function useCalloutSurface({
   );
 
   return { merged, surface };
+}
+
+function relativeToBox(anchor: Element, box: Rect): Rect {
+  const r = anchor.getBoundingClientRect();
+  return { x: r.left - box.x, y: r.top - box.y, width: r.width, height: r.height };
 }

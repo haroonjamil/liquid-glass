@@ -219,6 +219,7 @@ export function createRenderClient(options: {
             // The worker stamps time on its own clock; bring it onto the page's.
             const at = message.at - performance.timeOrigin;
             for (const listener of listeners) listener(message.sequence, at);
+            if (message.redrawn) options.telemetry.frame(at, message.redrawn);
             return;
           }
           case "backdrop":
@@ -294,7 +295,8 @@ export function createRenderClient(options: {
       }
     },
     frame(frame) {
-      if (post({ type: "frame", ...frame })) {
+      const message: FrameUpdate = { type: "frame", ...frame };
+      if (post(options.telemetry.tracing ? { ...message, trace: true } : message)) {
         if (!pending.length) expectResponse();
         pending.push(frame.sequence);
       }

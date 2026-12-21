@@ -1,4 +1,5 @@
 import {
+  GlassGroup,
   GlassMorph,
   GlassPageControl,
   GlassPopover,
@@ -208,24 +209,13 @@ export function ButtonDemo({ values }: DemoProps) {
   const material = values.material === "clear" ? "clear" : "regular";
   const specular = values.specular === "on";
   return (
-    <div className="demo-row-12">
-      <GlassButton tint={glassTint(values)} material={material} specular={specular}>
-        Cancel
-      </GlassButton>
-      <GlassButton tint={glassTint(values)} material={material} specular={specular}>
-        Save
-      </GlassButton>
-      <GlassButton
-        tint={glassTint(values)}
-        material={material}
-        specular={specular}
-        radius="capsule"
-        aria-label="Add"
-        className="demo-icon-btn"
-      >
+    <GlassGroup className="demo-row-12" tint={glassTint(values)} material={material}>
+      <GlassButton specular={specular}>Cancel</GlassButton>
+      <GlassButton specular={specular}>Save</GlassButton>
+      <GlassButton specular={specular} radius="capsule" aria-label="Add" className="demo-icon-btn">
         <PlusIcon size={16} />
       </GlassButton>
-    </div>
+    </GlassGroup>
   );
 }
 
@@ -327,6 +317,7 @@ export function TabBarDemo({ values }: DemoProps) {
       </GlassButton>
       <div className="demo-tabbar-dock">
         <GlassTabBar
+          data-fps-fold={minimized ? "Minimize" : "Expand"}
           tint={glassTint(values)}
           minimized={minimized}
           onMinimizedChange={setMinimized}
@@ -463,6 +454,7 @@ export function PopoverDemo({ values }: DemoProps) {
           side={side}
           align={align}
           replaceTrigger={replace}
+          data-fps-replace={replace ? "" : undefined}
           arrow={values.arrow !== "off"}
           material={material}
           tint={glassTint(values)}

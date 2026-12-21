@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import type { FocusEvent, KeyboardEvent, MouseEvent } from "react";
+import type { KeyboardEvent, MouseEvent } from "react";
 import { GROUPS, REGISTRY } from "../demos/registry";
 import { ComponentIcon, SocialIcon } from "../icons";
 import { enter } from "../motion";
@@ -9,24 +9,14 @@ import { ThemeToggle } from "./ThemeToggle";
 
 interface LibraryRailProps {
   readonly current: ComponentId;
-  readonly hot: ComponentId | null;
-  readonly onHot: (id: ComponentId | null) => void;
   readonly onNavigate: (event: MouseEvent<HTMLAnchorElement>, view: View) => void;
   readonly className?: string;
 }
 
 const ORDERED_IDS: readonly ComponentId[] = REGISTRY.map((entry) => entry.id);
 
-export function LibraryRail({ current, hot, onHot, onNavigate, className }: LibraryRailProps) {
-  const navRef = useRef<HTMLElement>(null);
+export function LibraryRail({ current, onNavigate, className }: LibraryRailProps) {
   const itemRefs = useRef<Map<ComponentId, HTMLAnchorElement>>(new Map());
-
-  const handleBlur = (event: FocusEvent<HTMLElement>) => {
-    const next = event.relatedTarget as Node | null;
-    if (!navRef.current?.contains(next)) {
-      onHot(null);
-    }
-  };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     const active = document.activeElement;
@@ -48,23 +38,12 @@ export function LibraryRail({ current, hot, onHot, onNavigate, className }: Libr
       event.preventDefault();
       const nextId = ORDERED_IDS[nextIndex];
       if (!nextId) return;
-      const nextEl = itemRefs.current.get(nextId);
-      if (nextEl) {
-        nextEl.focus();
-        onHot(nextId);
-      }
+      itemRefs.current.get(nextId)?.focus();
     }
   };
 
   return (
-    <nav
-      ref={navRef}
-      className={className ? `lib-rail ${className}` : "lib-rail"}
-      aria-label="Components"
-      onPointerLeave={() => onHot(null)}
-      onBlur={handleBlur}
-      onKeyDown={handleKeyDown}
-    >
+    <nav className={className ? `lib-rail ${className}` : "lib-rail"} aria-label="Components">
       <div className="rail-top" data-in="" style={enter(0, 0)}>
         <a className="rail-home" href="/" onClick={(event) => onNavigate(event, { kind: "home" })}>
           {SITE.name}
@@ -79,7 +58,6 @@ export function LibraryRail({ current, hot, onHot, onNavigate, className }: Libr
               <h2 className={groupIndex === 0 ? "first" : undefined}>{group.label}</h2>
               {items.map((entry) => {
                 const isCurrent = entry.id === current;
-                const isHot = entry.id === hot;
                 const target: View = { kind: "liquid-glass", id: entry.id };
                 return (
                   <a
@@ -88,19 +66,9 @@ export function LibraryRail({ current, hot, onHot, onNavigate, className }: Libr
                       if (node) itemRefs.current.set(entry.id, node);
                       else itemRefs.current.delete(entry.id);
                     }}
+                    onKeyDown={handleKeyDown}
                     href={hrefOf(target)}
                     aria-current={isCurrent ? "page" : undefined}
-                    data-hot={isHot ? "" : undefined}
-                    onPointerEnter={(event) => {
-                      if (event.pointerType === "mouse" || event.pointerType === "pen") {
-                        onHot(entry.id);
-                      }
-                    }}
-                    onFocus={(event) => {
-                      if (event.currentTarget.matches(":focus-visible")) {
-                        onHot(entry.id);
-                      }
-                    }}
                     onClick={(event) => onNavigate(event, target)}
                   >
                     <ComponentIcon id={entry.icon} size={16} />

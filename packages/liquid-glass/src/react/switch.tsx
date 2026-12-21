@@ -8,6 +8,7 @@ import type {
 } from "react";
 import type { Appearance, MaterialKind } from "../protocol";
 import type { SwitchMachine } from "../motion/switch";
+import { placeThumb, useThumbStage } from "./thumb-stage";
 import {
   capturePointer,
   chain,
@@ -81,11 +82,18 @@ export function GlassSwitch({
   const [checked, setChecked] = useControllable(checkedProp, defaultChecked, onCheckedChange);
   const [root, setRoot] = useState<HTMLButtonElement | null>(null);
   const rootRef = useMergedRef<HTMLButtonElement>(setRoot, ref);
-  const [thumbSize, setThumbSize] = useState({ width: 32, height: 20 });
+  const {
+    fixed,
+    knob,
+    setKnob,
+    size: thumbSize,
+    setSize: setThumbSize,
+  } = useThumbStage(scene, { width: 32, height: 20 });
+  const rtl = useRef(false);
   const {
     ref: thumbRef,
     surface,
-    element: thumb,
+    element,
   } = useGlassSurface({
     radius: "capsule",
     material,
@@ -104,6 +112,7 @@ export function GlassSwitch({
     bleed: undefined,
     floating: undefined,
   });
+  const thumb = fixed ? knob : element;
   const face = useRef<HTMLSpanElement | null>(null);
   const machine: SwitchMachine | null = useMemo(
     () => engine?.createSwitchMachine(checked, { reducedMotion: prefersReducedMotion }) ?? null,
@@ -120,21 +129,29 @@ export function GlassSwitch({
     surface,
     "thumb",
     (now, dt, s) => {
-      if (!machine || !engine) return { shapes: [], moving: false };
+      if (!machine || !engine || (fixed && !thumb)) return { shapes: [], moving: false };
       const frame = machine.advance(dt, now);
-      // The thumb and its face are real DOM: move them here, before the scene measures.
-      if (thumb && frame.offset !== applied.current.offset) {
+      if (!fixed && thumb && frame.offset !== applied.current.offset) {
         applied.current.offset = frame.offset;
         thumb.style.translate = `${frame.offset}px 0`;
       }
       const faceOpacity = 1 - frame.progress;
       if (face.current && faceOpacity !== applied.current.face) {
         applied.current.face = faceOpacity;
-        face.current.style.opacity = String(faceOpacity);
+        if (scene) scene.glide(face.current, { opacity: String(faceOpacity) });
+        else face.current.style.opacity = String(faceOpacity);
       }
       if (root && frame.on !== applied.current.on) {
         applied.current.on = frame.on;
         root.toggleAttribute("data-lg-on", frame.on);
+      }
+      if (fixed && scene && thumb) {
+        const base = rtl.current ? s.size.width - thumbSize.width : 0;
+        const shapes = engine.thumbShapes(thumbSize, frame);
+        return {
+          shapes: placeThumb(scene, thumb, thumbSize, shapes, base, frame.offset),
+          moving: frame.moving,
+        };
       }
       if (s.size.width !== thumbSize.width || s.size.height !== thumbSize.height)
         setThumbSize(s.size);
@@ -143,7 +160,7 @@ export function GlassSwitch({
       return { shapes, moving: frame.moving };
     },
     "still",
-    { movesLayout: true },
+    { movesLayout: !fixed },
   );
 
   // Thumb travel from the switch's own layout (its CSS sizes), in either writing direction.
@@ -165,6 +182,7 @@ export function GlassSwitch({
   const layout = () => {
     const measured = measure();
     if (!measured || !thumb) return;
+    rtl.current = measured.rtl;
     machine?.layout(measured);
   };
   useIsomorphicLayoutEffect(() => {
@@ -184,13 +202,17 @@ export function GlassSwitch({
 
   // Until the engine (and the machine) arrives, the thumb still sits on its side.
   useIsomorphicLayoutEffect(() => {
-    if (machine || !thumb) return;
+    if (!thumb) return;
+    if (machine) {
+      if (fixed) thumb.style.translate = "";
+      return;
+    }
     const measured = measure();
     const offset = checked && measured ? measured.travel * (measured.rtl ? -1 : 1) : 0;
     thumb.style.translate = offset ? `${offset}px 0` : "";
     // `measure` reads only refs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [machine, thumb, root, checked]);
+  }, [machine, thumb, root, checked, fixed]);
 
   useIsomorphicLayoutEffect(() => {
     if (!machine) return;
@@ -308,8 +330,14 @@ export function GlassSwitch({
           }
         }, onBlur)}
       >
-        <span data-lg-switch-track="" aria-hidden="true" />
-        <span ref={thumbRef} data-lg-switch-thumb="">
+        <span data-lg-switch-track={fixed ? "off" : ""} aria-hidden="true" />
+        {fixed && <span data-lg-switch-track="on" aria-hidden="true" />}
+        {fixed && <span ref={thumbRef} data-lg-thumb-stage="" aria-hidden="true" />}
+        <span
+          ref={fixed ? setKnob : thumbRef}
+          data-lg-switch-thumb=""
+          data-lg-ignore={fixed ? "" : undefined}
+        >
           <span ref={face} data-lg-thumb-face="" data-lg-ignore="" />
         </span>
       </button>

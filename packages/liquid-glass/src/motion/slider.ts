@@ -22,7 +22,7 @@ export interface SliderFrame extends ThumbFrame {
 }
 
 export interface SliderMachine {
-  press(now: number, rtl?: boolean): void;
+  press(now: number, rtl?: boolean, direct?: boolean): void;
   release(now: number): void;
   /** Both the snapped position and the optional excess beyond an end are in px. */
   advance(dt: number, now: number, position: number, excess?: number): SliderFrame;
@@ -41,6 +41,7 @@ export function createSliderMachine(
   const shape = createDeform();
   let direction = 1;
   let pressed = false;
+  let direct = false;
   let initialized = false;
   let liftAt = 0;
 
@@ -48,8 +49,9 @@ export function createSliderMachine(
     get pressed() {
       return pressed;
     },
-    press(now, rtl = false) {
+    press(now, rtl = false, followTouch = false) {
       if (pressed) return;
+      direct = followTouch;
       pressed = true;
       direction = rtl ? -1 : 1;
       liftAt = now;
@@ -124,7 +126,9 @@ export function createSliderMachine(
       );
       return {
         progress,
-        position: travel.value,
+        // A live touch positions the lens immediately. Keep the follower for
+        // deformation only, including its release tail, so there is no snap back.
+        position: direct ? position : travel.value,
         lensOffset: offset * progress,
         pull: pull.value,
         stretch: stretch * progress,

@@ -1,6 +1,8 @@
 import { useRef, useState, type RefObject } from "react";
 import { createSpring, springSet, springTo, stepSpring } from "../core/spring";
+import type { Spring } from "../core/spring";
 import type { GlassScene } from "../scene/scene";
+import { playTracks, springSamples } from "../scene/ios/panel";
 import type { Radii, Rect, Shape } from "../protocol";
 import {
   prefersReducedMotion,
@@ -140,29 +142,49 @@ export function iconOffsets(
 }
 
 /** Gather the tabs towards the compact bar; only the active one's icon stays. */
-function placeTabs(pieces: readonly Piece[], progress: number): void {
-  // Only horizontal travel follows the glass past its expanded width.
-  const fold = Math.max(0, progress);
-  const fade = String(Math.min(1, Math.max(0, 1 - 2 * progress)));
+function tabTracks(pieces: readonly Piece[]) {
+  const tracks: {
+    element: HTMLElement;
+    frame: (p: number) => { transform: string; opacity?: string };
+  }[] = [];
+  const fade = (p: number) => String(Math.min(1, Math.max(0, 1 - 2 * p)));
   for (const { icon, label, start, travel, drop, active } of pieces) {
-    const x = lerp(start, travel, progress);
-    if (icon) {
-      icon.style.transform = active
-        ? `translate(${x}px,${drop * fold}px)`
-        : `translate(${x}px,0px) scale(${1 - 0.3 * fold})`;
-      if (!active) icon.style.opacity = fade;
-    }
-    if (label) {
-      label.style.transform = `translate(${x}px,0px)`;
-      label.style.opacity = fade;
-    }
+    const x = (p: number) => lerp(start, travel, p);
+    if (icon)
+      tracks.push({
+        element: icon,
+        frame: (p) => {
+          // Only horizontal travel follows the glass past its expanded width.
+          const fold = Math.max(0, p);
+          return active
+            ? { transform: `translate(${x(p)}px,${drop * fold}px)` }
+            : { transform: `translate(${x(p)}px,0px) scale(${1 - 0.3 * fold})`, opacity: fade(p) };
+        },
+      });
+    if (label)
+      tracks.push({
+        element: label,
+        frame: (p) => ({ transform: `translate(${x(p)}px,0px)`, opacity: fade(p) }),
+      });
   }
+  return tracks;
 }
 
-function releaseTabs(pieces: readonly Piece[]): void {
+function releaseTabs(scene: GlassScene | null, pieces: readonly Piece[]): void {
   for (const { icon, label } of pieces)
-    for (const node of [icon, label])
-      if (node) node.style.transform = node.style.opacity = node.style.willChange = "";
+    for (const node of [icon, label]) {
+      if (!node) continue;
+      scene?.glide(node, null);
+      node.style.transform = node.style.opacity = node.style.willChange = "";
+    }
+}
+
+/** Where a spring will be `ms` from now, left as it is. */
+export function springAhead(spring: Spring, ms: number): number {
+  if (!spring.active || !(ms > 0)) return spring.value;
+  const ahead = { ...spring };
+  stepSpring(ahead, ms / 1000);
+  return ahead.value;
 }
 
 const canFold = (scene: GlassScene | null): boolean =>
@@ -172,6 +194,8 @@ const canFold = (scene: GlassScene | null): boolean =>
  * Folds a tab bar to its active tab and back. The bar keeps its expanded box
  * throughout, so the canvas never changes size mid-motion: the glass inside it is reshaped, and
  * the tabs are moved to match the frame that is on screen rather than the one being prepared.
+ *
+ * On iOS the compositor can interpolate the same spring without a style write per tab per tick.
  */
 export function useTabBarFold(
   host: RefObject<HTMLElement | null>,
@@ -197,7 +221,7 @@ export function useTabBarFold(
     if (!folding || !bar || !scene) {
       fold.current = null;
       trail.current = [];
-      releaseTabs(pieces.current);
+      releaseTabs(scene, pieces.current);
       pieces.current = [];
       springSet(state, target);
       setRest(folded);
@@ -238,7 +262,10 @@ export function useTabBarFold(
     }
     const frames = trail.current;
     if (!frames.length) frames.push({ frame: 0, at: 0, progress: state.value });
-    placeTabs(list, frames[0]!.progress);
+    const tracks = tabTracks(list);
+    const placeTabs = (p: number) => {
+      for (const { element, frame } of tracks) scene.glide(element, frame(p));
+    };
     // Let expansion ease back from ~1.5% past its travel. The compact circle stops flush.
     springTo(
       state,
@@ -247,12 +274,21 @@ export function useTabBarFold(
         ? { dampingRatio: 0.9, response: 0.38, clamp: true }
         : { dampingRatio: 0.8, response: 0.42 },
     );
+    const playback = scene.controllers ? playTracks(scene, tracks, springSamples(state)) : null;
+    if (playback) frames.length = 0;
+    else placeTabs(frames[0]!.progress);
     let done = false;
     fold.current = (shapes, barRect, slots, now, dt) => {
       stepSpring(state, dt);
       if (Math.abs(state.value - target) < REST.progress && Math.abs(state.velocity) < REST.speed)
         springSet(state, target);
-      if (frames.at(-1)!.progress !== state.value)
+      const lead = scene.glideLead;
+      if (!playback && lead > 0) {
+        // No trail to follow: playback shows each tick's tabs with the glass of that tick.
+        frames.length = 1;
+        frames[0] = { frame: scene.frameOf(bar).next, at: now, progress: state.value };
+        placeTabs(springAhead(state, lead));
+      } else if (!playback && frames.at(-1)!.progress !== state.value)
         frames.push({ frame: scene.frameOf(bar).next, at: now, progress: state.value });
       const moving = state.active || frames.length > 1;
       // The shapes hold here until React lays the bar out at rest.
@@ -263,6 +299,7 @@ export function useTabBarFold(
       return { shapes: foldShapes(shapes, barRect, slots, anchor, compact, state.value), moving };
     };
     scene.requestFrame();
+    if (playback) return playback;
     // On its own frames: the scene may draw fewer than the display shows.
     let follower = requestAnimationFrame(function follow(now) {
       const { shown } = scene.frameOf(bar);
@@ -271,7 +308,7 @@ export function useTabBarFold(
         frames.shift();
         moved = true;
       }
-      if (moved) placeTabs(list, frames[0]!.progress);
+      if (moved) placeTabs(frames[0]!.progress);
       follower = requestAnimationFrame(follow);
     });
     return () => cancelAnimationFrame(follower);

@@ -1,6 +1,6 @@
 import { Children, useRef } from "react";
-import { GlassGroup, morphScale, type GlassGroupProps } from "./group";
-import { useGlassScene, useIsomorphicLayoutEffect, useMergedRef } from "./hooks";
+import { GlassGroup, morphPose, morphScale, type GlassGroupProps } from "./group";
+import { glideStyle, useGlassScene, useIsomorphicLayoutEffect, useMergedRef } from "./hooks";
 import { useGlassTransition } from "./transition";
 
 export interface GlassMorphProps extends GlassGroupProps {
@@ -35,8 +35,13 @@ export function GlassMorph({
     const fade = Math.max(0, Math.min(1, (progress - 0.25) * 2));
     morphScale.set(root, scale);
     for (const [i, { piece, x, y }] of offsets.current.entries()) {
-      piece.style.transform = `translate(${x * (1 - progress)}px,${y * (1 - progress)}px) scale(${i === 0 ? 1 : scale})`;
-      piece.style.opacity = i === 0 ? "1" : String(fade * fade * (3 - 2 * fade));
+      const pose = { x: x * (1 - progress), y: y * (1 - progress), scale: i === 0 ? 1 : scale };
+      if (scene?.controllers) morphPose.set(piece, pose);
+      else morphPose.delete(piece);
+      glideStyle(scene, piece, {
+        transform: `translate(${pose.x}px,${pose.y}px) scale(${pose.scale})`,
+        opacity: i === 0 ? "1" : String(fade * fade * (3 - 2 * fade)),
+      });
     }
   };
   const spring = useGlassTransition(expanded, expanded, draw, {

@@ -28,6 +28,11 @@ export interface Telemetry {
   /** Called whenever `workerWanted` changes, so the worker counts only while it is wanted. */
   watchWorkerWanted(listener: (wanted: boolean) => void): () => void;
   subscribe(listener: (report: TelemetryReport) => void): () => void;
+  /** Observe worker completions on the page clock, including only the IDs redrawn.
+   * This does not observe display scanout or compositor-only motion. */
+  subscribeFrames(listener: (at: number, redrawn: readonly number[]) => void): () => void;
+  readonly tracing: boolean;
+  frame(at: number, redrawn: readonly number[]): void;
   setEnabled(enabled: boolean): void;
 }
 
@@ -86,6 +91,7 @@ const marked = new Set<string>();
 export function createTelemetry(options: { enabled: boolean; reportEveryMs?: number }): Telemetry {
   const reportEveryMs = options.reportEveryMs ?? 1000;
   const listeners = new Set<(report: TelemetryReport) => void>();
+  const frames = new Set<(at: number, redrawn: readonly number[]) => void>();
   const workerListeners = new Set<(counters: TelemetryCounters) => void>();
   const wantedListeners = new Set<(wanted: boolean) => void>();
   let counters = new Map<string, Counter>();
@@ -181,6 +187,18 @@ export function createTelemetry(options: { enabled: boolean; reportEveryMs?: num
     watchWorkerWanted(listener) {
       wantedListeners.add(listener);
       return () => wantedListeners.delete(listener);
+    },
+    subscribeFrames(listener) {
+      frames.add(listener);
+      return () => {
+        frames.delete(listener);
+      };
+    },
+    get tracing() {
+      return frames.size > 0;
+    },
+    frame(at, redrawn) {
+      for (const listener of frames) listener(at, redrawn);
     },
     subscribe(listener) {
       listeners.add(listener);

@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeAll, expect, test } from "vite-plus/test";
+import { afterEach, beforeAll, expect, test, vi } from "vite-plus/test";
 import { createAgent } from "@ui-sdk/react/agent";
+import { LibraryRail } from "../src/components/LibraryRail";
+import { REGISTRY } from "../src/demos/registry";
 import { TintPicker } from "../src/components/TintPicker";
 import {
   GlassMenu,
@@ -15,6 +17,9 @@ import {
   GlassMenuActions,
 } from "../../../packages/liquid-glass/src/react/menu";
 import { GlassButton } from "../../../packages/liquid-glass/src/react/button";
+
+// Exercise the current workspace sources even before the first package build.
+vi.mock("@moerat/liquid-glass/react", () => import("../../../packages/liquid-glass/src/react"));
 
 beforeAll(() => {
   Object.assign(globalThis, {
@@ -156,4 +161,24 @@ test("a glass button retains native disabled and form behavior", () => {
   expect(buttons[1]?.type).toBe("button");
   buttons.forEach((button) => button.click());
   expect(count).toBe(1);
+});
+
+test("the button preview and its copyable example use one glass group", () => {
+  const button = REGISTRY.find((entry) => entry.id === "button")!;
+  const values = { material: "clear", specular: "on" };
+  mount(<button.Demo values={values} backdrop="dark" />);
+  expect(document.querySelectorAll("[data-lg-group] > [data-lg-button]")).toHaveLength(3);
+  expect(button.code(values)).toContain('<GlassGroup material="clear"');
+});
+
+test("arrow keys still navigate the library rail without a hover timer", () => {
+  mount(<LibraryRail current="button" onNavigate={() => {}} />);
+  const links = document.querySelectorAll<HTMLAnchorElement>(".lib-rail-list a");
+  links[0].focus();
+  key("ArrowDown");
+  expect(document.activeElement).toBe(links[1]);
+  key("Home");
+  expect(document.activeElement).toBe(links[0]);
+  key("ArrowUp");
+  expect(document.activeElement).toBe(links[links.length - 1]);
 });

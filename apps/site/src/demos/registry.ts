@@ -239,12 +239,13 @@ export function App() {
     color: "",
     Demo: ButtonDemo,
     code: (v) => {
-      const extra = propsLine([
-        v.material === "clear" && 'material="clear"',
-        v.specular === "on" && "specular",
-        tintProp(v),
-      ]);
-      return `<GlassButton${extra} onClick={save}>Save</GlassButton>`;
+      const extra = propsLine([v.material === "clear" && 'material="clear"', tintProp(v)]);
+      const light = v.specular === "on" ? " specular" : "";
+      return `<GlassGroup${extra} style={{ display: "flex", alignItems: "center", gap: 12 }}>
+  <GlassButton${light} onClick={cancel}>Cancel</GlassButton>
+  <GlassButton${light} onClick={save}>Save</GlassButton>
+  <GlassButton${light} onClick={add} aria-label="Add" style={{ width: 36, height: 36, padding: 0 }}>+</GlassButton>
+</GlassGroup>`;
     },
   },
   {

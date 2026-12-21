@@ -24,6 +24,8 @@ import { createPortal } from "react-dom";
 import type { Appearance, MaterialKind, Rect } from "../protocol";
 import { createSpring, springSet, springTo, stepSpring } from "../core/spring";
 import { createMorph, type Morph } from "../motion/menu";
+import { internalScroll } from "../scene/styles";
+import { panelAnimationId, playPanel, type PanelTrack } from "../scene/ios/panel";
 import {
   menuBody,
   animatePanelMorph,
@@ -35,6 +37,7 @@ import { GlassButton, useActionPress } from "./button";
 import type { GlassButtonProps } from "./button";
 import { mergeProps } from "./surface";
 import {
+  glideStyle,
   runMotion,
   GroupContext,
   PopoverPortals,
@@ -762,7 +765,8 @@ function MenuPanel({
       parent ? 0 : menu.sub ? alignOffset - PANEL_INSET : alignOffset,
       (menu.sub && !parent) || keepTrigger ? "beside" : "over",
     );
-    if (menu.sub) node.style.transformOrigin = next.side === "left" ? "100% 0%" : "0% 0%";
+    if (menu.sub)
+      node.style.transformOrigin = parent ? "50% 0%" : next.side === "left" ? "100% 0%" : "0% 0%";
     const left = Math.round(next.left);
     let placedTop = next.top;
     if (parent) {
@@ -852,7 +856,7 @@ function MenuPanel({
     place();
     let frame = 0;
     const again = (event?: Event) => {
-      if (event?.target === content.current || frame) return;
+      if (frame || event?.target === content.current || (event && internalScroll(event))) return;
       frame = requestAnimationFrame(() => {
         frame = 0;
         place();
@@ -939,9 +943,17 @@ function MenuPanel({
     };
   }, [menu.sub, menu.trigger, shown]);
 
-  // A submenu springs its panel open or closed, writing straight to its style each frame.
+  // The back row repeats the trigger. Keep just one copy visible through dismissal.
+  useIsomorphicLayoutEffect(() => {
+    const row = menu.trigger.current;
+    if (!shown || !menu.stacked || !row || !scene?.controllers) return;
+    row.setAttribute("data-lg-stack-source", "");
+    return () => row.removeAttribute("data-lg-stack-source");
+  }, [menu.stacked, menu.trigger, shown, scene]);
+
   useIsomorphicLayoutEffect(() => {
     if (!menu.sub || !shown) return;
+    if (menu.open && scene?.controllers && !scene.error && !surface) return;
     const node = panel.current;
     if (!node) return;
     const target = menu.open ? 1 : 0;
@@ -957,21 +969,33 @@ function MenuPanel({
     const labels = parent?.querySelector<HTMLElement>(":scope > [data-lg-menu-clip]");
     // On selection, keep the already rendered child above the dimmed parent
     // through the first part of the return. Don't run a second glass morph.
-    if (menu.dismissing && parent && labels && !prefersReducedMotion() && !scene?.error) {
+    if (
+      menu.dismissing &&
+      parent &&
+      labels &&
+      typeof node.animate === "function" &&
+      !prefersReducedMotion() &&
+      !scene?.error
+    ) {
       const duration = 84;
+      // The parent is already returning to the trigger. Keep these short
+      // handoff effects out of the scene's per-frame layout and capture scans.
+      const id = scene?.controllers ? panelAnimationId : undefined;
       const depth = Math.max(0, Math.min(1, state.value));
       const child = node.animate(
         [
           { opacity: Math.min(1, depth * 4), transform: "scale(1)", transformOrigin: "50% 30%" },
           { opacity: 0, transform: "translateY(-10px) scale(.84)", transformOrigin: "50% 30%" },
         ],
-        { duration, easing: "cubic-bezier(.22,.62,.34,1)", fill: "forwards" },
+        { id, duration, easing: "cubic-bezier(.22,.62,.34,1)", fill: "forwards" },
       );
       const dim = labels.animate([{ opacity: 1 - depth * 0.5 }, { opacity: 0 }], {
+        id,
         duration,
         fill: "forwards",
       });
       const recede = parent.animate([{ scale: String(1 - depth * 0.03125) }, { scale: "1" }], {
+        id,
         duration,
       });
       child.onfinish = () => {
@@ -985,8 +1009,14 @@ function MenuPanel({
       };
     }
     const releaseParent = () => {
-      if (parent) parent.style.scale = "";
-      if (labels) labels.style.opacity = "";
+      if (parent) {
+        glideStyle(scene, parent, null);
+        parent.style.scale = "";
+      }
+      if (labels) {
+        glideStyle(scene, labels, null);
+        labels.style.opacity = "";
+      }
     };
     let last = performance.now();
     const apply = () => {
@@ -995,24 +1025,29 @@ function MenuPanel({
       if (menu.stacked && at && clip.current) {
         // Drive the parent and child from one spring, including during a reversal.
         // A separate CSS transition forces the scene to track a second animation.
-        if (parent) parent.style.scale = String(1 - 0.03125 * p);
-        if (labels) labels.style.opacity = String(1 - 0.5 * p);
+        if (parent) glideStyle(scene, parent, { scale: String(1 - 0.03125 * p) });
+        if (labels) glideStyle(scene, labels, { opacity: String(1 - 0.5 * p) });
         const { width: w, height: h } = at.panel;
         const start = Math.min(64, h);
         const height = start + (h - start) * p;
         const inset = (1 - p) * PANEL_INSET;
         const box = { x: inset, y: 0, width: w - 2 * inset, height };
         surface?.setShapes([menuBody(box, radius, 0, Math.min(1, p * 2.5))], "stack");
-        clip.current.style.clipPath =
-          p >= 1 ? "" : `inset(0 ${inset}px ${h - height}px round ${radius}px)`;
-        node.style.opacity = String(Math.min(1, Math.max(0, p * 4)));
+        glideStyle(scene, clip.current, {
+          clipPath: p >= 1 ? "" : `inset(0 ${inset}px ${h - height}px round ${radius}px)`,
+        });
+        glideStyle(scene, node, { opacity: String(Math.min(1, Math.max(0, p * 4))) });
         return;
       }
       const scale = SEED + (1 - SEED) * p;
       // At rest it has no scale: even a near-identity one rounds its text and icons differently.
-      node.style.scale = Math.abs(scale - 1) < 1e-3 ? "" : `${scale}`;
-      node.style.opacity = p >= 1 ? "" : `${Math.min(1, Math.max(0, p * 2.2))}`;
-      node.style.setProperty("--lg-menu-content", `${Math.min(1, Math.max(0, (p - 0.45) / 0.45))}`);
+      glideStyle(scene, node, {
+        scale: Math.abs(scale - 1) < 1e-3 ? "" : `${scale}`,
+        opacity: p >= 1 ? "" : `${Math.min(1, Math.max(0, p * 2.2))}`,
+      });
+      const opacity = String(Math.min(1, Math.max(0, (p - 0.45) / 0.45)));
+      if (scene?.controllers && clip.current) scene.glide(clip.current, { opacity });
+      else node.style.setProperty("--lg-menu-content", opacity);
     };
     if (prefersReducedMotion() || menu.instant || scene?.error) {
       springSet(state, target);
@@ -1023,6 +1058,33 @@ function MenuPanel({
       return;
     }
     springTo(state, target, params);
+    if (scene?.controllers) {
+      // The glass is already at full size. Carry its canvas and the back row
+      // together, without rebuilding a growing inset and both layers every tick.
+      const tracks: PanelTrack[] = [
+        {
+          element: node,
+          frame: (p) => ({
+            transform: parent
+              ? `scale(${0.94 + 0.06 * p},${0.78 + 0.22 * p})`
+              : `scale(${SEED + (1 - SEED) * p})`,
+            opacity: Math.min(1, Math.max(0, p * 2.2)),
+          }),
+        },
+      ];
+      if (parent)
+        tracks.push({ element: parent, frame: (p) => ({ scale: String(1 - 0.03125 * p) }) });
+      if (labels) tracks.push({ element: labels, frame: (p) => ({ opacity: 1 - 0.5 * p }) });
+      if (parent && menu.trigger.current)
+        tracks.push({
+          element: menu.trigger.current,
+          frame: (p) => ({ opacity: Math.max(0, 1 - 10 * p) }),
+        });
+      const stop = playPanel(scene, state, tracks, () => {
+        if (!menu.open) setShown(false);
+      });
+      if (stop) return stop;
+    }
     const tick = (now: number) => {
       const moving = stepSpring(state, Math.max(0, (now - last) / 1000));
       last = Math.max(last, now);

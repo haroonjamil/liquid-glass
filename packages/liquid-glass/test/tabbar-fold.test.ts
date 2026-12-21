@@ -1,6 +1,7 @@
 import { expect, test } from "vite-plus/test";
 import { createLensMachine, lensShapes } from "../src/motion/lens";
-import { foldShapes, iconOffsets } from "../src/react/tabbar-fold";
+import { createSpring, springTo, stepSpring } from "../src/core/spring";
+import { foldShapes, iconOffsets, springAhead } from "../src/react/tabbar-fold";
 
 const bar = { x: 0, y: 0, width: 258, height: 58 };
 const slots = [5, 85, 165].map((x) => ({ x, y: 4, width: 88, height: 50 }));
@@ -90,4 +91,23 @@ test("folding during a selection change leaves no sideways motion in the compact
   const result = foldShapes(shapes, bar, slots, 2, compact, 1);
   const pill = result.find((s) => s.role === "pill")!.rect;
   expect(pill.x + pill.width / 2).toBe(compact.x + compact.width / 2);
+});
+
+test("looking ahead finds where the fold's spring will be and leaves it where it is", () => {
+  const spring = createSpring(0);
+  springTo(spring, 1, { dampingRatio: 0.9, response: 0.38, clamp: true });
+  stepSpring(spring, 0.05);
+  const { value, velocity } = spring;
+  const ahead = springAhead(spring, 12.5);
+  expect(spring).toMatchObject({ value, velocity, active: true });
+  stepSpring(spring, 0.0125);
+  expect(ahead).toBe(spring.value);
+  expect(ahead).toBeGreaterThan(value);
+});
+
+test("a resting spring is where it will be", () => {
+  const spring = createSpring(1);
+  expect(springAhead(spring, 12.5)).toBe(1);
+  springTo(spring, 0, { dampingRatio: 0.8, response: 0.42 });
+  expect(springAhead(spring, 0)).toBe(1);
 });

@@ -1,8 +1,8 @@
 # @moerat/liquid-glass
 
 Liquid Glass for the web: refraction, frost, rim light and springy motion, drawn by one WebGL2
-renderer in a worker. The same pixels in Chromium, Electron, WebKit and Gecko, and frames
-at the display's rate, including 120 Hz in iOS Safari.
+renderer in a worker. It runs in Chromium, Electron, WebKit and Gecko and targets up to
+120 Hz on ProMotion devices in iOS Safari.
 
 The browser never composites the glass: no `backdrop-filter`, no SVG filters. The page captures
 its own DOM into a display list, the worker repaints it on the GPU and draws every glass surface
@@ -362,17 +362,55 @@ Chromium of the same age. It needs WebGL2 in workers, `OffscreenCanvas` and
 `transferControlToOffscreen()`. Where those are missing, or the GPU context fails, surfaces fall
 back to a translucent CSS background (`data-lg-fallback`) and `scene.error` says why.
 
-Every engine runs the same code. The only engine-specific paths are for 120 Hz on iOS:
+### High refresh rates on iOS
 
-- **Frame loop.** iOS Safari holds `requestAnimationFrame` to 60 Hz while the display runs at
-  120, but worker canvases can present at 120 when created with `desynchronized` (only enabled
-  there). Where `GestureEvent` exists, the loop runs on a MessageChannel + `setTimeout` grid
-  phase-locked to an empty rAF loop, two samples per 120 Hz frame.
-- **Boost.** A hidden 8 px scroller smooth-scrolls while something moves, which keeps ProMotion at
-  120 Hz.
-- **Input.** Touch drags on the tab bar, switch and slider go through invisible, endless native
-  scrollers laid over them ("controllers"), whose positions are read every tick: that is how
-  touch input reaches 120 Hz there. Mouse and pen use pointer events as everywhere else.
+On iPhones and iPads with WebKit gesture support, the scene uses the techniques described
+in [Rida F'kih's Safari article](https://rida.dev/blog/bypassing-ios-safari-60-fps-limit).
+Safari can limit page paints to 60 Hz even on a 120 Hz display.
+
+- **Rendering.** A MessageChannel and timer loop follows the phase of `requestAnimationFrame`.
+  The worker draws into transferred OffscreenCanvas placeholders that can present between page
+  paints. Switch and slider lenses travel inside a stationary canvas. A hidden smooth scroller
+  encourages ProMotion to raise the refresh rate during motion and stops after the scene rests.
+- **Touch.** Tabs, segments, switches, sliders, page controls and the color wheel use native
+  scroll positions sampled twice per target frame. Pressable buttons also listen for passive
+  touch moves so normal clicks and page scrolling still work. Mouse and pen keep pointer events.
+- **DOM motion.** `scene.glide(element, style)` writes inline styles and uses short Web Animations
+  for transforms, opacity and inset clips. Knobs and press feedback use this path.
+  Playback buffers 25 ms of samples. `scene.glideLead` estimates the
+  extra delay relative to the glass for predictable motion. A layout read during playback sees
+  the displayed position. Pass `null` for the style to cancel playback. Reduced motion and pages
+  already updating near 120 Hz use inline styles directly.
+- **Panels.** Menus, selects and popovers with `replaceTrigger` use the same liquid morph as
+  desktop. The label reveal and trigger face follow the glass frames reported by the worker.
+  A busy worker can slow the reveal. Standard popovers, submenus, dialogs and action sheets
+  use Web Animations to move rendered glass and content together.
+- **Tabs and sliders.** During a fold, WebKit plays the tab icons and labels from a single
+  set of spring keyframes. The worker still reshapes the bar and draws the interactive lens.
+  Slider drags position the lens and fill from the latest touch sample. The spring still
+  controls the stretch and release.
+
+The actual rate depends on WebKit, the display, power settings and the work per frame. Clips,
+blur, SVG paths and changing colors may still need page paints. With telemetry enabled,
+`input.unique`, `page.frame` and `worker.present` count changed controller samples, submitted
+frames and worker presentations. To verify distinct frames on the display, film a moving
+control with a high-speed camera and count the different positions over a known interval.
+
+On the demo site, tap **FPS** beside Copy or append `?fps=1` to a component URL. The table
+samples the first 300 ms of a press or panel transition. Open the popover with **Replace
+trigger** off, turn it on, dismiss the popover and reopen it. The table keeps both openings.
+**Page/s** counts animation frame callbacks and **Glass/s** counts worker redraws of the
+selected surface, scaled to one second. A brief animation may finish before the sample ends.
+On the tab bar demo, **Minimize**, **Expand** and **Tab input** all measure the bar itself.
+**First** measures the time from the start of sampling to the first glass redraw.
+**Max gap** measures the longest interval between subsequent redraws.
+**WAAPI** beside the action means the browser animates a layer. The glass may redraw once
+or even zero times while that layer moves. Neither counter measures displayed frames.
+
+In your own app, `scene.telemetry.subscribeFrames((at, redrawn) => { … })` returns an
+unsubscribe function. `at` is the worker completion timestamp on the page's
+`performance.now()` clock. Check `redrawn.includes(surface.id)` to exclude cached surfaces
+and unrelated motion. The worker collects IDs only while a subscriber is listening.
 
 Electron: use it like Chrome. For a window with a transparent background, pass `backdrop` (the
 color the glass should assume where the page is transparent).

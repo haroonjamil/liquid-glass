@@ -347,6 +347,8 @@ test("invalid select hides the trigger ring while morphed and matches proxy radi
     addSurface: (el) => fakeSurface(el),
     surfaceOf: () => null,
     frameOf: () => ({ next: 0, shown: 0 }),
+    glide() {},
+    glideLead: 0,
     animate: () => () => {},
     addSource: () => () => {},
     requestFrame() {},

@@ -18,6 +18,7 @@ import type { Entry, Values } from "../demos/registry";
 import { hrefOf, PHOTO_BY_ID, PHOTOS } from "../site";
 import type { Backdrop, PhotoId, StageMode, View } from "../site";
 import { ComponentDocs } from "./ComponentDocs";
+import { FrameMeter } from "./FrameMeter";
 import { Seg } from "./Seg";
 
 const TintPicker = lazy(() =>
@@ -63,6 +64,12 @@ export function LibraryMain({
   contentDir,
 }: LibraryMainProps) {
   const [targetMode, setTargetMode] = useState<StageMode>("preview");
+  const [fps, setFps] = useState(
+    () =>
+      typeof window !== "undefined" &&
+      new URLSearchParams(window.location.search).get("fps") === "1",
+  );
+  const [meterHost, setMeterHost] = useState<HTMLDivElement | null>(null);
   const [shownMode, setShownMode] = useState<StageMode>("preview");
   const [modePhase, setModePhase] = useState<"idle" | "out" | "in">("idle");
   const swapTimer = useRef<number | null>(null);
@@ -233,7 +240,19 @@ export function LibraryMain({
               ))}
             </div>
             <span className="bar-sep" aria-hidden="true" data-hidden={isCode ? "" : undefined} />
-            <CopyButton text={snippet} />
+            <div className="preview-tools">
+              {!isCode && (
+                <button
+                  type="button"
+                  className="fps-toggle"
+                  aria-pressed={fps}
+                  onClick={() => setFps((value) => !value)}
+                >
+                  FPS
+                </button>
+              )}
+              <CopyButton text={snippet} />
+            </div>
           </div>
         </div>
 
@@ -270,6 +289,7 @@ export function LibraryMain({
               adaptive={sceneAdaptive}
             >
               {demo}
+              {fps && meterHost && <FrameMeter key={entry.id} host={meterHost} demo={entry.name} />}
             </GlassScene>
           )}
           {veil && shownMode === "preview" && (
@@ -286,6 +306,7 @@ export function LibraryMain({
           )}
         </div>
 
+        {fps && shownMode === "preview" && <div ref={setMeterHost} />}
         <div className="playground" data-in="" style={enter(240, 4)}>
           {(entry.color
             ? entry.controls

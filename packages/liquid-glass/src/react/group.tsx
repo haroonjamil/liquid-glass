@@ -1,6 +1,6 @@
 import { useCallback, useContext, useMemo, useRef } from "react";
 import type { ComponentPropsWithRef } from "react";
-import type { Appearance, MaterialKind, Radii, Shape } from "../protocol";
+import type { Appearance, MaterialKind, Radii, Rect, Shape } from "../protocol";
 import type { GlassSurfaceHandle, SurfaceOptions } from "../scene/scene";
 import type { GroupJoin } from "./hooks";
 import {
@@ -37,6 +37,32 @@ const MERGE_PER_SPACING = 24 / 7.33;
 
 /** Fraction of the merge radius remaining as the satellite pieces fold in. */
 export const morphScale = new WeakMap<HTMLElement, number>();
+
+// A composited piece is displayed a little behind its spring. The worker needs
+// the spring's pose this tick, even when the displayed piece still has scale 0.
+export const morphPose = new WeakMap<HTMLElement, { x: number; y: number; scale: number }>();
+
+export function morphRect(element: HTMLElement, host: HTMLElement): Rect {
+  const piece = element.closest<HTMLElement>("[data-lg-piece]");
+  const pose = piece && morphPose.get(piece);
+  if (!piece || !pose || piece.parentElement !== host) return rectIn(element, host);
+  const { x, y, scale } = pose;
+  const local =
+    element.offsetParent === piece
+      ? {
+          x: element.offsetLeft,
+          y: element.offsetTop,
+          width: element.offsetWidth,
+          height: element.offsetHeight,
+        }
+      : rectIn(element, piece);
+  return {
+    x: piece.offsetLeft + x + (piece.offsetWidth * (1 - scale)) / 2 + local.x * scale,
+    y: piece.offsetTop + y + (piece.offsetHeight * (1 - scale)) / 2 + local.y * scale,
+    width: local.width * scale,
+    height: local.height * scale,
+  };
+}
 
 interface Member {
   readonly id: number;
@@ -168,7 +194,7 @@ export function GlassGroup({
     for (const member of members.current.values()) {
       // A member another part draws for a while (a menu's button while it morphs) is skipped.
       if (!member.element.isConnected || member.element.hasAttribute("data-lg-hidden")) continue;
-      const at = rectIn(member.element, host);
+      const at = morph ? morphRect(member.element, host) : rectIn(member.element, host);
       // Morph pieces scale around their centers. Their local press shapes and radii
       // need the same transform as the DOM labels, in the group's coordinate space.
       const scale = morph ? at.width / (member.element.offsetWidth || 1) : 1;

@@ -23,10 +23,12 @@ import { createPortal } from "react-dom";
 import type { Appearance, MaterialKind, Rect, Shape } from "../protocol";
 import { createSpring, springSet, springTo, stepSpring, type Spring } from "../core/spring";
 import { contentBlur, setFilter } from "../motion/menu";
+import { panelSampleHz, playTracks } from "../scene/ios/panel";
 import { ActionButton, GlassButton } from "./button";
 import type { GlassButtonProps } from "./button";
 import { mergeProps } from "./surface";
 import {
+  glideStyle,
   runMotion,
   GroupContext,
   SceneContext,
@@ -98,6 +100,41 @@ function stepDialogMotion(motion: DialogMotion, dt: number): boolean {
   moving = stepSpring(motion.alpha, dt) || moving;
   moving = stepSpring(motion.scrim, dt) || moving;
   return moving;
+}
+
+// Keep the panel, backdrop and slide on the same timeline, with the original
+// independent spring parameters. Sample a copy so reversals can resume in place.
+function dialogFrames(state: DialogMotion, sheet: boolean, opening: boolean) {
+  const sample = {
+    scale: { ...state.scale },
+    shift: { ...state.shift },
+    alpha: { ...state.alpha },
+    scrim: { ...state.scrim },
+  };
+  const read = () => ({
+    transform: `translate3d(0,${sample.shift.value}px,0) scale(${sheet ? 1 : sample.scale.value})`,
+    opacity: clamp01(sample.alpha.value),
+    backdrop: clamp01(sample.scrim.value),
+  });
+  const frames = [read()];
+  for (let i = 0; i < panelSampleHz; i++) {
+    stepDialogMotion(sample, 1 / panelSampleHz);
+    const settled = opening
+      ? Math.abs(sample.shift.value) < 0.05 &&
+        Math.abs(sample.shift.velocity) < 1 &&
+        (sheet ||
+          (Math.abs(sample.scale.value - 1) < 0.0005 && Math.abs(sample.scale.velocity) < 0.01)) &&
+        sample.scrim.value >= 0.998 &&
+        sample.alpha.value >= 0.998
+      : sample.alpha.value <= 0.008 && sample.scrim.value <= 0.008;
+    if (settled || i === panelSampleHz - 1) {
+      for (const spring of Object.values(sample)) springSet(spring, spring.target);
+      frames.push(read());
+      break;
+    }
+    frames.push(read());
+  }
+  return frames;
 }
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
@@ -369,6 +406,7 @@ function DialogPanel({
     const inner = content.current;
     if (!node || !inner) return;
     const opening = dialog.open;
+    if (opening && scene?.controllers && !scene.error && !surface) return;
     const sheet = placement === "bottom";
     const travel = sheet ? node.offsetHeight + 40 : undefined;
     const state = (motionRef.current ??= createDialogMotion(travel));
@@ -383,7 +421,7 @@ function DialogPanel({
       const scrimAlpha = clamp01(state.scrim.value);
       const blur = opening ? 3.2 * (1 - a) : 0;
 
-      if (scrim.current) scrim.current.style.opacity = String(scrimAlpha);
+      if (scrim.current) glideStyle(scene, scrim.current, { opacity: String(scrimAlpha) });
 
       const still = opening && Math.abs(s - 1) < 0.0005 && Math.abs(dy) < 0.05 && a >= 0.998;
 
@@ -402,19 +440,22 @@ function DialogPanel({
             "dialog",
           );
         }
+        glideStyle(scene, node, null);
         if (node.style.transform) node.style.transform = "";
         if (node.style.opacity) node.style.opacity = "";
-        inner.style.transform = still
-          ? ""
-          : `translate3d(0,${dy.toFixed(2)}px,0) scale(${s.toFixed(4)})`;
-        inner.style.opacity = a >= 0.998 ? "" : String(a);
+        // The content follows the body the worker draws.
+        glideStyle(scene, inner, {
+          transform: still ? "" : `translate3d(0,${dy.toFixed(2)}px,0) scale(${s.toFixed(4)})`,
+          opacity: a >= 0.998 ? "" : String(a),
+        });
         setFilter(inner, contentBlur(blur, a));
       } else {
         // A sheet travels beyond the canvas, so move the whole surface as in CSS fallback.
-        node.style.transform = still
-          ? ""
-          : `translate3d(0,${dy.toFixed(2)}px,0) scale(${s.toFixed(4)})`;
-        node.style.opacity = a >= 0.998 ? "" : String(a);
+        glideStyle(scene, node, {
+          transform: still ? "" : `translate3d(0,${dy.toFixed(2)}px,0) scale(${s.toFixed(4)})`,
+          opacity: a >= 0.998 ? "" : String(a),
+        });
+        glideStyle(scene, inner, null);
         if (inner.style.transform) inner.style.transform = "";
         if (inner.style.opacity) inner.style.opacity = "";
         setFilter(inner, contentBlur(blur, a));
@@ -424,8 +465,11 @@ function DialogPanel({
     const finish = () => {
       if (opening) {
         if (useGlassBody) surface?.setShapes([], "dialog");
+        glideStyle(scene, node, null);
+        if (scrim.current) glideStyle(scene, scrim.current, null);
         if (node.style.transform) node.style.transform = "";
         if (node.style.opacity) node.style.opacity = "";
+        glideStyle(scene, inner, null);
         if (inner.style.transform) inner.style.transform = "";
         if (inner.style.opacity) inner.style.opacity = "";
         if (inner.style.filter) inner.style.filter = "";
@@ -436,6 +480,26 @@ function DialogPanel({
       setShown(false);
     };
 
+    if (!instant && scene?.controllers && !scene.error && scrim.current) {
+      const frames = dialogFrames(state, sheet, opening);
+      const stop = playTracks(
+        scene,
+        [
+          { element: node, frame: ({ transform, opacity }) => ({ transform, opacity }) },
+          { element: scrim.current, frame: (frame) => ({ opacity: frame.backdrop }) },
+        ],
+        frames,
+        {
+          releaseOnFinish: opening,
+          interrupt: (seconds) => stepDialogMotion(state, seconds),
+          done: () => {
+            for (const spring of Object.values(state)) springSet(spring, spring.target);
+            finish();
+          },
+        },
+      );
+      if (stop) return stop;
+    }
     apply();
     if (instant) {
       finish();

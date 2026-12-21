@@ -2,8 +2,26 @@
 
 ## Unreleased
 
+- Pressed buttons stay above their neighbors through release. Focus rings follow the glass.
+  The button demo now shows how to merge nearby buttons with `GlassGroup`.
+- Removed page blur and dimming when hovering over the component sidebar.
+- Added an opt-in FPS readout to demo previews and per-surface worker redraw timestamps
+  via `scene.telemetry.subscribeFrames()`.
+- Restored the liquid morph on iOS for menus, selects and popovers with `replaceTrigger`.
+  Labels and the trigger face now follow the glass frames reported by the worker.
+  Standard popovers, dialogs and action sheets use Web Animations.
+- Folding tab labels now use a single set of keyframes on iOS. The demo measures the
+  bar separately for minimize, expand and touch input.
+- Late iOS input samples run without waiting for another timer. The worker releases
+  oversized buffers sooner when a small control follows a large panel.
 - Added `GlassMorph`, `GlassPageControl`, `GlassPopover` and `GlassActionSheet`.
 - Added manual and scroll-driven minimization to `GlassTabBar`.
+- Extended high-refresh iOS input to page controls and the color wheel. Switches and sliders
+  now draw their moving lenses on fixed canvases. Desktop Safari keeps its native frame loop.
+- Added `scene.glide()` for DOM motion between page paints, including press feedback
+  and moving knobs on iOS.
+- Reduced iOS layout work during menu and popover transitions. Submenus scale the rendered
+  panel as a unit, and slider thumbs follow touch input directly.
 
 ## 0.1.0
 

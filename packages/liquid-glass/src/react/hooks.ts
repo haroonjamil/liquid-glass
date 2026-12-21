@@ -12,6 +12,8 @@ import type { Ref, RefCallback } from "react";
 import type { Appearance, Radii, Rect, Shape } from "../protocol";
 import type { GlassScene, GlassSurfaceHandle, GlassTone, SurfaceOptions } from "../scene/scene";
 import type { DragPadHandlers } from "../scene/ios/drag-pad";
+import { writeInline, type GlideStyle } from "../scene/ios/glide";
+import { panelAnimationId } from "../scene/ios/panel";
 import type { TelemetryReport } from "../scene/telemetry";
 // Types only: the engine is loaded on demand by `<GlassScene>`, never with the React entry.
 import type * as EngineModule from "./engine";
@@ -442,7 +444,11 @@ export function animationsRunningAt(now: number, doc: Document): boolean {
     animationsDoc = doc;
     animationsRunning =
       typeof doc.getAnimations === "function" &&
-      doc.getAnimations().some((animation) => animation.playState === "running");
+      doc
+        .getAnimations()
+        .some(
+          (animation) => animation.playState === "running" && animation.id !== panelAnimationId,
+        );
   }
   return animationsRunning;
 }
@@ -542,6 +548,19 @@ export function useDragPad(
     };
   }, [scene, element, enabled]);
   return active;
+}
+
+/**
+ * `GlassScene.glide` for components that also run without a scene: there, the styles written
+ * inline.
+ */
+export function glideStyle(
+  scene: GlassScene | null,
+  element: HTMLElement,
+  style: GlideStyle | null,
+): void {
+  if (scene) scene.glide(element, style);
+  else if (style) writeInline(element, style);
 }
 
 export function runMotion(

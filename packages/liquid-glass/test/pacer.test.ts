@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "vite-plus/test";
+import { afterEach, expect, test, vi } from "vite-plus/test";
 import { createPacer, loop } from "../src/scene/pacer";
 import { createTelemetry } from "../src/scene/telemetry";
 
@@ -9,7 +9,62 @@ const saved = {
   cancelAnimationFrame: globalThis.cancelAnimationFrame,
 };
 
-afterEach(() => Object.assign(globalThis, saved));
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+  Object.assign(globalThis, saved);
+});
+
+test("iOS draws immediately after late messages without replaying missed slots", () => {
+  display();
+  vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+  const queue: Array<() => void> = [];
+  vi.stubGlobal(
+    "MessageChannel",
+    class {
+      receive = () => {};
+      port1 = {
+        addEventListener: (_: string, fn: () => void) => {
+          this.receive = fn;
+        },
+        start() {},
+        close() {},
+      };
+      port2 = { postMessage: () => queue.push(this.receive), close() {} };
+    },
+  );
+  const draws: number[] = [];
+  const pacer = createPacer({
+    gesture: true,
+    boost: null,
+    telemetry: createTelemetry({ enabled: false }),
+    sample() {},
+    wants: () => ({ draw: true, awake: true }),
+    inFlight: () => 0,
+    draw(now) {
+      draws.push(now);
+      return true;
+    },
+    step() {},
+    park() {},
+  });
+  pacer.wake();
+  const deliver = (delay: number) => {
+    vi.advanceTimersByTime(delay);
+    expect(queue).toHaveLength(1);
+    queue.shift()!();
+  };
+  deliver(0);
+  deliver(9);
+  deliver(9);
+  deliver(53);
+  expect(draws).toEqual([0, 9, 18, 71]);
+  deliver(0);
+  expect(queue).toHaveLength(0);
+  expect(vi.getTimerCount()).toBe(1);
+  pacer.destroy();
+  expect(vi.getTimerCount()).toBe(0);
+});
 
 /** A display that runs at `hz` (default 60 Hz) when told to. */
 function display(hz = 60) {

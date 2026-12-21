@@ -42,7 +42,7 @@ export const minFrameMs = 1000 / loop.displayHz - 1000 / loop.displayHz / loop.s
 const sampleMs = 1000 / loop.displayHz / loop.samplesPerFrame;
 
 export interface PacerOptions {
-  /** True where `GestureEvent` exists: use the phase-locked timer loop and the boost. */
+  /** Use the phase-locked timer loop and the boost on iOS WebKit. */
   readonly gesture: boolean;
   readonly boost: Boost | null;
   readonly telemetry: Telemetry;
@@ -85,7 +85,8 @@ export function createPacer(options: PacerOptions): Pacer {
     window.clearTimeout(portTimer);
     portTimer = 0;
   };
-  let target = 0;
+  let target = -Infinity;
+  let messagePending = false;
   let activeAt = 0;
   let lastDrawAt = -Infinity;
   let lastStepAt = performance.now();
@@ -200,8 +201,11 @@ export function createPacer(options: PacerOptions): Pacer {
 
   const schedule = () => {
     if (destroyed) return;
-    if (channel) channel.port2.postMessage(0);
-    else frame = requestAnimationFrame(tick);
+    if (!channel) frame = requestAnimationFrame(tick);
+    else if (!messagePending) {
+      messagePending = true;
+      channel.port2.postMessage(0);
+    }
   };
 
   if (channel) {
@@ -209,10 +213,21 @@ export function createPacer(options: PacerOptions): Pacer {
     const slot = (anchor: number, at: number) =>
       anchor + Math.ceil((at - anchor + loop.leadMs) / sampleMs) * sampleMs - loop.leadMs;
     channel.port1.addEventListener("message", () => {
+      messagePending = false;
       if (destroyed || !running) return;
       const now = performance.now();
-      target = slot(vsync.at, Math.max(now, target + sampleMs / 2));
+      const next = slot(vsync.at, target + sampleMs / 2);
       clearPortTimer();
+      // If rendering or a busy event queue ran past a sample, read input now.
+      // Rounding up again here loses a whole slot, often the one due to draw.
+      // Skip older slots after a stall instead of replaying them in a burst.
+      if (next <= now) {
+        target =
+          vsync.at + Math.floor((now - vsync.at + loop.leadMs) / sampleMs) * sampleMs - loop.leadMs;
+        tick();
+        return;
+      }
+      target = next;
       portTimer = window.setTimeout(
         () => {
           portTimer = 0;
@@ -249,6 +264,7 @@ export function createPacer(options: PacerOptions): Pacer {
       frame = 0;
       clearPortTimer();
       activeAt = performance.now();
+      target = activeAt;
       woken = true;
       startVsync();
       running = true;
@@ -262,6 +278,7 @@ export function createPacer(options: PacerOptions): Pacer {
       if (running) return;
       // Parked time is not motion time, and no gap spans it.
       lastStepAt = performance.now();
+      target = -Infinity;
       wanted = false;
       running = true;
       schedule();

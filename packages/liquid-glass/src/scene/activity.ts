@@ -13,6 +13,9 @@
  * Animations inside a surface don't move it; the capture handles what they repaint.
  */
 
+import { glideAnimationId } from "./ios/glide";
+import { panelAnimationId } from "./ios/panel";
+
 export interface Activity {
   /** Whether anything that may move a surface is running. Call it from the frame loop. */
   readonly active: boolean;
@@ -34,6 +37,16 @@ export interface Activity {
 export const SCAN_EVERY_MS = 16;
 /** Script animations are looked up at most this often (ms) while idle without input or mutations. */
 export const IDLE_SCAN_MS = 250;
+
+/**
+ * Whether an animation is one the page (or the app) started from script. Not the scene's own
+ * playback of styles it wrote inline (`ios/glide`), whose every value a mutation already
+ * announced.
+ */
+export const isScripted = (animation: Animation): boolean =>
+  !("animationName" in animation || "transitionProperty" in animation) &&
+  animation.id !== glideAnimationId &&
+  animation.id !== panelAnimationId;
 
 export function createActivity(doc: Document, onChange: () => void): Activity {
   const running = new Map<Element, Set<string>>();
@@ -107,9 +120,8 @@ export function createActivity(doc: Document, onChange: () => void): Activity {
     }
     let found = false;
     for (const animation of doc.getAnimations()) {
-      if (animation.playState !== "running") continue;
-      if (!("animationName" in animation || "transitionProperty" in animation))
-        allRunningScripted.push(animation);
+      if (animation.playState !== "running" || animation.id === panelAnimationId) continue;
+      if (isScripted(animation)) allRunningScripted.push(animation);
       if (scanned.has(animation)) continue;
       let moving = seen.get(animation);
       if (moving === undefined) {

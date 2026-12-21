@@ -118,6 +118,7 @@ export function MenuDemo({ values }: DemoProps) {
       <GlassMenuSubmenu presentation={values.submenu === "side" ? "side" : "stack"}>
         <GlassMenuSubmenuTrigger icon={icon("Sort")}>Sort By</GlassMenuSubmenuTrigger>
         <GlassMenuSubmenuPopup
+          data-fps-submenu=""
           side={align === "end" ? "left" : "right"}
           material={material}
           tint={tint}

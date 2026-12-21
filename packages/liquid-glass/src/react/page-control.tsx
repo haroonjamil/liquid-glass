@@ -1,6 +1,15 @@
-import { useRef, type ComponentPropsWithRef, type PointerEvent } from "react";
+import { useRef, useState, type ComponentPropsWithRef, type PointerEvent } from "react";
 import { GlassSurface, type GlassSurfaceOwnProps } from "./surface";
-import { capturePointer, chain, useControllable } from "./hooks";
+import {
+  capturePointer,
+  chain,
+  rectIn,
+  useControllable,
+  useDragPad,
+  useGlassScene,
+  useIsomorphicLayoutEffect,
+  useMergedRef,
+} from "./hooks";
 
 export interface GlassPageControlProps
   extends
@@ -37,11 +46,15 @@ export function GlassPageControl({
   onPointerCancel,
   onLostPointerCapture,
   onKeyDown,
+  ref,
   ...props
 }: GlassPageControlProps) {
   const [raw, setPage] = useControllable(value, defaultValue, onValueChange);
+  const scene = useGlassScene();
+  const [host, setHost] = useState<HTMLDivElement | null>(null);
+  const mergedRef = useMergedRef<HTMLDivElement>(ref, setHost);
   const drag = useRef<{
-    id: number;
+    id: number | null;
     start: number;
     first: number;
     pitch: number;
@@ -52,23 +65,56 @@ export function GlassPageControl({
   const clamp = (i: number) => Math.max(0, Math.min(total - 1, integer(i)));
   const page = clamp(raw);
   const first = Math.min(total - visible, Math.max(0, page - Math.floor(visible / 2)));
-  if (!total || (total === 1 && hidesForSinglePage)) return null;
-  const scrub = (e: PointerEvent<HTMLDivElement>) => {
+  const scrub = (x: number, id: number | null, down = false) => {
     const d = drag.current;
-    if (!d || disabled || e.pointerId !== d.id) return;
-    const offset = (e.clientX - d.start) * (d.rtl ? -1 : 1);
+    if (!d || disabled || id !== d.id) return;
+    const offset = (x - d.start) * (d.rtl ? -1 : 1);
     const delta = Math.round(offset / d.pitch);
     // Tapping the end padding selects the nearest visible dot. A captured
     // drag may continue past either end to reach pages outside the window.
-    const index = e.type === "pointerdown" ? Math.min(visible - 1, Math.max(0, delta)) : delta;
+    const index = down ? Math.min(visible - 1, Math.max(0, delta)) : delta;
     setPage(clamp(d.first + index));
   };
+  const begin = (x: number, id: number | null) => {
+    const dots = host?.querySelector("[data-lg-dots]");
+    if (!host || !dots || disabled || drag.current || !visible) return false;
+    // Pad positions are local CSS pixels, pointer positions are viewport pixels.
+    const row = id === null ? rectIn(dots, host) : dots.getBoundingClientRect();
+    const rtl = getComputedStyle(host).direction === "rtl";
+    const pitch = row.width / visible || 16;
+    drag.current = {
+      id,
+      start: row.x + (rtl ? row.width - pitch / 2 : pitch / 2),
+      first,
+      pitch,
+      rtl,
+    };
+    scrub(x, id, true);
+    return true;
+  };
+  const padded = useDragPad(
+    scene,
+    host,
+    {
+      down: ({ x }) => begin(x, null),
+      move: ({ x }) => scrub(x, null),
+      up: () => {
+        drag.current = null;
+      },
+    },
+    !disabled,
+  );
+  useIsomorphicLayoutEffect(() => {
+    if (!host || disabled) drag.current = null;
+  }, [host, disabled]);
+  if (!total || (total === 1 && hidesForSinglePage)) return null;
   const finish = (e: PointerEvent<HTMLDivElement>) => {
     if (drag.current?.id === e.pointerId) drag.current = null;
   };
   return (
     <GlassSurface
       {...props}
+      ref={mergedRef}
       radius="capsule"
       floating
       role="slider"
@@ -83,23 +129,12 @@ export function GlassPageControl({
       onPointerDown={(e) => {
         onPointerDown?.(e);
         if (disabled || e.defaultPrevented || e.button !== 0 || drag.current) return;
-        const el = e.currentTarget;
-        const row = el.querySelector("[data-lg-dots]")!.getBoundingClientRect();
-        const rtl = getComputedStyle(el).direction === "rtl";
-        const pitch = row.width / visible || 16;
-        drag.current = {
-          id: e.pointerId,
-          start: rtl ? row.right - pitch / 2 : row.left + pitch / 2,
-          first,
-          pitch,
-          rtl,
-        };
-        capturePointer(el, e.pointerId);
-        scrub(e);
+        if (padded && e.pointerType === "touch") return;
+        if (begin(e.clientX, e.pointerId)) capturePointer(e.currentTarget, e.pointerId);
       }}
       onPointerMove={(e) => {
         onPointerMove?.(e);
-        if (!e.defaultPrevented) scrub(e);
+        if (!e.defaultPrevented) scrub(e.clientX, e.pointerId);
       }}
       onPointerUp={(e) => {
         onPointerUp?.(e);

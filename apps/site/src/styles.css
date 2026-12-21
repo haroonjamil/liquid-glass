@@ -1114,8 +1114,6 @@ section.rows ul {
   will-change: transform;
   transition:
     color var(--t-hover) ease,
-    filter 200ms var(--ease-out),
-    opacity 200ms var(--ease-out),
     transform 220ms var(--ease-out);
 }
 
@@ -1127,14 +1125,14 @@ section.rows ul {
   /* The item under the pointer grows a touch, anchored at its icon so the label doesn't
      drift sideways. */
   .lib-rail-list a:hover,
-  .lib-rail-list a[data-hot] {
+  .lib-rail-list a:focus-visible {
     transform: scale(1.045);
   }
 }
 
 .lib-rail-list a:active {
   transform: scale(1.01);
-  transition-duration: var(--t-hover), 200ms, 200ms, var(--t-press);
+  transition-duration: var(--t-hover), var(--t-press);
 }
 
 .lib-rail-list a[aria-current="page"] {
@@ -1154,48 +1152,7 @@ section.rows ul {
   }
 }
 
-/* Signature hover-to-blur interaction (outside GlassScene, compositor filter only).
-   Engaging is held back in JS until the pointer settles (ENGAGE_DELAY_MS), so passing over
-   the rail never flashes the page. Once engaged, moving item to item is immediate; letting
-   go eases the page back a little slower than it went, so it doesn't snap. */
-@media (hover: hover) and (pointer: fine) and (min-width: 1080px) {
-  .rail-top,
-  .rail-repo,
-  .lib-main-slot {
-    transition:
-      color var(--t-hover) ease,
-      filter 260ms var(--ease-out);
-  }
-
-  .site[data-engaged] :is(.rail-top, .rail-repo, .lib-main-slot) {
-    filter: blur(4px) opacity(0.45);
-    transition-duration: 200ms;
-  }
-
-  .site[data-engaged] .lib-rail-list a:not([data-hot]) {
-    filter: blur(1.5px);
-    opacity: 0.35;
-  }
-
-  .site[data-engaged] .lib-rail-list a[data-hot] {
-    color: var(--ink);
-    transition-duration: 90ms, 200ms, 200ms;
-  }
-
-  .lib-rail h2 {
-    filter: none;
-    opacity: 1;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .site[data-engaged] :is(.rail-top, .rail-repo, .lib-main-slot) {
-    filter: opacity(0.45);
-  }
-  .site[data-engaged] .lib-rail-list a:not([data-hot]) {
-    filter: none;
-    opacity: 0.35;
-  }
   .lib-rail-list a {
     transform: none !important;
   }
@@ -1510,6 +1467,83 @@ section.rows ul {
   align-items: center;
   justify-content: space-between;
   column-gap: 12px;
+}
+
+.preview-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.fps-toggle {
+  color: var(--label-ink);
+  font: 500 12px/1 var(--font-mono);
+  background: transparent;
+  cursor: pointer;
+  border: 0;
+  border-radius: 6px;
+  min-width: 44px;
+  min-height: 32px;
+}
+
+.fps-toggle[aria-pressed="true"] {
+  background: var(--wash);
+  color: var(--ink);
+}
+
+.fps-report {
+  margin-top: 12px;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--rule);
+  border-radius: 14px;
+  font: 12px/1.5 var(--font-sans);
+  color: var(--ink-2);
+}
+
+.fps-report table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.fps-report :is(th, td) {
+  font-weight: 500;
+  padding: 5px 0;
+}
+
+.fps-report :is(th, td) + :is(th, td) {
+  padding-left: 6px;
+}
+
+@media (max-width: 375px) {
+  .fps-report table {
+    font-size: 11px;
+  }
+}
+
+.fps-report :is(th, td):first-child {
+  text-align: left;
+  white-space: normal;
+}
+
+.fps-report tbody tr {
+  border-top: 1px solid var(--rule-soft);
+  color: var(--ink);
+}
+
+.fps-report th small {
+  display: block;
+  font-size: 10px;
+  color: var(--ink-2);
+}
+
+.fps-report td:not(:first-child) {
+  font-family: var(--font-mono);
+}
+
+.fps-report p {
+  margin: 6px 0 0;
 }
 
 .bar-right {
@@ -1836,7 +1870,7 @@ section.rows ul {
   .bar-right {
     display: contents;
   }
-  .bar-right .copy-pill {
+  .bar-right .preview-tools {
     order: -1;
     justify-self: end;
   }
@@ -1859,23 +1893,13 @@ section.rows ul {
   margin-top: var(--s-1);
 }
 
-/* Filters also establish a containing block for fixed panels. Keep the rail's
-   dimming, but never start (or finish) a blur transition above a live portal. */
+/* Keep fixed panels anchored to the viewport during a page transition. */
 .lib-main-slot:has(
   [data-lg-popover],
   [data-lg-menu-popup],
   [data-lg-dialog-overlay]:not([data-contained])
 ) {
   filter: none !important;
-  transition: opacity 260ms var(--ease-out);
-}
-.site[data-engaged]
-  .lib-main-slot:has(
-    [data-lg-popover],
-    [data-lg-menu-popup],
-    [data-lg-dialog-overlay]:not([data-contained])
-  ) {
-  opacity: 0.45;
 }
 
 /* A transformed ancestor would place the fixed menu or dialog relative to the preview. */

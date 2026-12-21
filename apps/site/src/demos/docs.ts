@@ -118,10 +118,10 @@ export function Root({ children }: { children: React.ReactNode }) {
 </GlassActionSheetAction>`,
   },
   button: {
-    importLine: 'import { GlassButton } from "@moerat/liquid-glass/react";',
+    importLine: 'import { GlassButton, GlassGroup } from "@moerat/liquid-glass/react";',
     noteTitle: "Styling a toolbar button",
     noteParagraphs: [
-      "Press and hold the button, then release it to see it spring back. Turn on `specular` and move your pointer across it to see the highlight follow you. Since `GlassButton` renders a native `<button>`, you can also tab to it to see its focus style.",
+      "Drag Cancel toward Save and release it. Buttons in a `GlassGroup` share a glass surface and merge when their edges come within `spacing` pixels (7.33 by default). Turn on `specular` and move your pointer across it to see the highlight follow you. Since `GlassButton` renders a native `<button>`, you can also tab to it to see its focus style.",
       "For a deeper tint, pick a color and select Strong. The `tint` value in the usage example already includes the opacity.",
       "To fit a button into a compact toolbar, adjust `--lg-button-height`, `--lg-button-padding` and `--lg-button-radius`. The glass follows the new shape. The CSS below makes a 32-pixel-tall pill.",
     ],

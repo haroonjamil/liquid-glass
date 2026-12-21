@@ -40,14 +40,14 @@ const shapes: Shape[] = [
   },
 ];
 
-function setup() {
+function setup(desynchronized = false) {
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
   const canvas = {
     width: 256,
     height: 256,
     transferToImageBitmap: () => ({ close() {} }),
   } as unknown as OffscreenCanvas;
-  const renderer = new Renderer(canvas, recordingGl().gl, false);
+  const renderer = new Renderer(canvas, recordingGl().gl, desynchronized);
   const placeholder = () => {
     const context = { globalCompositeOperation: "", clearRect() {}, drawImage() {} };
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion
@@ -79,8 +79,41 @@ function setup() {
       offscreen: [],
     };
   };
-  return { renderer, placeholder, update };
+  return { renderer, placeholder, update, canvas };
 }
+
+test("iOS releases an oversized shared buffer during sustained small draws without resizing for brief dips", () => {
+  for (const ios of [true, false]) {
+    const { renderer, update, canvas } = setup(ios);
+    const draw = (x: number, width: number, height: number) => {
+      const rect = { x: 0, y: 0, width, height };
+      const frame = update(x, {
+        material,
+        shapes: shapes.map((shape) => ({ ...shape, rect })),
+        size: { width, height },
+        screen: { ...rect, x, y: 10 },
+      });
+      expect(renderer.render(renderer.complete(frame)).surfaces).toBe(1);
+    };
+    draw(10, 640, 520);
+    const large = canvas.width * canvas.height;
+    for (let i = 0; i < 6; i++) draw(i, 100, 40);
+    expect(canvas.width * canvas.height).toBe(large);
+    draw(10, 640, 520);
+    for (let i = 0; i < 16; i++) draw(i, 100, 40);
+    if (ios) expect(canvas.width * canvas.height).toBeLessThan(large / 4);
+    else expect(canvas.width * canvas.height).toBe(large);
+  }
+});
+
+test("frame tracing lists only redraws and skips collecting IDs by default", () => {
+  const { renderer, update } = setup();
+  const draw = (frame: FrameUpdate) => renderer.render(renderer.complete(frame));
+  expect(draw(update(10, { material, shapes })).redrawn).toBeUndefined();
+  expect(draw({ ...update(10), trace: true }).redrawn).toEqual([]);
+  expect(draw({ ...update(30), trace: true }).redrawn).toEqual([1]);
+  expect(draw(update(50)).redrawn).toBeUndefined();
+});
 
 test("a frame without material and shapes draws with the ones last sent", () => {
   const { renderer, update } = setup();
