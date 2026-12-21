@@ -116,6 +116,7 @@ const PLACEHOLDER: Rgba = [0.5, 0.5, 0.5, 0.18];
 /** Clip rects for an axis that does not clip. */
 const HUGE = 1e7;
 const LABELS = "data-lg-labels";
+const INK = "data-lg-ink";
 /** Set while labels hidden for the glass are shown to be read: no fade may start from hidden. */
 const LIFTED = "data-lg-lifted";
 const SHEET_MAX_W = 1024;
@@ -242,7 +243,7 @@ export class Walker {
   private nextSheet = 1;
   private nextKey = 1;
   private readonly range = document.createRange();
-  private lifted: Element[] = [];
+  private lifted: { host: Element; attribute: string }[] = [];
   private snapshots = new WeakMap<Element, number>();
   dpr = 1;
   /** Prefix of text-run cache keys; bumped when fonts load so stale runs are not reused. */
@@ -291,8 +292,8 @@ export class Walker {
   /** Put back what `begin` and the walk lifted. Always called, in the same task. */
   end(): void {
     this.pendingText.clear();
-    for (const host of this.lifted) {
-      host.setAttribute(LABELS, "");
+    for (const { host, attribute } of this.lifted) {
+      host.setAttribute(attribute, "");
       host.removeAttribute(LIFTED);
     }
     this.lifted = [];
@@ -415,10 +416,12 @@ export class Walker {
   }
 
   private lift(host: Element): void {
-    if (!host.hasAttribute(LABELS)) return;
+    // Neither hidden labels nor temporary native selection ink belong in the texture.
+    const attribute = host.hasAttribute(LABELS) ? LABELS : INK;
+    if (!host.hasAttribute(attribute)) return;
     host.setAttribute(LIFTED, "");
-    host.removeAttribute(LABELS);
-    this.lifted.push(host);
+    host.removeAttribute(attribute);
+    this.lifted.push({ host, attribute });
   }
 
   private key(node: Node, part: number): number {

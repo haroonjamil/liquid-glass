@@ -148,8 +148,7 @@ export interface SurfaceOptions {
   /** The shadow will lift (a menu's button): keep room for a floating shadow from the start. */
   readonly liftable?: boolean;
   /**
-   * On touch screens, keep the canvas as it is when the element gets smaller, for glass that
-   * grows back. Safari can show a resized canvas's picture in its old box for a frame.
+   * Keep the canvas in place when a folding surface switches to its smaller resting box.
    */
   readonly steady?: boolean;
 }
@@ -367,7 +366,7 @@ interface SurfaceRecord {
   enterFrom: number;
   enterPolls: number;
   labelsShown: boolean;
-  /** Sequence of the first frame that drew it with labels in glass. */
+  /** First frame with the requested label mode, for synchronizing the native labels. */
   labelsFrom: number;
   rank: number;
   handle: GlassSurfaceHandle;
@@ -1051,17 +1050,13 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       if (record.options.labelsInGlass) capture?.invalidate(record.element);
     }
     if (
-      !record.labelsShown &&
-      record.options.labelsInGlass &&
+      record.labelsShown !== record.options.labelsInGlass &&
       record.labelsFrom > 0 &&
       presentedFrame >= record.labelsFrom
     ) {
-      record.labelsShown = true;
-      record.element.setAttribute("data-lg-labels", "");
-      if (record.element.hasAttribute("data-lg-ink")) {
-        record.element.removeAttribute("data-lg-ink");
-        capture?.invalidate(record.element);
-      }
+      record.labelsShown = record.options.labelsInGlass;
+      record.element.toggleAttribute("data-lg-labels", record.labelsShown);
+      record.element.removeAttribute("data-lg-ink");
     }
     return true;
   }
@@ -1246,7 +1241,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     record.visible = true;
     const sizeChanged = width !== record.size.width || height !== record.size.height;
     if (sizeChanged) {
-      if (record.options.steady && touchQuery.matches && record.placed) {
+      if (record.options.steady && record.placed) {
         const [top, right, bottom, left] = record.room ?? record.placedBleed;
         record.room = [
           top,
@@ -1268,10 +1263,11 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       record.styleDirty = false;
       record.host = clipsContent(style) && style.position !== "sticky" ? "sibling" : "child";
       record.style = record.host === "sibling" ? style : null;
-      if (!touchQuery.matches) record.offset = { left: element.offsetLeft, top: element.offsetTop };
+      if (!touchQuery.matches && !record.options.steady)
+        record.offset = { left: element.offsetLeft, top: element.offsetTop };
     }
     // Every time, so a change of size is compared with where the surface last was.
-    if (touchQuery.matches) {
+    if (touchQuery.matches || record.options.steady) {
       if (sizeChanged) holdPicture(record, (write) => writes.push(write));
       record.offset = { left: element.offsetLeft, top: element.offsetTop };
     }
@@ -1304,7 +1300,12 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
    */
   const holdPicture = (record: SurfaceRecord, write: (change: () => void) => void) => {
     const { canvas, element, offset } = record;
-    if (!touchQuery.matches || record.host !== "child" || !record.placed) return;
+    if (
+      (!touchQuery.matches && !record.options.steady) ||
+      record.host !== "child" ||
+      !record.placed
+    )
+      return;
     const dx = element.offsetLeft - offset.left;
     const dy = element.offsetTop - offset.top;
     if (!dx && !dy) return;
@@ -1800,7 +1801,13 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
         continue;
       }
       if (record.enterFrom === 0) record.enterFrom = sequence + 1;
-      if (record.options.labelsInGlass && !record.labelsFrom) record.labelsFrom = sequence + 1;
+      // After expansion the old bitmap can still be at the compact icon's position.
+      // Leave the native tabs visible until all of this bar's new icons have been sent.
+      const labelsInGlass =
+        record.options.labelsInGlass &&
+        (!record.options.steady || record.labelsFrom > 0 || capture.settled(record.id));
+      if (labelsInGlass !== record.labelsShown && !record.labelsFrom)
+        record.labelsFrom = sequence + 1;
       if (Number.isNaN(record.opacity)) record.opacity = opacityProduct(record.element, opacities);
       record.placedBleed = record.bleed;
       const update: Mutable<SurfaceUpdate> = {
@@ -1810,7 +1817,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
         size: record.size,
         opacity: record.opacity,
         bleed: record.bleed,
-        labelsInGlass: record.options.labelsInGlass,
+        labelsInGlass,
       };
       // Only what changed crosses to the worker, which keeps the rest.
       const shapes = shapesOf(record);
@@ -2020,12 +2027,18 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
         }
         if ("labelsInGlass" in next && (next.labelsInGlass ?? false) !== o.labelsInGlass) {
           o.labelsInGlass = next.labelsInGlass ?? false;
-          record.labelsShown = false;
           record.labelsFrom = 0;
-          element.removeAttribute("data-lg-labels");
-          // The native labels keep their selection color until the glass shows its own: on a
-          // phone that is long enough to see them without it.
-          element.toggleAttribute("data-lg-ink", o.labelsInGlass && touchQuery.matches);
+          // On a folding bar, the last glass frame still contains the expanded icons.
+          // Wait for the first native frame before revealing their DOM counterparts.
+          if (!o.steady || o.labelsInGlass) {
+            record.labelsShown = false;
+            element.removeAttribute("data-lg-labels");
+          }
+          // Keep the native selection color until the first frame with glass labels arrives.
+          element.toggleAttribute(
+            "data-lg-ink",
+            o.labelsInGlass && (touchQuery.matches || o.steady),
+          );
           capture?.invalidate(element);
         }
         record.material = null;

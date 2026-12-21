@@ -134,6 +134,8 @@ export class BitmapStore {
   private fail(resource: Resource): void {
     resource.state = "failed";
     resource.waiting.clear();
+    // Let a surface waiting for its last icon finish handing off its labels.
+    if (!this.disposed && resource.refs) this.onReady(resource);
   }
 
   acquire(resource: Resource): void {

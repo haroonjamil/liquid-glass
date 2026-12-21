@@ -222,7 +222,7 @@ export interface Shape {
   readonly tint: Rgba | null;
   /** Tint of labels seen through this bar's selection pill and moving lens. */
   readonly selectionColor?: Rgba;
-  /** Resolve the lifted tab's spectral rim separately from its labels. */
+  /** Use the tab bar's refraction and spectral rim for a lifted tab or segment. */
   readonly tabLens?: boolean;
   /** Remap captured labels with a deforming button body. */
   readonly stretchLabels?: boolean;

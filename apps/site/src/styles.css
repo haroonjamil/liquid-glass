@@ -2817,9 +2817,6 @@ section.rows ul {
 .demo-toggle-bar {
   margin-bottom: 20px;
 }
-.demo-tabbar-dock {
-  max-width: 100%;
-}
 .demo-tabbar-stage {
   /* Let the bar shrink within the preview instead of widening the grid mid-transition. */
   contain: inline-size;
@@ -2838,6 +2835,18 @@ section.rows ul {
 
 .demo-tabbar-dock {
   flex: none;
+  max-width: 100%;
+}
+
+.demo-tabbar-dock [data-lg-tabbar] {
+  --lg-tab-gap: 0px;
+  font-family: system-ui, sans-serif;
+  font-size: 9.5px;
+  letter-spacing: normal;
+}
+
+.demo-tabbar-dock [data-lg-tab] {
+  padding-top: 0;
 }
 
 .demo-menu-stage,

@@ -170,6 +170,43 @@ const tabs: LensLayout = {
   dpr: 2,
 };
 
+for (const count of [3, 4]) {
+  test(`all ${count} held tabs stay on the icon grid, including at the ends`, () => {
+    const bar = { ...tabs.bar, width: 80 * count + 18 };
+    const pitch = (bar.width - 16) / count;
+    const segments = Array.from({ length: count }, (_, i) => ({
+      x: 4 + pitch * i,
+      y: 4,
+      width: pitch + 8,
+      height: 50,
+    }));
+    const radii = { bar: "capsule", segment: null, restBar: bar } as const;
+    for (const [index, slot] of segments.entries()) {
+      const machine = createLensMachine({ bar, segments, dpr: 5 }, 1, { profile: "tabBar" });
+      machine.press(1, { x: centreOf(segments[1]), y: 29 }, 0);
+      machine.move({ x: centreOf(slot), y: 29 });
+      for (let i = 1; i <= hz; i++) machine.advance(1 / hz, (1000 * i) / hz);
+      const held = machine.advance(0, 1000);
+      const lens = lensShapes(held, radii).find((s) => s.role === "lens")!;
+      const left = held.bar.x - lens.rect.x;
+      const right = lens.rect.x + lens.rect.width - (held.bar.x + held.bar.width);
+      // The captured icons scale with the pressed bar across all columns.
+      const icon = held.bar.x + (centreOf(slot) / bar.width) * held.bar.width;
+      expect(centreOf(lens.rect)).toBeCloseTo(icon);
+      if (index === 0 || index === count - 1) {
+        const side = index === 0 ? left : right;
+        const top = held.bar.y - lens.rect.y;
+        expect(side).toBeGreaterThan(3.5);
+        expect(Math.abs(side - top)).toBeLessThan(0.5);
+      }
+      machine.release(true, 1000);
+      for (let i = 1; i <= hz; i++) machine.advance(1 / hz, 1000 + (1000 * i) / hz);
+      const rest = lensShapes(machine.advance(0, 2000), radii);
+      expect(rest.find((s) => s.role === "pill")?.rect.x).toBeCloseTo(slot.x);
+    }
+  });
+}
+
 test("the segmented lens clears both edges without moving the bar or resizing its resting pill", () => {
   const { press, run, release } = setup();
   press(0);
@@ -178,11 +215,16 @@ test("the segmented lens clears both edges without moving the bar or resizing it
   expect(held.lens.width).toBeCloseTo(118.4);
   expect(held.lens.height).toBeCloseTo(47.04);
   expect(held.magnify).toBeCloseTo(1.19);
+  const radii = { bar: "capsule", segment: null, restBar: layout().bar } as const;
+  const lens = lensShapes(held, radii).find((s) => s.role === "lens");
+  expect(lens).toMatchObject({ tabLens: true, rect: held.lens });
   release();
-  expect(run(1).pill).toEqual(segment(0));
+  const rest = run(1);
+  expect(rest.pill).toEqual(segment(0));
+  expect(lensShapes(rest, radii).some((s) => s.role === "lens")).toBe(false);
 });
 
-test("a held tab adds a 10 px outset independently of the column width", () => {
+test("a held tab grows by the same amount independently of the column width", () => {
   for (const extra of [0, 60]) {
     const wide = {
       ...tabs,
@@ -195,10 +237,10 @@ test("a held tab adds a 10 px outset independently of the column width", () => {
     machine.press(1, { x: wide.bar.width / 2, y: 29 }, 0);
     for (let i = 1; i < hz; i++) machine.advance(1 / hz, (1000 * i) / hz);
     const held = machine.advance(1 / hz, 1000);
-    expect(held.lens.width).toBeCloseTo(108 + extra);
+    expect(held.lens.width).toBeCloseTo(109.5 + extra);
     expect(held.lens.height).toBeCloseTo(70);
-    expect(held.bar.width / wide.bar.width).toBeCloseTo(1.047, 3);
-    expect(held).toMatchObject({ lensAlpha: 1, pillAlpha: 0, magnify: 1.12, moving: false });
+    expect(held.bar.width / wide.bar.width).toBeCloseTo(1.06, 3);
+    expect(held).toMatchObject({ lensAlpha: 1, pillAlpha: 0, magnify: 1.15, moving: false });
     expect(centreOf(held.lens)).toBeCloseTo(wide.bar.width / 2);
   }
 });

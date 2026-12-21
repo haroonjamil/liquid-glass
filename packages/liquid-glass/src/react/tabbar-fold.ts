@@ -4,6 +4,7 @@ import type { GlassScene } from "../scene/scene";
 import type { Radii, Rect, Shape } from "../protocol";
 import {
   prefersReducedMotion,
+  rectIn,
   useGlassEngine,
   useGlassScene,
   useIsomorphicLayoutEffect,
@@ -49,13 +50,19 @@ export function foldShapes(
   const inset = Math.min(...slots.map((s) => s.x));
   const body = lerp(0, compact.x, progress);
   const shrink = lerp(0, bar.width - compact.width, progress);
-  const pill = lerp(slot.x, compact.x + inset, progress);
+  const centre = compact.x + compact.width / 2;
   const scale = lerp(1, (compact.width - 2 * inset) / slot.width, progress);
   return shapes.map((s) => {
     const rect =
       s.role === "body"
         ? { ...s.rect, x: body + s.rect.x, width: s.rect.width - shrink }
-        : { ...s.rect, x: pill + (s.rect.x - slot.x) * scale, width: s.rect.width * scale };
+        : {
+            ...s.rect,
+            // A previous selection can still be landing. Its remaining horizontal
+            // travel must vanish as the bar converges on a single icon.
+            x: lerp(s.rect.x + s.rect.width / 2, centre, progress) - (s.rect.width * scale) / 2,
+            width: s.rect.width * scale,
+          };
     const half = Math.min(rect.width, rect.height) / 2;
     const [a, b, c, d] = s.radii;
     const radii: Radii = [
@@ -68,37 +75,81 @@ export function foldShapes(
   });
 }
 
-/** Where the compact bar will sit, read by laying it out for a moment. */
-function compactBox(bar: HTMLElement, width: number): CompactBox {
-  const from = bar.getBoundingClientRect().left;
+/** Read both layouts, measuring the canvas while its host still fits its last frame. */
+function measureFold(bar: HTMLElement, width: number, fromCompact: boolean) {
+  const from = bar.getBoundingClientRect();
+  const scale = from.width / (bar.offsetWidth || 1) || 1;
+  const canvas = bar.querySelector<HTMLCanvasElement>("[data-lg-canvas]");
+  // On expansion the canvas still has its compact offset until the scene moves it.
+  const expanded = fromCompact ? undefined : canvas?.getBoundingClientRect();
   const before = bar.style.width;
   bar.style.width = `${width}px`;
   const to = bar.getBoundingClientRect();
+  const box = expanded ?? canvas?.getBoundingClientRect();
   bar.style.width = before;
-  return { x: to.left - from, width: to.width };
+  return {
+    compact: { x: (to.left - from.left) / scale, width: to.width / scale },
+    left: from.left / scale,
+    scale,
+    canvas: {
+      x: (box?.left ?? from.left) / scale,
+      width: (box?.width ?? 0) / scale,
+      pixels: canvas?.width ?? 0,
+    },
+  };
 }
 
 interface Piece {
   readonly icon: HTMLElement | null;
   readonly label: HTMLElement | null;
-  readonly centre: number;
+  readonly start: number;
+  readonly travel: number;
   /** How far the active icon drops to the middle as its label goes, px (see the compact styles). */
   readonly drop: number;
   readonly active: boolean;
 }
 
+// The canvas and each native icon snap their left edges independently. A middle tab can
+// land just shy of a half pixel after flex layout, then round the other way when alone.
+// Match both painted endpoints and interpolate between them without rounding each frame.
+export function iconOffsets(
+  left: number,
+  compactLeft: number,
+  canvas: { x: number; width: number; pixels: number },
+  layoutScale: number,
+  dpr: number,
+) {
+  const scale = layoutScale * dpr;
+  // DOMRects are single precision in Chromium. Preserve an exact half-device-pixel
+  // tie when converting the reported CSS position back to screen pixels.
+  const snap = (x: number) => Math.round(Math.fround(x * scale)) / scale;
+  const native = snap(left);
+  // Both edges of the canvas snap. A change in its painted width shifts the
+  // rightmost icon the most, even when the left edge is perfectly aligned.
+  const paintedLeft = snap(canvas.x);
+  const paintedWidth = snap(canvas.x + canvas.width) - paintedLeft;
+  // Ignore a stale backing store while the renderer is resizing.
+  const stretch =
+    canvas.pixels && Math.abs(paintedWidth * dpr - canvas.pixels) < 1.5
+      ? (paintedWidth * dpr) / canvas.pixels
+      : 1;
+  return {
+    start: paintedLeft + (left - canvas.x) * stretch - native,
+    travel: snap(compactLeft) - native,
+  };
+}
+
 /** Gather the tabs towards the compact bar; only the active one's icon stays. */
-function placeTabs(pieces: readonly Piece[], compact: CompactBox, progress: number): void {
+function placeTabs(pieces: readonly Piece[], progress: number): void {
+  // Only horizontal travel follows the glass past its expanded width.
+  const fold = Math.max(0, progress);
   const fade = String(Math.min(1, Math.max(0, 1 - 2 * progress)));
-  const dpr = window.devicePixelRatio || 1;
-  // On whole device pixels, or the icons blur as they slow down.
-  const snap = (value: number) => Math.round(value * dpr) / dpr;
-  for (const { icon, label, centre, drop, active } of pieces) {
-    const x = snap((compact.x + compact.width / 2 - centre) * progress);
+  for (const { icon, label, start, travel, drop, active } of pieces) {
+    const x = lerp(start, travel, progress);
     if (icon) {
       icon.style.transform = active
-        ? `translate(${x}px,${snap(drop * progress)}px)`
-        : `translate(${x}px,0px) scale(${1 - 0.3 * progress})`;
+        ? `translate(${x}px,${drop * fold}px)`
+        : `translate(${x}px,0px) scale(${1 - 0.3 * fold})`;
       if (!active) icon.style.opacity = fade;
     }
     if (label) {
@@ -114,18 +165,11 @@ function releaseTabs(pieces: readonly Piece[]): void {
       if (node) node.style.transform = node.style.opacity = node.style.willChange = "";
 }
 
-/**
- * Touch screens only. A phone's picture of the glass trails the page by several frames, more
- * while its canvas changes size, so glass in a box that CSS resizes slides off its own labels.
- */
 const canFold = (scene: GlassScene | null): boolean =>
-  !!scene &&
-  !scene.error &&
-  !prefersReducedMotion() &&
-  (globalThis.matchMedia?.("(pointer: coarse)").matches ?? false);
+  !!scene && !scene.error && !prefersReducedMotion();
 
 /**
- * Folds a tab bar to its active tab and back on touch screens. The bar keeps its expanded box
+ * Folds a tab bar to its active tab and back. The bar keeps its expanded box
  * throughout, so the canvas never changes size mid-motion: the glass inside it is reshaped, and
  * the tabs are moved to match the frame that is on screen rather than the one being prepared.
  */
@@ -160,28 +204,48 @@ export function useTabBarFold(
       return;
     }
     setRest(null);
-    const compact = compactBox(bar, compactWidth);
+    const { compact, left, scale, canvas } = measureFold(bar, compactWidth, rest === true);
+    const dpr = window.devicePixelRatio || 1;
     const tabs = [...bar.querySelectorAll<HTMLElement>("[data-lg-tab]")];
     const anchor = Math.max(
       0,
       tabs.findIndex((tab) => tab.dataset.value === activeValue),
     );
-    const list = (pieces.current = tabs.map((tab, i) => ({
-      icon: tab.querySelector<HTMLElement>("[data-lg-tab-icon]"),
-      label: tab.querySelector<HTMLElement>("[data-lg-tab-label]"),
-      centre: tab.offsetLeft + tab.offsetWidth / 2,
-      drop: (12 + (parseFloat(getComputedStyle(tab).rowGap) || 0)) / 2,
-      active: i === anchor,
-    })));
-    for (const { icon, label } of list)
+    const list = (pieces.current = tabs.map((tab, i) => {
+      const rect = rectIn(tab, bar);
+      const icon = tab.querySelector<HTMLElement>("[data-lg-tab-icon]");
+      const base = left - (icon?.offsetWidth ?? 0) / 2;
+      const { start, travel } = iconOffsets(
+        base + rect.x + rect.width / 2,
+        base + compact.x + compact.width / 2,
+        canvas,
+        scale,
+        dpr,
+      );
+      return {
+        icon,
+        label: tab.querySelector<HTMLElement>("[data-lg-tab-label]"),
+        start,
+        travel,
+        drop: (12 + (parseFloat(getComputedStyle(tab).rowGap) || 0)) / 2,
+        active: i === anchor,
+      };
+    }));
+    for (const { icon, label, start } of list) {
+      // Keep the last native frame aligned until the glass takes over.
+      icon?.style.setProperty("--_lg-tab-start", `${start}px`);
       for (const node of [icon, label]) if (node) node.style.willChange = "transform,opacity";
+    }
     const frames = trail.current;
     if (!frames.length) frames.push({ frame: 0, at: 0, progress: state.value });
-    placeTabs(list, compact, frames[0]!.progress);
+    placeTabs(list, frames[0]!.progress);
+    // Let expansion ease back from ~1.5% past its travel. The compact circle stops flush.
     springTo(
       state,
       target,
-      folded ? { dampingRatio: 0.9, response: 0.38 } : { dampingRatio: 0.82, response: 0.42 },
+      folded
+        ? { dampingRatio: 0.9, response: 0.38, clamp: true }
+        : { dampingRatio: 0.8, response: 0.42 },
     );
     let done = false;
     fold.current = (shapes, barRect, slots, now, dt) => {
@@ -207,11 +271,11 @@ export function useTabBarFold(
         frames.shift();
         moved = true;
       }
-      if (moved) placeTabs(list, compact, frames[0]!.progress);
+      if (moved) placeTabs(list, frames[0]!.progress);
       follower = requestAnimationFrame(follow);
     });
     return () => cancelAnimationFrame(follower);
-    // `activeValue` is read when the motion starts: choosing another tab doesn't restart it.
+    // Read the resting layout and active tab once when the motion starts.
   }, [folding, folded, scene, host, compactWidth]);
 
   return { folding, fold };

@@ -351,13 +351,14 @@ test("synchronous drivers reuse the resting bar program on first drag", () => {
   glass.dispose();
 });
 
-test("only lifted tabs resolve dispersion and share one scratch texture across draws", () => {
+test("lifted tabs and segments share a dispersion texture while plain lenses skip the pass", () => {
   const recording = recordingGl();
   const glass = new GlassPass(recording.gl);
   const lens: Shape = { ...shape(10), role: "lens", lift: 1 };
-  const tab = { ...lens, tabLens: true };
+  const segment = { ...lens, tabLens: true };
+  const tab = { ...segment, magnify: 1.15 };
   glass.beginBatch();
-  for (const selection of [tab, tab, { ...tab, lift: 0 }, lens]) {
+  for (const selection of [tab, segment, { ...segment, lift: 0 }, lens]) {
     glass.draw({ ...draw([shape(0), selection], {}), fragToLocal: [1, -1, 0, 40] });
   }
   glass.endBatch();
@@ -366,13 +367,61 @@ test("only lifted tabs resolve dispersion and share one scratch texture across d
     .filter((call) => recording.uniformName(call.args[0]) === "uLensKind")
     .map((call) => call.args[1]);
   expect(kinds).toEqual([3, 0]);
-  // Two passes per lifted tab, one each for the resting tab and segmented lens.
+  // Two passes per lifted selection, one each for the resting and plain lenses.
   expect(recording.named("drawArrays")).toHaveLength(6);
   expect(recording.named("texStorage2D")).toHaveLength(1);
   expect(recording.named("readPixels")).toHaveLength(0);
   expect(recording.named("createFramebuffer")).toHaveLength(1);
   glass.dispose();
   expect(recording.named("deleteFramebuffer")).toHaveLength(1);
+});
+
+test("the dispersion rim uses the lifted selection's corners and smoothing from the glass pass", () => {
+  const recording = recordingGl();
+  const glass = new GlassPass(recording.gl);
+  const lens: Shape = {
+    ...shape(10),
+    role: "lens",
+    lift: 1,
+    tabLens: true,
+    rect: { x: 10.25, y: 1, width: 75, height: 38 },
+    radii: [19, 19, 19, 19],
+    smoothing: 0.75,
+  };
+  glass.draw({ ...draw([shape(0), lens], {}), fragToLocal: [1, -1, 0, 40] });
+  for (const name of ["uBox", "uRadii", "uSplits", "uSmoothing"]) {
+    const size = name === "uSmoothing" ? 1 : 4;
+    const uploads = recording
+      .named(size === 1 ? "uniform1fv" : "uniform4fv")
+      .filter((call) => recording.uniformName(call.args[0]) === name);
+    expect(uploads).toHaveLength(2);
+    const [base, rim] = uploads;
+    expect(rim?.args[1]).toBe(base?.args[1]);
+    // The base sees the whole bar. The rim reads only the second shape.
+    expect(base?.args.slice(2)).toEqual([0, 2 * size]);
+    expect(rim?.args.slice(2)).toEqual([size, size]);
+  }
+  glass.dispose();
+});
+
+test("the dispersion pass follows each selection's light direction, shine and sheen", () => {
+  const recording = recordingGl();
+  const glass = new GlassPass(recording.gl);
+  const lens: Shape = { ...shape(10), role: "lens", lift: 1, tabLens: true };
+  glass.beginBatch();
+  for (const style of [{ ...material, lightAngle: 0, shine: 0.2, sheen: 0.08 }, material]) {
+    glass.draw({ ...draw([shape(0), lens], {}, style), fragToLocal: [1, -1, 0, 40] });
+  }
+  glass.endBatch();
+  const lights = recording
+    .named("uniform4f")
+    .filter((call) => recording.uniformName(call.args[0]) === "uLensLight")
+    .map((call) => call.args.slice(1));
+  expect(lights).toEqual([
+    [1, 0, 0.2, 0.08],
+    [0, -1, material.shine, material.sheen],
+  ]);
+  glass.dispose();
 });
 
 test("a clipped tab samples across tile boundaries and applies opacity only on resolve", () => {

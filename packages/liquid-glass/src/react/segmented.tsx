@@ -176,7 +176,6 @@ export function GlassSegmented({
         segment: segmentRadius ?? null,
         restBar: layout.bar,
         selectionColor: selectionColor.current,
-        tabBar,
       });
       const folded = fold?.current?.(shapes, layout.bar, slots.current, now, dt);
       return folded
@@ -222,6 +221,8 @@ export function GlassSegmented({
           })),
         }
       : measured.layout;
+    const changedColumns =
+      tabBar && (slots.current.length === 1) !== (layout.segments.length === 1);
     slots.current = layout.segments;
     if (!machineRef.current || profileRef.current !== floating) {
       profileRef.current = floating;
@@ -231,8 +232,10 @@ export function GlassSegmented({
       });
     } else {
       machineRef.current.layout(layout);
-      if (valueRef.current !== null && index !== machineRef.current.selected)
-        // The tabs a folding bar brings back are in new places: the pill starts on its own.
+      // Changing between one and many columns remaps the same selection. Discard
+      // any unfinished travel in the old coordinate space, even for the first tab.
+      if (changedColumns) machineRef.current.select(index, false);
+      else if (valueRef.current !== null && index !== machineRef.current.selected)
         machineRef.current.select(index, !fold?.current);
     }
     const room = engine.lensRoom(layout, floating ? "tabBar" : "segmented");

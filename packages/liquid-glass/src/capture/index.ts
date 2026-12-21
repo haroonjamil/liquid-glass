@@ -120,8 +120,9 @@ export interface Capture {
   /**
    * Whether everything under glass has been captured and sent: the root has been walked, nothing
    * is waiting to be captured before the next frame and no image or icon is still decoding.
+   * With an owner, check just that surface's bitmaps after flushing.
    */
-  settled(): boolean;
+  settled(owner?: number): boolean;
   destroy(): void;
 }
 
@@ -955,8 +956,23 @@ export function createCapture(
     flush,
     addSource: (element) => sources.add(element),
     scrollerOf: (element) => frames.scrollerFor(element)?.id ?? null,
-    settled: () =>
-      walker.records.has(root) && forced.size === 0 && endedPending.size === 0 && !store.busy,
+    settled(owner) {
+      if (owner === undefined)
+        return (
+          walker.records.has(root) && forced.size === 0 && endedPending.size === 0 && !store.busy
+        );
+      if (store.busy) {
+        for (const draft of ledger.live.values())
+          if (
+            draft.owner === owner &&
+            draft.kind === "bitmap" &&
+            !draft.res.owned &&
+            draft.res.state === "pending"
+          )
+            return false;
+      }
+      return true;
+    },
     destroy() {
       if (destroyed) return;
       destroyed = true;

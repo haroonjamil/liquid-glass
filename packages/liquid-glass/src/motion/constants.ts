@@ -79,12 +79,12 @@ export const lens = {
   growRise: { dampingRatio: 0.74, response: 0.235 },
   growFall: { dampingRatio: 0.78, response: 0.265 },
   recoil: { dampingRatio: 0.62, response: 0.33 },
-  pressWidth: 1.047,
+  pressWidth: 1.06,
   pressHeight: 1.06,
-  // The held lens has a 10 px outset. Extra width in flight comes from travel.
-  outsetAlong: 0.2,
+  // The held lens clears the grown bar by about four points on both axes.
+  outsetAlong: 0.215,
   outsetAcross: 0.2,
-  magnify: 1.12,
+  magnify: 1.15,
   followSlopPx: 2,
   minLiftMs: 190,
   // The trailing edge catches up after the lens arrives. A jump of 80 px

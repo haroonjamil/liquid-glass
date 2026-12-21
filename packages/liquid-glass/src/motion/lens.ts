@@ -544,7 +544,6 @@ export function lensShapes(
     segment: RadiusSpec | null;
     restBar: Rect;
     selectionColor?: Rgba;
-    tabBar?: boolean;
   },
 ): Shape[] {
   // Numeric corners scale with the bar's growth so its shape is kept; capsules stay capsules.
@@ -586,7 +585,7 @@ export function lensShapes(
         alpha: frame.lensAlpha,
         lift: frame.lift,
         magnify: frame.magnify,
-        tabLens: radius.tabBar,
+        tabLens: true,
       }),
     );
   return shapes;

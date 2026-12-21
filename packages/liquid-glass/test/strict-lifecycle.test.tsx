@@ -269,7 +269,11 @@ test("popups keep their own shaped preview instead of the CSS fallback body unti
   }
 });
 
-function primeTestScene(frame: RenderClient["frame"] = () => {}) {
+function primeTestScene(
+  frame: RenderClient["frame"] = () => {},
+  settled: Capture["settled"] = () => true,
+  onPresented: RenderClient["onPresented"] = () => () => {},
+) {
   const fakeClient: RenderClient = {
     attach: () => {},
     detach: () => {},
@@ -277,7 +281,7 @@ function primeTestScene(frame: RenderClient["frame"] = () => {}) {
     frame,
     prepare: () => {},
     inFlight: () => 0,
-    onPresented: () => () => {},
+    onPresented,
     onBackdrop: () => () => {},
     dispose: () => {},
   };
@@ -288,7 +292,7 @@ function primeTestScene(frame: RenderClient["frame"] = () => {}) {
     flush: () => {},
     addSource: () => () => {},
     scrollerOf: () => null,
-    settled: () => true,
+    settled,
     destroy: () => {},
   };
   primeEngineModules(
@@ -296,6 +300,69 @@ function primeTestScene(frame: RenderClient["frame"] = () => {}) {
     () => fakeCapture,
   );
 }
+
+test("folding bars hand off the selected icon only when its new frame is ready", () => {
+  const root = document.body.appendChild(document.createElement("div"));
+  hosts.push(root);
+  const bar = root.appendChild(document.createElement("div"));
+  Object.defineProperties(bar, { offsetWidth: { value: 258 }, offsetHeight: { value: 58 } });
+  bar.getBoundingClientRect = () => new DOMRect(10, 10, 258, 58);
+  const pending = new Set<FrameRequestCallback>();
+  vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation((callback) => {
+    pending.add(callback);
+    return pending.size;
+  });
+  vi.spyOn(globalThis, "cancelAnimationFrame").mockImplementation(() => {});
+  let present!: Parameters<RenderClient["onPresented"]>[0];
+  let ready = true;
+  let frame!: Parameters<RenderClient["frame"]>[0];
+  primeTestScene(
+    (update) => {
+      frame = update;
+    },
+    (owner) => owner === undefined || ready,
+    (listener) => {
+      present = listener;
+      return () => {};
+    },
+  );
+  const scene = createGlassScene({ root });
+  let now = performance.now();
+  const draw = () => {
+    now += 20;
+    const batch = [...pending];
+    pending.clear();
+    for (const tick of batch) tick(now);
+    return frame.surfaces[0]?.labelsInGlass;
+  };
+  try {
+    const surface = scene.addSurface(bar, { steady: true, labelsInGlass: true });
+    expect(draw()).toBe(true);
+    bar.querySelector("canvas")!.width = 400;
+    present(frame.sequence, now);
+    surface.update({ labelsInGlass: false });
+    expect(draw()).toBe(false);
+    expect(bar.hasAttribute("data-lg-labels")).toBe(true);
+    present(frame.sequence, now);
+    expect(bar.hasAttribute("data-lg-labels")).toBe(false);
+
+    ready = false;
+    surface.update({ labelsInGlass: true });
+    expect(draw()).toBe(false);
+    present(frame.sequence, now);
+    expect(bar.hasAttribute("data-lg-ink")).toBe(true);
+    expect(bar.hasAttribute("data-lg-labels")).toBe(false);
+    ready = true;
+    scene.requestFrame();
+    expect(draw()).toBe(true);
+    expect(bar.hasAttribute("data-lg-ink")).toBe(true);
+    present(frame.sequence, now);
+    expect(bar.hasAttribute("data-lg-ink")).toBe(false);
+    expect(bar.hasAttribute("data-lg-labels")).toBe(true);
+  } finally {
+    scene.destroy();
+  }
+});
 
 test("a replacing popover merges both bodies and drops its shadow only during dismissal", async () => {
   const host = document.body.appendChild(document.createElement("div"));

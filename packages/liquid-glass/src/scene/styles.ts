@@ -238,19 +238,17 @@ const css = `
  :where([data-lg-dot])::after{transition:transform 180ms ease-out,opacity 150ms ease-out}
  :where([data-lg-pages]:active){transform:scale(1.06)}
  :where([data-lg-pages]){transition:transform 200ms ease-out}
- :where([data-lg-tabbar][data-minimizable]){transition:width 320ms cubic-bezier(.2,.82,.22,1)}
+ /* Only the CSS fallback resizes during motion. The renderer folds the glass and icons together. */
+ :where([data-lg-tabbar][data-lg-fallback][data-minimizable]){transition:width 320ms cubic-bezier(.2,.82,.22,1)}
  @keyframes lg-tab-reveal{0%,10%{opacity:0;transform:scale(.55)}to{opacity:1;transform:scale(1)}}
  :where([data-lg-tabbar][data-expanding] :is([data-lg-tab-label],[data-lg-tab]:not([data-selected])>[data-lg-tab-icon])){animation:lg-tab-reveal 160ms ease-out}
- :where([data-lg-tabbar][data-minimizable] [data-selected]>[data-lg-tab-icon]){transition:transform 180ms cubic-bezier(.2,.82,.22,1)}
- :where([data-lg-tabbar][data-minimized] [data-lg-tab-label]){transition:opacity 90ms ease-out}
- /* On touch screens the glass itself folds (see tabbar-fold.ts). */
- @media(pointer:coarse){
-  :where([data-lg-tabbar]:not([data-lg-fallback])),:where([data-lg-tabbar]:not([data-lg-fallback]) :is([data-lg-tab-icon],[data-lg-tab-label])){transition:none}
- }
+ :where([data-lg-tabbar][data-lg-fallback][data-minimizable] [data-selected]>[data-lg-tab-icon]){transition:transform 180ms cubic-bezier(.2,.82,.22,1)}
+ :where([data-lg-tabbar][data-lg-fallback][data-minimized] [data-lg-tab-label]){transition:opacity 90ms ease-out}
 }
 :where([data-lg-tabbar][data-minimized] [data-lg-tab-label]){opacity:0}
 :where([data-lg-tabbar][data-minimized] [data-lg-tab-icon]){transform:translateY(calc((12px + var(--lg-tab-gap,1px))/2))}
-:where([data-lg-tabbar]){--_lg-selection:var(--lg-tab-selected-color,#0091ff);--lg-segmented-padding:4px;padding-inline:9px;--lg-segment-height:50px;--lg-segment-padding:2px;--lg-segment-gap:0px;width:calc(var(--lg-tab-count,5) * var(--lg-tab-width,80px) + 18px);max-width:100%;font-size:10px;font-weight:600;letter-spacing:.01em}
+:where([data-lg-tabbar][data-lg-ink] [data-lg-tab-icon]){transform:translateX(var(--_lg-tab-start,0px));will-change:transform}
+:where([data-lg-tabbar]){--_lg-selection:var(--lg-tab-selected-color,#0091ff);--lg-segmented-padding:4px;padding-inline:8px;--lg-segment-height:50px;--lg-segment-padding:2px;--lg-segment-gap:0px;width:calc(var(--lg-tab-count,5) * var(--lg-tab-width,80px) + 18px);max-width:100%;font-size:10px;font-weight:600;letter-spacing:.01em}
 :where([data-lg-tab]){flex:1 1 0;min-width:0;flex-direction:column;gap:var(--lg-tab-gap,1px);padding-top:1px}
 [data-lg-segmented]:is([data-lg-native-labels],[data-lg-fallback],[data-lg-ink]) [data-lg-segment][data-selected]{color:var(--_lg-selection)!important}
 :where([data-lg-segmented][data-lg-fallback] [data-lg-segment][data-selected]){background:rgb(0 0 0 / .075)}

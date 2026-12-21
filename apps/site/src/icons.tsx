@@ -177,11 +177,21 @@ export function MoreIcon({ size = 16 }: IconProps) {
 export function HomeTabIcon({ size = 28 }: IconProps) {
   return (
     <Svg size={size}>
-      <path d="M1.3 7.3 8 1.7l6.7 5.6M12.4 5.3V2.6" strokeWidth="1.1" />
-      <path
+      <path d="m1.25 7.2 6.3-5.13q.45-.37.9 0l6.3 5.13" strokeWidth="1.15" />
+      <rect
+        x="11.95"
+        y="2.55"
+        width="1.55"
+        height="3.15"
+        rx=".26"
         fill="currentColor"
         stroke="none"
-        d="M2.65 7.35 8 2.95l5.35 4.4v5.77c0 .7-.54 1.23-1.22 1.23H9.7V10.1a.55.55 0 0 0-.55-.55h-2.3a.55.55 0 0 0-.55.55v4.25H3.87c-.68 0-1.22-.53-1.22-1.23z"
+      />
+      <path
+        fill="currentColor"
+        fillRule="evenodd"
+        stroke="none"
+        d="M2.55 7.55 7.8 3.27q.2-.17.4 0l5.25 4.28v5.48q0 1.2-1.2 1.2h-8.5q-1.2 0-1.2-1.2ZM6.35 13.15h3.3V9.57q0-.42-.42-.42H6.77q-.42 0-.42.42Z"
       />
     </Svg>
   );

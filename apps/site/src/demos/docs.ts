@@ -12,10 +12,11 @@ export const COMPONENT_DOCS: Readonly<Record<ComponentId, ComponentDoc>> = {
   overview: {
     importLine:
       'import { GlassScene, GlassSurface, GlassSwitch } from "@moerat/liquid-glass/react";',
-    noteTitle: "Architecture",
+    noteTitle: "Setting up your first scene",
     noteParagraphs: [
-      "The page captures its own DOM into a display list, and a worker repaints every glass surface over it in WebGL2. There is no `backdrop-filter` and no SVG filter, so the pixels match across Chromium, WebKit and Gecko.",
-      "Everything you read or click remains real DOM. Wrap your root or a section in `GlassScene`, then call `preloadGlassEngine()` on link hover so the worker is warm before the first glass mounts.",
+      "Wrap the part of your app that uses glass in `GlassScene`. For example, if you only need glass in a photo viewer, wrap the viewer and its controls together. You can also wrap your whole app, as shown below.",
+      "Your text and controls stay in the DOM. The scene captures the page as a list of drawing instructions, then a worker uses WebGL2 to draw the glass over it. This keeps the effect consistent across Chromium, WebKit and Gecko without relying on `backdrop-filter` or SVG filters.",
+      "If a link takes you to a page with glass, call `preloadGlassEngine()` when someone hovers over it. That gives the worker a head start before the first surface appears.",
     ],
     exampleFile: "App.tsx",
     exampleCode: `import { GlassScene, preloadGlassEngine } from "@moerat/liquid-glass/react";
@@ -29,10 +30,11 @@ export function Root({ children }: { children: React.ReactNode }) {
   },
   surface: {
     importLine: 'import { GlassSurface } from "@moerat/liquid-glass/react";',
-    noteTitle: "Geometry & motion",
+    noteTitle: "Rounding the corners of a card",
     noteParagraphs: [
-      'Pass `radius` as a number, four-corner tuple, or `"capsule"`. Continuous corners (`smoothing={1}`) match Apple\'s squircle curve; set `smoothing={0}` for standard circular arcs.',
-      "Transform-only style updates such as `transform: translate(x, y)` skip full DOM re-capture, so dragging or animating a `GlassSurface` stays fast at 120 Hz.",
+      'Start with `radius` to set the size of the corners. The card below uses 28 pixels on all four corners. You can also pass four values to round each corner separately, or use `"capsule"` for pill-shaped ends.',
+      "Try switching between Continuous and Circular in the preview. With `smoothing={1}`, the straight edges ease into the corners like Apple’s squircles. With `smoothing={0}`, each corner follows a circular arc.",
+      "If you make the card draggable, move it with `transform: translate(x, y)`. When only the transform changes, `GlassSurface` can reuse the previous DOM capture, which helps keep dragging smooth on 120 Hz displays.",
     ],
     exampleFile: "Card.tsx",
     exampleCode: `<GlassSurface
@@ -46,10 +48,11 @@ export function Root({ children }: { children: React.ReactNode }) {
   },
   materials: {
     importLine: 'import { GlassScene, GlassSurface } from "@moerat/liquid-glass/react";',
-    noteTitle: "Adaptive tone",
+    noteTitle: "Keeping text readable over photos",
     noteParagraphs: [
-      '`material="regular"` adds frosted diffusion and adaptive tinting for panels and controls. `material="clear"` keeps the refraction rim while leaving media behind it sharp.',
-      'Tune regular glass strength across the scene with `tintAmount` (`"clear"`, `"default"`, `"tinted"`, or `0` to `1`). When `adaptive` is enabled, surfaces automatically flip label contrast over bright or dark backdrops.',
+      'For a panel with text, start with `material="regular"`. It softens the details behind the panel and adjusts the tint. If you want a photo to stay sharp all the way up to the curved rim, use `material="clear"`.',
+      'To change how much of the background shows through regular glass, set `tintAmount` on the scene. Choose `"clear"`, `"default"` or `"tinted"`, or pick a value from `0` to `1`.',
+      "With `adaptive` enabled, labels switch between dark and light text as the background changes. The CSS below lets you choose the text color for each background.",
     ],
     exampleFile: "styles.css",
     exampleCode: `/* Override adaptive label colors anywhere above a GlassScene */
@@ -60,10 +63,11 @@ export function Root({ children }: { children: React.ReactNode }) {
   },
   morph: {
     importLine: 'import { GlassMorph, GlassButton } from "@moerat/liquid-glass/react";',
-    noteTitle: "Splitting and merging",
+    noteTitle: "Expanding one button into a group",
     noteParagraphs: [
-      "Use one glass control per child. The first stays available when collapsed, and the group reserves its expanded space so surrounding content stays still.",
-      "Set `gap` above `spacing` for separate pieces at rest. Reverse the transition at any point by changing `expanded`.",
+      "In the code below, Edit stays visible when the group is closed. Click it to reveal Undo, then click it again to fold Undo back into Edit. You can change `expanded` even while the buttons are moving.",
+      "Pass each glass control as a separate child, with the toggle first. The group keeps enough room for all the buttons when it collapses, so the content next to it stays put.",
+      "If the buttons still touch when the group opens, make `gap` larger than `spacing`. Here the gap is 18 pixels and the glass starts to merge at 12.",
     ],
     exampleFile: "Tools.tsx",
     exampleCode: `<GlassMorph expanded={open} gap={18} spacing={12}>
@@ -73,9 +77,10 @@ export function Root({ children }: { children: React.ReactNode }) {
   },
   "page-control": {
     importLine: 'import { GlassPageControl } from "@moerat/liquid-glass/react";',
-    noteTitle: "Paging",
+    noteTitle: "Keeping the dots in sync with a gallery",
     noteParagraphs: [
-      "The index starts at zero. Use `value` to synchronize a gallery and its dots. Home, End and the arrow keys move the selection. Smaller dots indicate more pages beyond the visible window.",
+      "Use the same index for the photo you’re showing and the page control’s `value`. The first photo is at index 0. When someone picks a dot, `onValueChange` gives you the new index so you can update both at once.",
+      "Try setting Pages to 12 and moving through the dots with the arrow keys. Smaller dots mean there are more pages in that direction. Press Home to jump to the first page or End to jump to the last.",
     ],
     exampleFile: "Pages.tsx",
     exampleCode: `<GlassPageControl count={photos.length} value={index}
@@ -84,10 +89,11 @@ export function Root({ children }: { children: React.ReactNode }) {
   popover: {
     importLine:
       'import { GlassPopover, GlassPopoverTrigger, GlassPopoverPopup, GlassSwitch } from "@moerat/liquid-glass/react";',
-    noteTitle: "Anchoring",
+    noteTitle: "Positioning a popover",
     noteParagraphs: [
-      "Use `side` and `align` to position the panel. It flips when the preferred side runs out of space. Set `replaceTrigger` to open over the button without an arrow.",
-      "Give the popup an accessible name with `aria-label` or `GlassPopoverTitle`. Escape and outside clicks dismiss it.",
+      'To open a settings panel below its button, set `side` to `"bottom"`. In the example below, `align` lines up the end of the panel with the end of the button. If there isn’t enough room below, the panel flips to the other side.',
+      "To cover the button with the panel, use `replaceTrigger`. This also hides the arrow.",
+      "Give the popup a name with `aria-label` or a visible `GlassPopoverTitle`. Press Escape or click outside the panel to close it.",
     ],
     exampleFile: "Preferences.tsx",
     exampleCode: `<GlassPopover open={open} onOpenChange={setOpen}>
@@ -100,10 +106,11 @@ export function Root({ children }: { children: React.ReactNode }) {
   "action-sheet": {
     importLine:
       'import { GlassActionSheet, GlassActionSheetTrigger, GlassActionSheetPopup, GlassActionSheetTitle, GlassActionSheetAction } from "@moerat/liquid-glass/react";',
-    noteTitle: "Actions and cancellation",
+    noteTitle: "Offering a choice of actions",
     noteParagraphs: [
-      "Use a title or an accessible label. Each action closes the sheet unless its handler prevents the default or you set `closeOnClick={false}`. Place the cancel action last.",
-      "The sheet covers the viewport by default. Use `contained` for a positioned scene like this preview.",
+      "When someone closes an unsent message, you might offer Save Draft and Delete Draft. Give the sheet a title or an accessible label that explains the choice, and put Cancel last.",
+      "Choosing an action closes the sheet by default. To keep it open, set `closeOnClick={false}` on the action or call `event.preventDefault()` in its click handler.",
+      "The sheet normally covers the viewport. To keep it inside a positioned scene, as in this preview, use `contained`.",
     ],
     exampleFile: "Draft.tsx",
     exampleCode: `<GlassActionSheetAction variant="destructive" onClick={deleteDraft}>
@@ -112,10 +119,11 @@ export function Root({ children }: { children: React.ReactNode }) {
   },
   button: {
     importLine: 'import { GlassButton } from "@moerat/liquid-glass/react";',
-    noteTitle: "Press & styling",
+    noteTitle: "Styling a toolbar button",
     noteParagraphs: [
-      "`GlassButton` renders a native `<button>` with pointer-driven highlight, spring press feedback, and keyboard focus styling. Enable `specular` for a highlight that follows the pointer.",
-      "Pick a color and select Strong for a deeper tint. The generated `tint` value includes the opacity. Customize height, padding, and corner radius with CSS custom properties (`--lg-button-height`, `--lg-button-padding`, `--lg-button-radius`) without breaking glass alignment.",
+      "Press and hold the button, then release it to see it spring back. Turn on `specular` and move your pointer across it to see the highlight follow you. Since `GlassButton` renders a native `<button>`, you can also tab to it to see its focus style.",
+      "For a deeper tint, pick a color and select Strong. The `tint` value in the usage example already includes the opacity.",
+      "To fit a button into a compact toolbar, adjust `--lg-button-height`, `--lg-button-padding` and `--lg-button-radius`. The glass follows the new shape. The CSS below makes a 32-pixel-tall pill.",
     ],
     exampleFile: "styles.css",
     exampleCode: `.toolbar-btn {
@@ -126,10 +134,11 @@ export function Root({ children }: { children: React.ReactNode }) {
   },
   switch: {
     importLine: 'import { GlassSwitch } from "@moerat/liquid-glass/react";',
-    noteTitle: "Lens lift & tint",
+    noteTitle: "Connecting a switch to a setting",
     noteParagraphs: [
-      "Holding or dragging the thumb lifts it into a refractive lens that magnifies the track beneath it before springing back on release.",
-      "Pass `tint` for a custom active track color, or override `--lg-switch-off` and `--lg-switch-on` in CSS. Supports both controlled (`checked`, `onCheckedChange`) and uncontrolled (`defaultChecked`) modes.",
+      "If your app already stores a setting, pass it to `checked` and update it in `onCheckedChange`. If you only need to set the initial position, use `defaultChecked` and let the switch handle changes.",
+      "Hold the thumb and drag it slowly. It lifts into a lens that magnifies the track, then springs back when you let go.",
+      "The example uses `tint` to turn the track blue when the switch is on. To choose both colors in CSS, set `--lg-switch-off` and `--lg-switch-on`.",
     ],
     exampleFile: "SettingsRow.tsx",
     exampleCode: `const [enabled, setEnabled] = useState(true);
@@ -143,10 +152,11 @@ export function Root({ children }: { children: React.ReactNode }) {
   },
   slider: {
     importLine: 'import { GlassSlider } from "@moerat/liquid-glass/react";',
-    noteTitle: "Steps & velocity",
+    noteTitle: "Choosing a step size",
     noteParagraphs: [
-      "Dragging lifts the thumb into an elongated lens with velocity-driven squash, stretch, and elastic overscroll at both ends of the track.",
-      "Use `step={0}` for continuous dragging or a numeric step with `ticks` to render detents. Style the track and fill with `--lg-slider-track` and `--lg-slider-fill`.",
+      "Try changing Step from Continuous to 10. Now the slider snaps to multiples of 10, so one step takes the volume from 40 to 50. Add `ticks` to mark each stop on the track.",
+      "For finer control, use `step={0}`. Drag quickly to see the thumb stretch into a lens, then pull past either end to feel it spring back.",
+      "You can style the empty and filled parts of the track separately with `--lg-slider-track` and `--lg-slider-fill`.",
     ],
     exampleFile: "VolumeSlider.tsx",
     exampleCode: `const [level, setLevel] = useState(40);
@@ -161,10 +171,10 @@ export function Root({ children }: { children: React.ReactNode }) {
   },
   segmented: {
     importLine: 'import { GlassSegmented, GlassSegmentedItem } from "@moerat/liquid-glass/react";',
-    noteTitle: "Radio & tabs",
+    noteTitle: "Choosing between radio buttons and tabs",
     noteParagraphs: [
-      'Set `kind="radio"` for a choice control or `kind="tabs"` for view switching. Dragging across items stretches the active glass pill into a moving lens.',
-      "Arrow keys, `Home`, and `End` move selection automatically while preserving accessible roles and `aria-checked` or `aria-selected` state.",
+      'Use `kind="radio"` when you’re choosing a value, like the time period for a report. Use `kind="tabs"` when each option opens a different view.',
+      "Drag from Week to Month to see the selected pill stretch across the options. You can also change the selection with the arrow keys, `Home` and `End`. The control sets the appropriate roles and updates `aria-checked` for radio buttons or `aria-selected` for tabs.",
     ],
     exampleFile: "PeriodPicker.tsx",
     exampleCode: `const [period, setPeriod] = useState("week");
@@ -178,10 +188,10 @@ export function Root({ children }: { children: React.ReactNode }) {
   toolbar: {
     importLine:
       'import { GlassToolbar, GlassToolbarButton, GlassToolbarSpacer } from "@moerat/liquid-glass/react";',
-    noteTitle: "Spacers & layout",
+    noteTitle: "Grouping toolbar buttons",
     noteParagraphs: [
-      "Buttons inside `GlassToolbar` merge into a single glass pill. Inserting a `GlassToolbarSpacer` splits adjacent groups into separate refractive islands that move together.",
-      'Switch `orientation="vertical"` for floating side tool palettes, and use `sizing="fixed"` when you want a tight split instead of pushing groups to opposite ends.',
+      "Back and Forward belong together, so place them next to each other in `GlassToolbar`. They’ll share one glass pill. Add a `GlassToolbarSpacer` before Share to give it a separate pill that moves with the group.",
+      'A flexible spacer pushes Share to the far end of the toolbar. Try `sizing="fixed"` to leave just a small gap. For a tool palette along the side of an editor, set `orientation="vertical"`.',
     ],
     exampleFile: "EditorBar.tsx",
     exampleCode: `<GlassToolbar orientation="horizontal" style={{ width: 320 }}>
@@ -193,11 +203,11 @@ export function Root({ children }: { children: React.ReactNode }) {
   },
   "tab-bar": {
     importLine: 'import { GlassTabBar, GlassTab } from "@moerat/liquid-glass/react";',
-    noteTitle: "Floating dock",
+    noteTitle: "Collapsing the tab bar on scroll",
     noteParagraphs: [
-      "`GlassTabBar` sizes each tab automatically and stretches at its edges when you drag past the first or last item.",
-      "Set `minimizeOnScroll` to collapse on downward scroll and expand on upward scroll. Pass a `scrollTarget` for a nested scroller. The selected tab expands the compact bar on activation. Use `minimized` and `onMinimizedChange` for controlled state.",
-      "Customize icon size and active accent color through `--lg-tab-icon-size`, `--lg-tab-width`, and `--lg-tab-selected-color`.",
+      "To give a feed more room as you scroll down, enable `minimizeOnScroll`. Scroll up or tap the selected tab to expand the bar again.",
+      "By default, the bar watches the window. If your feed scrolls inside a panel, pass that element to `scrollTarget`. To control when the bar collapses yourself, use `minimized` and `onMinimizedChange`.",
+      "`GlassTabBar` sizes the tabs automatically and stretches when you drag past either end. To adjust the fit and highlight the active tab, set `--lg-tab-width`, `--lg-tab-icon-size` and `--lg-tab-selected-color` in CSS.",
     ],
     exampleFile: "styles.css",
     exampleCode: `.app-tabbar {
@@ -209,10 +219,11 @@ export function Root({ children }: { children: React.ReactNode }) {
   menu: {
     importLine:
       'import { GlassMenu, GlassMenuTrigger, GlassMenuPopup, GlassMenuItem, GlassMenuHeading, GlassMenuSeparator } from "@moerat/liquid-glass/react";',
-    noteTitle: "Actions and submenus",
+    noteTitle: "Adding a submenu",
     noteParagraphs: [
-      'Open the ellipsis and choose Sort By to expand a second surface over the first. Set `presentation="side"` on `GlassMenuSubmenu` to open beside the row. Group related commands with `GlassMenuActions`. The demo records your choice without changing your files or clipboard.',
-      "Use the arrow keys or type an item’s name. Enter or Space selects it, and Escape goes back one level. A context menu also opens with a long press or Shift+F10. Set `closeOnSelect={false}` to keep a menu open after a choice.",
+      'Open the three-dot menu and choose Sort By. The sorting options open over the main menu. To show them beside the row, set `presentation="side"` on `GlassMenuSubmenu`. You can group related commands with `GlassMenuActions`.',
+      "Use the arrow keys or start typing an item’s name, then press Enter or Space to choose it. Escape takes you back one level. If you want people to make several choices in a row, set `closeOnSelect={false}`.",
+      "The preview shows what you picked and leaves your files and clipboard alone. The example below attaches a context menu to a canvas. You can open it with a long press or Shift+F10.",
     ],
     exampleFile: "ContextArea.tsx",
     exampleCode: `<GlassContextMenu>
@@ -228,10 +239,12 @@ export function Root({ children }: { children: React.ReactNode }) {
   select: {
     importLine:
       'import { GlassSelect, GlassSelectTrigger, GlassSelectPopup, GlassSelectOption, GlassSelectGroup, GlassSelectLabel, GlassSelectSeparator } from "@moerat/liquid-glass/react";',
-    noteTitle: "Options, icons & states",
+    noteTitle: "Showing the selected option",
     noteParagraphs: [
-      "`GlassSelect` pairs a combobox trigger with a floating glass listbox. By default (`alignItemWithTrigger={true}`), the panel opens with the chosen option aligned over the trigger and morphs the trigger into the panel; set `alignItemWithTrigger={false}` to open cleanly beside the trigger.",
-      'Options support leading `icon`s (mirrored in the trigger when chosen), secondary `description` lines, `disabled` rows, groups with labels and separators, and scrollable long lists with edge cues. Pass `invalid` (or `aria-invalid`), `disabled`, `required`, `size="sm"`, or `name` for forms.',
+      "Choose Apple in the example below and its `icon` appears next to the name on the button. When you reopen `GlassSelect`, the button expands into a list with Apple right where you clicked. That’s the default behavior with `alignItemWithTrigger={true}`.",
+      "To keep the button visible and open the list beside it, set `alignItemWithTrigger={false}`. The button acts as a combobox and the popup as its listbox.",
+      "For longer lists, group options under labels and separate the groups with a divider. The edges of the list show when there’s more to scroll through. Add a `description` for extra context or mark an unavailable option as `disabled`.",
+      'In a form, use `name` to identify the submitted value and `required` to mark the field as required. Use `invalid` or `aria-invalid` to flag an error. You can also disable the whole control with `disabled` or use `size="sm"` for a smaller button.',
     ],
     exampleFile: "FruitPicker.tsx",
     exampleCode: `<GlassSelect placeholder="Select a fruit" value={fruit} onValueChange={setFruit} name="fruit" required>
@@ -254,10 +267,13 @@ export function Root({ children }: { children: React.ReactNode }) {
   dialog: {
     importLine:
       'import { GlassDialog, GlassDialogTrigger, GlassDialogPopup, GlassDialogTitle, GlassDialogDescription, GlassDialogActions, GlassDialogAction, GlassDialogClose } from "@moerat/liquid-glass/react";',
-    noteTitle: "Modal glass & motion",
+    noteTitle: "Asking whether to save a draft",
     noteParagraphs: [
-      "`GlassDialog` renders a floating Liquid Glass alert with continuous corners concentric with its bottom pill buttons. Both the WebGL glass surface and the DOM content animate on the same spring clock, so opening, closing and mid-flight reversals stay locked with zero frame drift.",
-      "Title and description automatically wire `aria-labelledby` and `aria-describedby`. Focus enters the dialog on open, wraps on `Tab` and `Shift+Tab`, returns to the trigger on close, and closes on `Escape` or a backdrop click unless `dismissible={false}`.",
+      "When someone closes a message they haven’t sent, use `GlassDialog` to ask if they want to save it. In the example below, OK calls `saveDraft`. Cancel closes the dialog and leaves the message alone.",
+      "Open the alert and press `Tab` or `Shift+Tab`. Focus moves between the buttons and stays inside the dialog. Press `Escape` or click the backdrop to close it. Focus returns to Show alert.",
+      "If you need an explicit choice, set `dismissible={false}` on `GlassDialog`. Escape and backdrop clicks will no longer close the dialog, so keep a Cancel button available.",
+      "`GlassDialogTitle` and `GlassDialogDescription` give screen readers the question and its context. The dialog sets `aria-labelledby` and `aria-describedby` for you.",
+      "Try closing the alert while it’s still opening. The glass and its contents share one spring animation, so they reverse direction together. The lower corners curve around the buttons.",
     ],
     exampleFile: "DraftAlert.tsx",
     exampleCode: `<GlassDialog role="alertdialog">
@@ -279,10 +295,10 @@ export function Root({ children }: { children: React.ReactNode }) {
   },
   callout: {
     importLine: 'import { GlassButton, GlassCallout } from "@moerat/liquid-glass/react";',
-    noteTitle: "Anchor tracking",
+    noteTitle: "Pointing a callout at a button",
     noteParagraphs: [
-      "Pass the anchor element ref to `pointAt`. `GlassCallout` measures the anchor relative to itself and bends its glass tip toward whichever edge faces the target.",
-      "When layout shifts or the side changes, the tip repositions smoothly without manually specifying an arrow direction.",
+      "Try changing Side from Above to Right. The tip moves from the bottom of the callout to its left edge so it keeps pointing at Info.",
+      "To get the same behavior, use the button’s ref to store its DOM element and pass that element to `pointAt`. `GlassCallout` tracks the button’s position and adjusts the tip whenever the layout changes.",
     ],
     exampleFile: "HelpCallout.tsx",
     exampleCode: `const [anchor, setAnchor] = useState<HTMLElement | null>(null);
@@ -293,10 +309,10 @@ const [open, setOpen] = useState(true);
   },
   search: {
     importLine: 'import { GlassSearchField } from "@moerat/liquid-glass/react";',
-    noteTitle: "Folded trigger",
+    noteTitle: "Fitting search into a narrow header",
     noteParagraphs: [
-      "With `expandable`, `GlassSearchField` starts as a circular glass icon button and expands smoothly into a full capsule input when clicked.",
-      "Pressing `Escape` clears the current query first and collapses the field back into its button on a second press.",
+      "Turn on Folded in the preview, then click the search icon. The button expands into a full search field. Add `expandable` to `GlassSearchField` to get the same behavior in your header.",
+      "Type a few letters and press `Escape` to clear the query. Press it again while the field is empty to fold it back into a button.",
     ],
     exampleFile: "SearchHeader.tsx",
     exampleCode: `const [query, setQuery] = useState("");
@@ -310,10 +326,10 @@ const [open, setOpen] = useState(true);
   },
   composer: {
     importLine: 'import { GlassComposer, GlassNotice } from "@moerat/liquid-glass/react";',
-    noteTitle: "Send & notice",
+    noteTitle: "Showing a notice after sending a message",
     noteParagraphs: [
-      "`GlassComposer` pairs a capsule text input with a tinted send button (`--lg-send`) that submits on `Enter` or click.",
-      "Pair it with `GlassNotice` for transient feedback banners with optional undo actions and dismiss callbacks.",
+      "When you press `Enter` or click the send button, `GlassComposer` passes the message text to `onSend`. You can change the button’s tint with `--lg-send`.",
+      "In the example below, `onSend` uses that text to show a temporary `GlassNotice`. The Undo button calls your `undo` handler. When someone dismisses the notice, `onDismiss` calls `clear` to remove it.",
     ],
     exampleFile: "MessageBar.tsx",
     exampleCode: `<GlassComposer

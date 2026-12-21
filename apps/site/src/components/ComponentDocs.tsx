@@ -175,9 +175,10 @@ export function ComponentDocs({ entry, snippet, style }: ComponentDocsProps) {
         ) : (
           <div className="doc-manual doc-panel" key="manual">
             <p className="doc-prose">
-              Install <code className="inline-chip">@moerat/liquid-glass</code> with React 19. Wrap
-              your application or glass surface container in{" "}
-              <code className="inline-chip">GlassScene</code>.
+              Install <code className="inline-chip">@moerat/liquid-glass</code> in your React 19
+              app. Wrap your glass controls and the content behind them in the same{" "}
+              <code className="inline-chip">GlassScene</code>. If you use glass throughout your app,
+              you can wrap it once at the root.
             </p>
             <div className="doc-card">
               <div className="doc-card-head">

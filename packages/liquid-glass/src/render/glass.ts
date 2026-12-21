@@ -14,6 +14,7 @@ import {
   uniforms,
 } from "./gl";
 import { type Box, fromRect, union, EMPTY } from "./rect";
+import cornerSource from "./shaders/corners.glsl?raw";
 import fullscreenVertex from "./shaders/fullscreen.vert.glsl?raw";
 import glassFragment from "./shaders/glass.frag.glsl?raw";
 import tabDispersion from "./shaders/tab-dispersion.frag.glsl?raw";
@@ -59,7 +60,7 @@ const UNIFORMS = [
   "uOpacity",
   "uBar",
   "uOrigin",
-  "uLens",
+  "uLensLight",
   "uLift",
 ] as const;
 
@@ -227,7 +228,9 @@ const VARIANT_META: readonly {
 ];
 
 const VARIANT_SOURCES: readonly string[] = VARIANT_META.map(({ macro, source = glassFragment }) =>
-  source.replace(/^(#version 300 es\r?\n)/, `$1#define ${macro}\n`),
+  source
+    .replace(/^(#version 300 es\r?\n)/, `$1#define ${macro}\n`)
+    .replace('#include "corners.glsl"', cornerSource),
 );
 
 /** Pick the smallest specialized shader variant that renders `set` identically to the full pass. */
@@ -679,7 +682,20 @@ export class GlassPass {
     gl.activeTexture(gl.TEXTURE0 + UNIT_BAR);
     gl.bindTexture(gl.TEXTURE_2D, this.bar.texture);
     gl.uniform2f(pass.u.uOrigin, x, y);
-    gl.uniform4f(pass.u.uLens, cx, cy, r.width / 2, r.height / 2);
+    // Reuse the exact corner geometry packed by drawGlass for the moving selection.
+    const index = d.set.bodyEnd;
+    gl.uniform4fv(pass.u.uBox, this.box, index * 4, 4);
+    gl.uniform4fv(pass.u.uRadii, this.radii, index * 4, 4);
+    gl.uniform4fv(pass.u.uSplits, this.splits, index * 4, 4);
+    gl.uniform1fv(pass.u.uSmoothing, this.smoothing, index, 1);
+    const { lightAngle, shine, sheen } = d.surface.material;
+    gl.uniform4f(
+      pass.u.uLensLight,
+      lightAngle == null ? 0 : Math.cos(lightAngle),
+      lightAngle == null ? -1 : Math.sin(lightAngle),
+      shine,
+      sheen,
+    );
     gl.uniform1f(pass.u.uLift, lift);
     gl.uniform1f(pass.u.uOpacity, Math.min(1, Math.max(0, d.opacity)));
     gl.drawArrays(gl.TRIANGLES, 0, 3);
