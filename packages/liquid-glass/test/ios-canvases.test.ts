@@ -97,10 +97,11 @@ async function setup(ios: boolean) {
     /** The page is given the pictures of the last frame, and shows them. */
     deliver() {
       const { sequence, surfaces, viewport } = frames.at(-1)!;
-      const { bleed, size } = surfaces[0]!;
       const [canvas] = canvases();
-      canvas!.width = Math.ceil((size.width + bleed[1] + bleed[3]) * viewport.dpr);
-      canvas!.height = Math.ceil((size.height + bleed[0] + bleed[2]) * viewport.dpr);
+      for (const { bleed, size } of surfaces) {
+        canvas!.width = Math.ceil((size.width + bleed[1] + bleed[3]) * viewport.dpr);
+        canvas!.height = Math.ceil((size.height + bleed[0] + bleed[2]) * viewport.dpr);
+      }
       present(sequence, now);
     },
     /** The display's next refreshes. */
@@ -165,5 +166,36 @@ test("glass pulled out of its canvas gets room in that frame, and gives it back 
   expect(width()).toBe(200 + snug[1] + snug[3]);
   // All on the canvases it started with.
   expect(calls).toEqual(["attach glass", "attach cast"]);
+  scene.destroy();
+});
+
+test("glass another part draws for a while goes and comes back with the picture that does so", async () => {
+  const { bar, scene, canvases, last, draw, deliver, refresh } = await setup(true);
+  deliver();
+  refresh();
+  const shown = () => canvases().map((canvas) => canvas.style.display !== "none");
+  expect(shown()).toEqual([true, true]);
+  bar.setAttribute("data-lg-hidden", "");
+  draw();
+  // The frame that has the other glass is on its way: until then nothing changes.
+  expect(last()).toBeUndefined();
+  expect(shown()).toEqual([true, true]);
+  deliver();
+  expect(shown()).toEqual([false, false]);
+  draw();
+  bar.removeAttribute("data-lg-hidden");
+  draw();
+  // What is on the canvas is from before.
+  expect(last()).toBeDefined();
+  expect(shown()).toEqual([false, false]);
+  deliver();
+  expect(shown()).toEqual([true, true]);
+  // Turned back before the picture without it came, it was never away.
+  bar.setAttribute("data-lg-hidden", "");
+  draw();
+  bar.removeAttribute("data-lg-hidden");
+  draw();
+  deliver();
+  expect(shown()).toEqual([true, true]);
   scene.destroy();
 });

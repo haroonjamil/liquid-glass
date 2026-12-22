@@ -180,8 +180,10 @@ test("a motion is one animation from start to end, a constant time late", () => 
   expect(node.played.length).toBe(1);
   const [animation] = node.played;
   expect(animation).toMatchObject({ id: glideAnimationId, fill: "backwards", changed: 0 });
-  expect(animation!.startTime).toBeCloseTo(start + config.latencyMs);
-  expect(animation!.duration).toBeCloseTo(16 * config.tickMs);
+  // It sets off a frame early, from what was on screen before.
+  const lead = 1000 / 60;
+  expect(animation!.startTime).toBeCloseTo(start - lead + config.latencyMs);
+  expect(animation!.duration).toBeCloseTo(lead + 16 * config.tickMs);
   expect(animation!.keyframes[0]!.offset).toBe(0);
   expect(animation!.keyframes.at(-1)!.offset).toBe(1);
   for (let i = 0; i <= 16; i += 1)
@@ -290,6 +292,20 @@ test("only what changes is animated", () => {
   });
   display.frame();
   for (const frame of node.played.at(-1)!.keyframes) expect("opacity" in frame).toBe(false);
+});
+
+test("a motion does not show before the glass does", () => {
+  const display = page();
+  const glide = createGlide(display.view);
+  const node = element();
+  node.style.transform = x(-20);
+  glide.set(dom(node), { transform: x(4) }, display.now, planned(0, travel, 0, 8));
+  // In the same task: the page paints the inline style with the animation over it.
+  const [animation] = node.played;
+  expect(node.style.transform).toBe(x(4));
+  expect(shownAt(animation!, display.now)).toBeCloseTo(-20);
+  expect(shownAt(animation!, display.now + config.latencyMs - 1000 / 60)).toBeCloseTo(-20);
+  expect(shownAt(animation!, display.now + config.latencyMs)).toBeCloseTo(4);
 });
 
 test("the later of two writes in one tick is the tick's value", () => {

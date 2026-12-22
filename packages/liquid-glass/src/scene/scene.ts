@@ -47,6 +47,7 @@ import { createDragPad } from "./ios/drag-pad";
 import type { DragPad, DragPadHandlers } from "./ios/drag-pad";
 import { createGlide, inlineGlide } from "./ios/glide";
 import type { GlidePlan, GlideStyle } from "./ios/glide";
+import { createDisplayRate } from "./ios/rate";
 import { createRoomWatch, restingRoom, room } from "./ios/room";
 import type { RoomWatch } from "./ios/room";
 import { createPacer, loop } from "./pacer";
@@ -359,6 +360,12 @@ interface SurfaceRecord {
   room: Bleed | null;
   /** The canvas under it with only its shadow, on iOS (see `SurfaceFrame.cast`). */
   cast: { readonly canvas: HTMLCanvasElement; bleed: Bleed; room: Bleed | null } | null;
+  /**
+   * On iOS, the canvas is to be shown or hidden together with the picture of this frame, in which
+   * other glass takes over from it or hands back: sooner or later than that, both would be on
+   * screen for a moment, or neither, or the canvas with what was on it long ago.
+   */
+  turn: { readonly shown: boolean; readonly frame: number } | null;
   /** Whether its canvas needs its full room on iOS. */
   readonly watch: RoomWatch;
   host: CanvasHost;
@@ -934,7 +941,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
           record.enterPolls = 0;
           record.labelsFrom = 0;
           record.labelsShown = false;
-          record.pendingGeometry = null;
+          record.pendingGeometry = record.turn = null;
           showCanvases(record, false);
           record.placed = null;
           record.element.removeAttribute("data-lg-entered");
@@ -1041,6 +1048,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     fresh.setAttribute("data-lg-ignore", "");
     doc.body.append(fresh);
   }
+  const rate = gesture ? createDisplayRate(doc.body) : null;
 
   const activity = createActivity(doc, () => {
     measureAll = true;
@@ -1077,13 +1085,18 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       return { draw, awake: draw || touching || now - lastScrollAt < coastMs };
     },
     inFlight: () => client?.inFlight() ?? 0,
-    draw: (now, dt) => draw(now, dt),
+    draw(now, dt) {
+      const posted = draw(now, dt);
+      if (posted) rate?.hold();
+      return posted;
+    },
     step(now, dt) {
       stepMotion(now, dt);
       // The frame that shows where motion got to is still owed.
       dirty = true;
     },
     park() {
+      rate?.release();
       moving = false;
       layoutMoving = false;
     },
@@ -1152,7 +1165,8 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     if (!client || !capture || moving || activity.active || !capture.settled()) return false;
     // A canvas waiting to take a new size or place still changes on screen.
     for (const record of surfaces.values())
-      if (record.pendingGeometry || (gesture && panelBoxes.has(record.element))) return false;
+      if (record.pendingGeometry || record.turn || (gesture && panelBoxes.has(record.element)))
+        return false;
     // Glass off screen hears nothing until it is back, and shows nothing meanwhile.
     for (const record of surfaces.values())
       if (record.visible && !record.culled && adaptsOf(record) && record.adapt.shown === null)
@@ -1200,6 +1214,10 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     presentedFrame = presented;
     for (const record of surfaces.values()) {
       if (gesture) takeBox(record, Infinity);
+      if (record.turn && presented >= record.turn.frame) {
+        showCanvases(record, record.turn.shown);
+        record.turn = null;
+      }
       if (!reveal(record) && (record.enterPolls < 12 || overlapping(record)) && !geometryPoll)
         geometryPoll = requestAnimationFrame(pollGeometry);
     }
@@ -1910,8 +1928,13 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       // Glass another part draws for a while (a menu's button while it morphs) is hidden.
       const hidden = record.element.hasAttribute("data-lg-hidden");
       if (!record.visible || hidden) {
-        if ((hidden || record.host === "sibling") && record.canvas.style.display !== "none") {
-          writes.push(() => showCanvases(record, false));
+        if (
+          (hidden || record.host === "sibling") &&
+          record.canvas.style.display !== "none" &&
+          record.turn?.shown !== false
+        ) {
+          if (gesture && hidden) record.turn = { shown: false, frame: sequence + 1 };
+          else writes.push(() => showCanvases(record, false));
           // Shown again, the canvas is placed and shown afresh.
           record.placed = null;
         }
@@ -2094,7 +2117,12 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
           record.canvas.after(cast.canvas);
         });
       if (sized || last.host !== host || !sameMirror(last.mirrored, mirrored) || misplaced) {
-        const placed = last !== null && !misplaced && canvas.style.display !== "none";
+        const shown = canvas.style.display !== "none";
+        const placed = (last !== null || record.turn?.shown === false) && !misplaced && shown;
+        const returns = gesture && !shown && !misplaced && record.enterFrom === -1;
+        if (returns) {
+          if (!record.turn?.shown) record.turn = { shown: true, frame: sequence + 1 };
+        } else record.turn = null;
         record.placed = { host, box, mirrored };
         writes.push(() => {
           if (misplaced) {
@@ -2102,10 +2130,10 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
             if (host === "child") resetSiblingStyles(canvas);
           }
           if (mirrored) Object.assign(canvas.style, mirrored);
-          showCanvases(record, true);
+          if (!returns) showCanvases(record, true);
           // A canvas already showing a frame keeps its box until the frame for the new box is
           // presented; a new or re-shown one takes it at once.
-          if (placed && sized) {
+          if ((placed || returns) && sized) {
             const dpr = window.devicePixelRatio || 1;
             const pending = (record.pendingGeometry ??= { boxes: [], polls: 0 });
             if (pending.boxes.length >= 12) pending.boxes.shift();
@@ -2409,6 +2437,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       room: null,
       cast: null,
       watch: createRoomWatch(),
+      turn: null,
       host: "child",
       offset: { left: 0, top: 0 },
       style: null,
@@ -2577,6 +2606,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       abort.abort();
       colorScheme.removeEventListener?.("change", onScheme);
       fresh?.remove();
+      rate?.destroy();
       glide.destroy();
       animations.clear();
       samplers.clear();

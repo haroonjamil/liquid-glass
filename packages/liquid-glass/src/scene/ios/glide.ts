@@ -55,6 +55,8 @@ export interface GlidePlan {
   frames(): readonly GlideStyle[];
 }
 
+type Mutable<T> = { -readonly [K in keyof T]: T[K] };
+
 const properties = ["transform", "opacity", "translate", "scale"] as const;
 
 export interface Glide {
@@ -117,7 +119,7 @@ function readSample(style: GlideStyle, keys: readonly (keyof GlideStyle)[]) {
   const slacks: number[] = [];
   let shape = "";
   for (const key of keys) {
-    const text = style[key] || (key === "opacity" ? "1" : "none");
+    const text = shownBy(style, key);
     shape += `${text.replace(numbers, "#")};`;
     for (const [, value, unit] of text.matchAll(numbers)) {
       values.push(Number(value));
@@ -161,6 +163,10 @@ function thin(samples: readonly Sample[], keys: readonly (keyof GlideStyle)[]): 
   return kept;
 }
 
+/** What a style shows for `key`: a cleared one is no transform and full opacity. */
+const shownBy = (style: GlideStyle, key: keyof GlideStyle): string =>
+  style[key] || (key === "opacity" ? "1" : "none");
+
 /** The keyframes that play `samples` back, or null when they hold one value throughout. */
 export function glideKeyframes(samples: readonly Sample[]): Keyframe[] | null {
   const first = samples[0];
@@ -168,13 +174,14 @@ export function glideKeyframes(samples: readonly Sample[]): Keyframe[] | null {
   if (!first || !last || !(last.at > first.at)) return null;
   const varying = properties.filter(
     (key) =>
-      first.style[key] !== undefined && samples.some((s) => s.style[key] !== first.style[key]),
+      first.style[key] !== undefined &&
+      samples.some((s) => shownBy(s.style, key) !== shownBy(first.style, key)),
   );
   if (!varying.length) return null;
   const span = last.at - first.at;
   return thin(samples, varying).map((s) => {
     const frame: Keyframe = { offset: (s.at - first.at) / span };
-    for (const key of varying) frame[key] = s.style[key] || (key === "opacity" ? "1" : "none");
+    for (const key of varying) frame[key] = shownBy(s.style, key);
     return frame;
   });
 }
@@ -281,6 +288,10 @@ export function createGlide(view: Window, settled?: (element: HTMLElement) => vo
         if (track) drop(element, track);
         return;
       }
+      const before: Mutable<GlideStyle> | null = track ? null : { ...style };
+      if (before)
+        for (const key of properties)
+          if (before[key] !== undefined) before[key] = element.style[key];
       writeInline(element, style);
       if (destroyed) return;
       // Keeps the rendering updates timed while fast, so playback returns if they slow down.
@@ -293,8 +304,14 @@ export function createGlide(view: Window, settled?: (element: HTMLElement) => vo
         return;
       }
       if (!track) {
-        track = { past: [], plan, animation: null, course: [], until: -Infinity, stale: true };
+        // The page paints what is inline a refresh before the glass of this tick shows. So it
+        // sets off from where it was, and plays from the start.
+        const past = before ? [{ at: at - 1000 / loop.iosHz, style: before }] : [];
+        track = { past, plan, animation: null, course: [], until: -Infinity, stale: true };
         tracks.set(element, track);
+        past.push({ at, style: { ...before, ...style } });
+        play(element, track);
+        return;
       }
       const { past } = track;
       const last = past.at(-1);
@@ -302,6 +319,7 @@ export function createGlide(view: Window, settled?: (element: HTMLElement) => vo
       if (last && at <= last.at) {
         // Written twice in one tick: the later value is the tick's.
         last.style = next;
+        track.stale = true;
       } else {
         if (last && at - last.at > glide.restMs) {
           // Between ticks the animation went on by itself, unless it had nowhere to go: then the

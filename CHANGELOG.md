@@ -2,8 +2,7 @@
 
 ## Unreleased
 
-- Glass on iPhone and iPad keeps an even 60 Hz instead of trying for 120. The one-pixel animation
-  that kept the display at 120 Hz is gone.
+- Glass on iPhone and iPad keeps an even 60 Hz instead of trying for 120.
 - On iOS the page keeps its canvases and the worker sends it one picture per frame. WebKit copied
   every canvas handed to a worker each time the page scrolled, which was over half of all the work
   a scrolling page of glass gave an iPhone. During 20 seconds of scrolling on an iPhone 15 Pro, the
@@ -15,6 +14,7 @@
   of glass that stays put. Resizing the viewport as a phone's toolbars fold away redraws only the
   glass at its edge.
 - After a late frame on iOS the next one is no longer skipped.
+- Labels and knobs on iOS set off together with their glass, not a frame before it.
 - The next frame waits for the GPU to finish the last, so glass no longer trails behind the finger
   on a GPU that can't keep up.
 - Pages full of pictures scroll far more smoothly under glass: only the pictures the glass can see

@@ -378,9 +378,10 @@ come at 40 to 120 Hz by turns look worse than an even 60.
   shows together. Canvases handed to the worker would need no main thread, but WebKit copies
   each of them for its layer whenever the worker draws, and all of them whenever the page scrolls,
   which cost more than the glass itself. Switch and slider lenses travel inside a stationary canvas.
-  The article's tricks to keep the display at 120 Hz are left out: they don't help here.
 - **Pace.** The scene ticks with `requestAnimationFrame` and draws at most 60 times a second. After
-  a late frame the next one may follow sooner, so one late frame is not two.
+  a late frame the next one may follow sooner, so one late frame is not two. While glass moves, a
+  one-pixel CSS animation has the display refresh at 120 Hz: a page that is a little late then
+  waits half as long. The article's hidden scroll is left out, as it makes frames late itself.
 - **Canvases.** What a frame costs a phone goes by the size of its canvases, empty or not. So a
   wide shadow lies on a small canvas of its own under the glass, and the glass's canvas has room
   for a press and no more. While a control is pulled further, it is larger.

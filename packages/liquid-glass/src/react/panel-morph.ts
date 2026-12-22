@@ -46,6 +46,9 @@ export function resetTrigger(trigger: HTMLElement) {
   trigger.style.removeProperty("--lg-menu-icon-transform");
 }
 
+/** How long a closed panel waits for the picture without it, should none come, ms. */
+const HAND_BACK_MS = 100;
+
 export function syncFaceProxy(host: HTMLElement | null, button: Rect, trigger: HTMLElement) {
   if (!host) return;
   const cs = getComputedStyle(trigger);
@@ -211,6 +214,9 @@ export function animatePanelMorph({
   const popover = mask.hasAttribute("data-lg-popover-clip");
   const release = popover && surface && !instant ? holdControls(scene, surface.element) : () => {};
   let faceGone = false;
+  /** The frame that shows the trigger's own glass again, once the panel has closed. */
+  let handBack = 0;
+  let handedAt = 0;
   const begun = performance.now();
   // On iOS the page paints at half the glass's rate, so there only the glass moves: the content
   // stays where it is laid out, clipped to the glass and fading in, which needs no more than that.
@@ -328,6 +334,22 @@ export function animatePanelMorph({
     resetTrigger(trigger);
     onClosed();
   };
+  /**
+   * On iOS a picture comes a refresh after its tick. The trigger takes its glass back, and the
+   * panel's goes, in one of them; only then may the panel leave the page.
+   */
+  const giveBack = (now: number) => {
+    if (!glass || !ios || !scene || !surface || scene.error) {
+      finish();
+      return false;
+    }
+    release();
+    resetTrigger(trigger);
+    surface.element.setAttribute("data-lg-hidden", "");
+    handBack = scene.frameOf(trigger).next;
+    handedAt = now;
+    return true;
+  };
   apply();
   if (instant) {
     finish();
@@ -335,6 +357,12 @@ export function animatePanelMorph({
   }
   let last = performance.now();
   const tick = (now: number) => {
+    if (handBack) {
+      if (scene && scene.frameOf(trigger).shown < handBack && now - handedAt < HAND_BACK_MS)
+        return true;
+      onClosed();
+      return false;
+    }
     const dt = Math.max(0, (now - last) / 1000);
     last = Math.max(now, last);
     started = true;
@@ -349,6 +377,7 @@ export function animatePanelMorph({
         state.open.value <= 0.006 &&
         (!glass || Math.abs(1 - state.trigger.value) < 0.012))
     ) {
+      if (!opening) return giveBack(now);
       finish();
       return false;
     }
@@ -359,5 +388,6 @@ export function animatePanelMorph({
   return () => {
     stop();
     release();
+    if (handBack) surface?.element.removeAttribute("data-lg-hidden");
   };
 }
