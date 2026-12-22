@@ -209,9 +209,10 @@ export const enum GlassVariant {
   Extended = 6,
   CompactBar = 7,
   TabDispersion = 8,
+  Shadow = 9,
 }
 
-const VARIANT_COUNT = 9;
+const VARIANT_COUNT = 10;
 
 /**
  * The variants to link ahead of use, most wanted first, for a scene whose surfaces can show
@@ -227,7 +228,9 @@ export function warmOrder(motion: Iterable<PreparedMotion>): GlassVariant[] {
     else if (kind === "lens")
       order.push(GlassVariant.Bar, GlassVariant.Pills, GlassVariant.TabDispersion);
   }
-  order.push(GlassVariant.Multi, GlassVariant.Pills, GlassVariant.Extended);
+  // Only split large draws once everything else has linked. This program is
+  // optional: no draw ever starts it or waits for it.
+  order.push(GlassVariant.Multi, GlassVariant.Pills, GlassVariant.Extended, GlassVariant.Shadow);
   return [...new Set(order)];
 }
 
@@ -245,6 +248,7 @@ const VARIANT_META: readonly {
   { name: "glass extended", macro: "GLASS_EXTENDED" },
   { name: "glass compact bar", macro: "GLASS_COMPACT_BAR" },
   { name: "tab dispersion", macro: "GLASS_TAB_DISPERSION", source: tabDispersion },
+  { name: "glass shadow", macro: "GLASS_SHADOW" },
 ];
 
 const VARIANT_SOURCES: readonly string[] = VARIANT_META.map(({ macro, source = glassFragment }) =>
@@ -312,6 +316,41 @@ export interface GlassDraw {
    */
   readonly materialLo?: number;
   readonly materialHi?: number;
+}
+
+// Four extra scissors and a program switch only pay off for large shadow regions.
+const MIN_SHADOW_PIXELS = 500_000;
+
+/** The part of a large draw that still needs the full glass shader, in target pixels. */
+function faceScissor(d: GlassDraw): Box | null {
+  const { set } = d;
+  const [x0, y0, x1, y1] = d.scissor;
+  const area = (x1 - x0) * (y1 - y0);
+  if (area < MIN_SHADOW_PIXELS || !set.bodyEnd || set.lensEnd !== set.bodyEnd) return null;
+  // Keep the hard-edge coverage ramp in the original shader. Its rounding
+  // can differ by one byte between programs at fractional transforms.
+  if (!d.surface.material.shadow?.blur) return null;
+  let bounds = EMPTY;
+  // Match groundAt's exterior bound, rounding the hairline and guard up
+  // to two CSS px. With no lens there is no spread from a refracted ray.
+  let pad = 2 + 2 * d.pixel;
+  for (let i = 0; i < set.bodyEnd; i += 1) {
+    const body = set.shapes[i]!;
+    if (body.alpha < 1) return null;
+    const r = body.rect;
+    bounds = union(bounds, fromRect(r.x, r.y, r.width, r.height));
+    pad += (set.merge[i] ?? 0) / 4;
+  }
+  const [sx, sy, ox, oy] = d.fragToLocal;
+  if (!(sx > 0) || !sy) return null;
+  const [left, top, right, bottom] = expand(bounds, pad);
+  // Canvas rows run in the opposite direction to backdrop rows.
+  const x = Math.max(x0, Math.floor((left - ox) / sx));
+  const y = Math.max(y0, Math.floor(((sy < 0 ? bottom : top) - oy) / sy));
+  const r = Math.min(x1, Math.ceil((right - ox) / sx));
+  const b = Math.min(y1, Math.ceil(((sy < 0 ? top : bottom) - oy) / sy));
+  if (x >= r || y >= b || area - (r - x) * (b - y) < MIN_SHADOW_PIXELS) return null;
+  return [x, y, r, b];
 }
 
 interface GlassProgram {
@@ -652,7 +691,14 @@ export class GlassPass {
     if (lens?.selectionLens && lens.lift > 0 && lens.alpha > 0) {
       this.drawTab(d, lens);
     } else {
-      this.drawGlass(d);
+      const shadow = this.programs[GlassVariant.Shadow];
+      const face = shadow && faceScissor(d);
+      if (shadow && face) {
+        this.drawGlass({ ...d, scissor: face });
+        this.drawGlass(d, shadow, face);
+      } else {
+        this.drawGlass(d);
+      }
     }
     if (!this.batching) this.gl.disable(this.gl.BLEND);
   }
@@ -770,7 +816,8 @@ export class GlassPass {
       gl.enable(gl.SCISSOR_TEST);
       bound.scissor = true;
     }
-    gl.scissor(x0, y0, x1 - x0, y1 - y0);
+    // The shadow pass sets a separate scissor per strip.
+    if (glass !== this.programs[GlassVariant.Shadow]) gl.scissor(x0, y0, x1 - x0, y1 - y0);
     if (bound.blend !== d.blend) {
       if (d.blend) {
         gl.enable(gl.BLEND);
@@ -800,7 +847,7 @@ export class GlassPass {
     );
     const vw = d.viewport.width;
     const vh = d.viewport.height;
-    gl.uniform4f(u.uLocalToBackdrop, sx / vw, sy / vh, ox / vw, oy / vh);
+    if (u.uLocalToBackdrop) gl.uniform4f(u.uLocalToBackdrop, sx / vw, sy / vh, ox / vw, oy / vh);
     if (d.frost && u.uLocalToFrost) {
       const [fx, fy] = d.frost.uvScale;
       gl.uniform4f(u.uLocalToFrost, sx * fx, sy * fy, ox * fx, oy * fy);
@@ -870,11 +917,10 @@ export class GlassPass {
     else this.gl.uniform4f(u.uBodyBounds, 0, 0, -1, -1);
   }
 
-  private drawGlass(d: GlassDraw): void {
+  private drawGlass(d: GlassDraw, glass = this.programFor(this.variant(d.set)), face?: Box): void {
     const gl = this.gl;
     const { surface, set } = d;
     const material = surface.material;
-    const glass = this.programFor(this.variant(set));
     this.bind(d, glass);
     const { u, held } = glass;
     const bound = this.bound;
@@ -938,7 +984,9 @@ export class GlassPass {
     const splits = this.splits;
     const shapeData = this.shape;
     const tint = this.tint;
-    for (let i = 0; i < count; i += 1) {
+    // A shadow immediately follows its face and reuses the packed geometry.
+    const pack = face ? 0 : count;
+    for (let i = 0; i < pack; i += 1) {
       const shape = set.shapes[i]!;
       const r = shape.rect;
       const o = i * 4;
@@ -1059,6 +1107,23 @@ export class GlassPass {
         shadow?.spread ?? 0,
       );
     }
+    if (face) {
+      // Partition the original scissor exactly once, including on blended targets.
+      const [x0, y0, x1, y1] = d.scissor;
+      const [x, y, r, b] = face;
+      this.strip(x0, y0, x1, y);
+      this.strip(x0, b, x1, y1);
+      this.strip(x0, y, x, b);
+      this.strip(r, y, x1, b);
+    } else {
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+  }
+
+  private strip(x: number, y: number, r: number, b: number): void {
+    if (x >= r || y >= b) return;
+    const gl = this.gl;
+    gl.scissor(x, y, r - x, b - y);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 

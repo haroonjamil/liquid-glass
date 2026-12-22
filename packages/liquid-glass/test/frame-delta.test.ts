@@ -241,7 +241,8 @@ test("startup never waits for a link where links can be watched, and warms varia
   expect(linked()).toBe(6);
   done.add("*");
   for (let step = 0; step < 20 && renderer.warm(["thumb"]); step += 1);
-  expect(linked()).toBe(10);
+  // The optional shadow program warms last.
+  expect(linked()).toBe(11);
   expect(renderer.warm(["thumb"])).toBe(false);
   renderer.dispose();
 });

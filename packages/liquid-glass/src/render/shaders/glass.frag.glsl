@@ -18,6 +18,7 @@
 //   GLASS_BAR      1 body, 1 non-thumb lens, >=0 pills (lifted tab bar / segmented)
 //   GLASS_MULTI    0 or >1 bodies, 0 lenses, 0 pills (groups, split toolbars, morphing menus)
 //   GLASS_EXTENDED general fallback
+//   GLASS_SHADOW   exterior of large opaque bodies without lenses
 //
 // Functions keep a single return and set every out parameter up front. With early returns in
 // `cornerDistance`, D3D11's compiler (FXC) emits bytecode its own validator rejects (X8000), and
@@ -29,6 +30,10 @@
 // sit over the live page.
 precision highp float;
 precision highp int;
+
+#ifdef GLASS_SHADOW
+#define GLASS_MULTI
+#endif
 
 #ifdef GLASS_COMPACT_BAR
 #define GLASS_PILLS
@@ -404,6 +409,15 @@ vec3 lensBackdrop(vec2 p, vec2 n, float tabLift) {
 }
 #endif
 
+float shadowAt(vec2 p) {
+#if defined(GLASS_SINGLE) || defined(GLASS_PILLS) || defined(GLASS_BAR)
+  float castDistance = shapeDistanceOnly(0, p - uShadow.xy) - uShadow.w;
+#else
+  float castDistance = groupDistance(0, uBodyEnd, p - uShadow.xy) - uShadow.w;
+#endif
+  return uShadow.z > 0.0 ? 1.0 - gaussianEdge(castDistance / uShadow.z) : coverage(castDistance);
+}
+
 vec4 groundAt(vec2 p, bool includeLabels, float spread, float tabLift) {
 #if defined(GLASS_MULTI) || defined(GLASS_EXTENDED)
   if (uBodyEnd <= 0) return vec4(0.0);
@@ -472,12 +486,7 @@ vec4 groundAt(vec2 p, bool includeLabels, float spread, float tabLift) {
       dark *= 1.0 - 0.8 * tabLift;
     }
     if (uParams.z > 0.0 && cover < 1.0) {
-#if defined(GLASS_SINGLE) || defined(GLASS_PILLS) || defined(GLASS_BAR)
-      float castDistance = shapeDistanceOnly(0, p - uShadow.xy) - uShadow.w;
-#else
-      float castDistance = groupDistance(0, uBodyEnd, p - uShadow.xy) - uShadow.w;
-#endif
-      float shade = uShadow.z > 0.0 ? 1.0 - gaussianEdge(castDistance / uShadow.z) : coverage(castDistance);
+      float shade = shadowAt(p);
       // The shadow fills the remaining area outside both the face and the hairline.
       dark += (1.0 - cover - dark) * uParams.z * shade * f.alpha;
     }
@@ -821,7 +830,14 @@ vec4 composeWithLens(vec2 p) {
 
 void main() {
   vec2 p = gl_FragCoord.xy * uFragToLocal.xy + uFragToLocal.zw;
-#if defined(GLASS_COMPACT_BAR)
+#if defined(GLASS_SHADOW)
+  // The strips are outside every body. Keep the unshifted local position
+  // live as in groundAt: folding the shadow offset into uFragToLocal changes
+  // rounding on Metal, enough to flip an alpha byte at fractional scales.
+  bool outside = any(greaterThan(abs(p - uBox[0].xy), uBox[0].zw));
+  float dark = outside && uParams.z > 0.0 ? uParams.z * shadowAt(p) : 0.0;
+  vec4 color = vec4(0.0, 0.0, 0.0, dark);
+#elif defined(GLASS_COMPACT_BAR)
   // Keep a single ground evaluation and label read, even at the tab bevel.
   vec2 sampleAt = p;
   lensLabelAt = p;

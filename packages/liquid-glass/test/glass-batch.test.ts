@@ -302,14 +302,16 @@ test("startup links only the single-body variant; the rest link in the backgroun
   expect(glass.warmNext(order)).toBe(true);
   expect(glass.warmNext(order)).toBe(true);
   expect(linked()).toEqual(["GLASS_SINGLE", "GLASS_MULTI", "GLASS_PILLS", "GLASS_EXTENDED"]);
+  expect(glass.warmNext(order)).toBe(true);
+  expect(linked().at(-1)).toBe("GLASS_SHADOW");
   // Everything asked for has started.
   expect(glass.warmNext(order)).toBe(false);
 
   // Disposing releases the programs still linking and their shaders.
   recording.calls.length = 0;
   glass.dispose();
-  expect(recording.named("deleteProgram")).toHaveLength(4);
-  expect(recording.named("deleteShader")).toHaveLength(4);
+  expect(recording.named("deleteProgram")).toHaveLength(5);
+  expect(recording.named("deleteShader")).toHaveLength(6);
 });
 
 test("a set whose variant is still linking draws with the general variant instead of waiting", () => {
@@ -364,19 +366,27 @@ test("where links can't be watched, each warm step links one variant to the end"
   expect(glass.warmNext(order)).toBe(true);
   expect(glass.isLinked(GlassVariant.Multi)).toBe(true);
   expect(glass.warmNext(order)).toBe(true);
+  expect(glass.warmNext(order)).toBe(true);
+  expect(glass.isLinked(GlassVariant.Shadow)).toBe(true);
   expect(glass.warmNext(order)).toBe(false);
-  expect(recording.named("linkProgram")).toHaveLength(4);
+  expect(recording.named("linkProgram")).toHaveLength(5);
   glass.dispose();
 });
 
 test("warm order puts what mounted controls show first, then menus and the general variant", () => {
-  expect(warmOrder([])).toEqual([GlassVariant.Multi, GlassVariant.Pills, GlassVariant.Extended]);
+  expect(warmOrder([])).toEqual([
+    GlassVariant.Multi,
+    GlassVariant.Pills,
+    GlassVariant.Extended,
+    GlassVariant.Shadow,
+  ]);
   expect(warmOrder(["thumb"])).toEqual([
     GlassVariant.Switch,
     GlassVariant.Slider,
     GlassVariant.Multi,
     GlassVariant.Pills,
     GlassVariant.Extended,
+    GlassVariant.Shadow,
   ]);
   expect(warmOrder(["lens", "thumb"])).toEqual([
     GlassVariant.Bar,
@@ -386,6 +396,7 @@ test("warm order puts what mounted controls show first, then menus and the gener
     GlassVariant.Slider,
     GlassVariant.Multi,
     GlassVariant.Extended,
+    GlassVariant.Shadow,
   ]);
 });
 
@@ -677,4 +688,81 @@ test("shadow-only bounds cover all body merges and disable the shortcut for vary
   expect(bounds(a, b, { ...c, alpha: 0.7 })).toEqual([0, 0, -1, -1]);
   // The number of bodies can change without changing the existing array prefix.
   expect(bounds(a, b)).toEqual([-5, -3, 67, 43]);
+});
+
+function floating(blur = 48): Material {
+  return { ...material, shadow: { x: 0, y: 8, blur, spread: 0, color: [0, 0, 0, 0.2] } };
+}
+
+test("a large draw never waits for the optional shadow link and partitions both target orientations", () => {
+  const { recording, done, used, statusChecks } = parallelGl();
+  const glass = new GlassPass(recording.gl);
+  const job: GlassDraw = {
+    ...draw([shape(0)], {}, floating()),
+    scissor: [10, 20, 990, 980],
+    targetWidth: 1000,
+    targetHeight: 1000,
+    fragToLocal: [0.5, -0.5, -100, 350],
+    pixel: 0.5,
+  };
+  glass.warmNext([GlassVariant.Shadow]);
+  recording.calls.length = 0;
+  glass.draw(job);
+  expect(used()).toEqual(["GLASS_SINGLE"]);
+  expect(statusChecks()).toHaveLength(0);
+  done.add("GLASS_SHADOW");
+  glass.settle();
+
+  for (const m of [material, floating(0)]) {
+    recording.calls.length = 0;
+    glass.draw({ ...job, surface: { ...job.surface, material: m } });
+    expect(used()).toEqual(["GLASS_SINGLE"]);
+  }
+  for (const blend of [false, true]) {
+    recording.calls.length = 0;
+    glass.draw({ ...job, blend, fragToLocal: blend ? [0.5, 0.5, -100, -150] : job.fragToLocal });
+    const y = blend ? 294 : 614;
+    expect(used()).toEqual(["GLASS_SINGLE", "GLASS_SHADOW"]);
+    expect(recording.named("scissor").map((call) => call.args)).toEqual([
+      [194, y, 92, 92],
+      [10, 20, 980, y - 20],
+      [10, y + 92, 980, 980 - y - 92],
+      [10, y, 184, 92],
+      [286, y, 704, 92],
+    ]);
+    expect(recording.named("drawArrays")).toHaveLength(5);
+    expect(recording.named("bindFramebuffer")).toHaveLength(1);
+  }
+  glass.dispose();
+});
+
+test("only large exteriors of opaque, lens-free groups use shadow strips", () => {
+  const recording = recordingGl();
+  const glass = new GlassPass(recording.gl);
+  glass.warmNext([GlassVariant.Shadow]);
+  const a = { ...shape(0.25), merge: 12 };
+  const b = { ...shape(20.5), merge: 12 };
+  const paint = (...shapes: Shape[]) => {
+    recording.calls.length = 0;
+    glass.draw({
+      ...draw(shapes, {}, floating()),
+      scissor: [0, 0, 900, 900],
+      targetWidth: 900,
+      targetHeight: 900,
+      fragToLocal: [1, 1, -3, -300],
+    });
+    return recording.named("scissor").map((call) => call.args);
+  };
+  // Pad by four pixels for the hairline and three for the merge. The
+  // left strip is clipped away and the fractional right edge rounds out.
+  expect(paint(a, b)).toEqual([
+    [0, 293, 71, 54],
+    [0, 0, 900, 293],
+    [0, 347, 900, 553],
+    [71, 293, 829, 54],
+  ]);
+  expect(paint(a, { ...b, alpha: 0.9 })).toHaveLength(1);
+  expect(paint(a, { ...b, role: "lens" })).toHaveLength(1);
+  expect(paint({ ...a, rect: { x: 0, y: -300, width: 700, height: 900 } })).toHaveLength(1);
+  glass.dispose();
 });
