@@ -41,6 +41,7 @@ const UNIFORMS = [
   "uSelectionColor",
   "uBodyEnd",
   "uInterior",
+  "uBodyBounds",
   "uLensEnd",
   "uLensKind",
   "uLensExpansion",
@@ -822,7 +823,13 @@ export class GlassPass {
    * each axis between two corners, so the farthest either side can reach is
    * the half extent plus the larger absolute split on that axis.
    */
-  private setInterior(location: WebGLUniformLocation, count: number): void {
+  private setBodyBounds(u: GlassProgram["u"], count: number): void {
+    let left = Infinity;
+    let top = Infinity;
+    let right = -Infinity;
+    let bottom = -Infinity;
+    let pad = 0;
+    let opaque = true;
     let candidate = 0;
     let deepest = 0;
     let prior = 0;
@@ -834,6 +841,12 @@ export class GlassPass {
         this.box[o + 3]! + Math.max(Math.abs(this.splits[o]!), Math.abs(this.splits[o + 1]!)),
       );
       const k = this.shape[o + 3]!;
+      left = Math.min(left, this.box[o]! - this.box[o + 2]!);
+      top = Math.min(top, this.box[o + 1]! - this.box[o + 3]!);
+      right = Math.max(right, this.box[o]! + this.box[o + 2]!);
+      bottom = Math.max(bottom, this.box[o + 1]! + this.box[o + 3]!);
+      opaque &&= this.shape[o + 2] === 1;
+      pad += k / 4;
       if (depth > deepest) {
         candidate = i;
         deepest = depth;
@@ -849,7 +862,12 @@ export class GlassPass {
     }
     const o = candidate * 4;
     const r = Math.max(this.radii[o]!, this.radii[o + 1]!, this.radii[o + 2]!, this.radii[o + 3]!);
-    this.gl.uniform2f(location, candidate, Math.max(inset, r));
+    this.gl.uniform2f(u.uInterior, candidate, Math.max(inset, r));
+    // Outside all boxes each fold can bring the contour at most k/4 closer.
+    // Shadows still depend on the *unshifted* field's alpha. Invert the
+    // bounds to disable the shortcut when that alpha may vary.
+    if (opaque) this.gl.uniform4f(u.uBodyBounds, left - pad, top - pad, right + pad, bottom + pad);
+    else this.gl.uniform4f(u.uBodyBounds, 0, 0, -1, -1);
   }
 
   private drawGlass(d: GlassDraw): void {
@@ -995,7 +1013,7 @@ export class GlassPass {
           (set.bodyEnd === 1 && glass === this.programs[GlassVariant.Extended])) &&
         (bodiesChanged || boxesChanged || radiiChanged || splitsChanged || shapesChanged)
       )
-        this.setInterior(u.uInterior, set.bodyEnd);
+        this.setBodyBounds(u, set.bodyEnd);
       if (changed(held.tint, tint, count * 4)) gl.uniform4fv(u.uShapeTint, tint, 0, count * 4);
       if (changed(held.light, this.light, count))
         gl.uniform1fv(u.uShapeLight, this.light, 0, count);

@@ -657,3 +657,24 @@ test("the interior inset beats the merged prefix and each later body at its own 
   // The chosen body's own largest corner also limits its interior.
   expect(inset([{ ...panel, radii: [90, 90, 90, 90] }, uneven])).toEqual([0, 90]);
 });
+
+test("shadow-only bounds cover all body merges and disable the shortcut for varying alpha", () => {
+  const recording = recordingGl();
+  const glass = new GlassPass(recording.gl);
+  const a = { ...shape(-2), merge: 12 };
+  const b = { ...shape(24), merge: 20 };
+  const c = { ...shape(60), merge: 16 };
+  const bounds = (...shapes: Shape[]) => {
+    recording.calls.length = 0;
+    glass.draw(draw(shapes, {}));
+    return recording
+      .named("uniform4f")
+      .find((call) => recording.uniformName(call.args[0]) === "uBodyBounds")
+      ?.args.slice(1);
+  };
+  // Both folds can move the zero contour out, by 12/4 and 16/4.
+  expect(bounds(a, b, c)).toEqual([-9, -7, 107, 47]);
+  expect(bounds(a, b, { ...c, alpha: 0.7 })).toEqual([0, 0, -1, -1]);
+  // The number of bodies can change without changing the existing array prefix.
+  expect(bounds(a, b)).toEqual([-5, -3, 67, 43]);
+});

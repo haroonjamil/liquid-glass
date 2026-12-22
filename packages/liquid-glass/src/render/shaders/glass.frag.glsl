@@ -59,8 +59,9 @@ uniform vec4 uLabelMap;
 const int MAX_SHAPES = 8;
 uniform int uBodyEnd;
 #if defined(GLASS_MULTI) || defined(GLASS_EXTENDED)
-// Dominant body index and the inset past every merge and corner (GlassPass.setInterior).
+// Dominant body index and the inset past every merge and corner (GlassPass.setBodyBounds).
 uniform vec2 uInterior;
+uniform vec4 uBodyBounds;
 #endif
 uniform int uLensEnd;
 uniform int uLensKind; // 0 other lens, 1 slider, 2 switch, 3 tab
@@ -450,11 +451,12 @@ vec4 groundAt(vec2 p, bool includeLabels, float spread, float tabLift) {
     // Beyond the hairline and the refracted footprint only the shadow remains.
     float reach = HAIRLINE_WIDTH + 2.0 * uPixel + spread + 0.0625;
 #if defined(GLASS_SINGLE) || defined(GLASS_PILLS) || defined(GLASS_BAR)
-    bool outsideLone = max(outBox.x, outBox.y) > reach;
+    bool outsideBody = max(outBox.x, outBox.y) > reach;
 #else
-    bool outsideLone = uBodyEnd == 1 && max(outBox.x, outBox.y) > reach;
+    vec2 gap = max(uBodyBounds.xy - p, p - uBodyBounds.zw);
+    bool outsideBody = uBodyBounds.x <= uBodyBounds.z && max(gap.x, gap.y) > reach;
 #endif
-    if (outsideLone) {
+    if (outsideBody) {
       f.alpha = uShape[0].z;
     } else {
 #if defined(GLASS_SINGLE) || defined(GLASS_PILLS) || defined(GLASS_BAR)
