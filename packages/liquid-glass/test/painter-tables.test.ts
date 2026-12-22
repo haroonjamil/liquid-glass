@@ -60,7 +60,7 @@ test("attributes are pointed at a run again only when it starts elsewhere", () =
   // The surface's items start at another instance.
   painter.paint(7, target, options, atlas);
   expect(pointers()).toBe(8);
-  // New instance data: the same start is pointed at again.
+  // New instance data in the same buffer: what points into it stays good.
   items([box(3, 7)]);
   painter.sync(list, atlas, list.clipVersion);
   painter.paint(7, target, options, atlas);
@@ -69,7 +69,7 @@ test("attributes are pointed at a run again only when it starts elsewhere", () =
     "uSpace",
     "uOnly",
   ]);
-  expect(pointers()).toBe(8);
+  expect(pointers()).toBe(0);
 });
 
 test("per-frame tables are uploaded only when a paint reads them", () => {

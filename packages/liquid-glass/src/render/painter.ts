@@ -1,5 +1,13 @@
 import type { Atlas } from "./atlas";
-import { INSTANCE_FLOATS, type DisplayList, type Group } from "./display-list";
+import {
+  INSTANCE_FLOATS,
+  KIND_BITMAP,
+  KIND_BOX,
+  KIND_SHADOW,
+  type DisplayList,
+  type Group,
+  type Run,
+} from "./display-list";
 import {
   beginProgram,
   DataTexture,
@@ -53,6 +61,77 @@ export interface PaintOptions {
   readonly only?: Float32Array;
 }
 
+/** Vertex arrays kept, one per instance a draw has started at. */
+const VAO_LIMIT = 1024;
+/** How far past the region an item must be to be left out, device px: safe from rounding. */
+const CULL_SLACK = 1;
+
+/**
+ * The draws that paint the page's items of `runs` that reach into `region`, in order.
+ *
+ * Every draw call and texture change costs the same whether or not anything of it is seen, in
+ * WebKit a message to another process each. A page of pictures has hundreds of items, captured
+ * well past the viewport, on a handful of atlas pages in turn, while one piece of glass reads a
+ * few of them. The vertex shader still leaves out each quad that misses the region, so items that
+ * miss it may stay inside a draw, whatever page they need: that joins the draws around them.
+ */
+export function visibleRuns(
+  runs: readonly Run[],
+  data: Float32Array,
+  scroll: Float32Array,
+  scale: number,
+  region: Box,
+  marked: boolean,
+): Run[] {
+  const x0 = (region[0] - CULL_SLACK) / scale;
+  const y0 = (region[1] - CULL_SLACK) / scale;
+  const x1 = (region[2] + CULL_SLACK) / scale;
+  const y1 = (region[3] + CULL_SLACK) / scale;
+  const out: Run[] = [];
+  let start = -1;
+  let end = -1;
+  let page = -1;
+  for (const run of runs) {
+    for (let index = run.start; index < run.start + run.count; index += 1) {
+      const o = index * INSTANCE_FLOATS;
+      if (!(data[o + 23]! > 0)) continue;
+      const scroller = data[o + 22]! * 4;
+      if (marked && !(scroll[scroller + 2]! >= 0.5)) continue;
+      const kind = data[o + 20]!;
+      // As far as the vertex shader grows the quad (see items.vert.glsl).
+      let grow = 0;
+      if (kind === KIND_BOX) grow = 1 / scale;
+      else if (kind === KIND_SHADOW)
+        grow =
+          data[o + 13]! +
+          3 * data[o + 12]! +
+          Math.max(Math.abs(data[o + 14]!), Math.abs(data[o + 15]!)) +
+          1 / scale;
+      const left = data[o]! + (scroll[scroller] ?? 0) - grow;
+      const top = data[o + 1]! + (scroll[scroller + 1] ?? 0) - grow;
+      if (
+        left >= x1 ||
+        top >= y1 ||
+        left + data[o + 2]! + 2 * grow <= x0 ||
+        top + data[o + 3]! + 2 * grow <= y0
+      )
+        continue;
+      // Only bitmaps read the page; anything else goes along with whichever is bound.
+      const needs = kind === KIND_BITMAP ? run.page : -1;
+      if (start >= 0 && needs >= 0 && page >= 0 && needs !== page) {
+        out.push({ start, count: end - start, page });
+        start = -1;
+        page = -1;
+      }
+      if (start < 0) start = index;
+      if (needs >= 0) page = needs;
+      end = index + 1;
+    }
+  }
+  if (start >= 0) out.push({ start, count: end - start, page });
+  return out;
+}
+
 /**
  * Draws display list items (boxes, shadows, bitmaps) with instanced quads. It holds the GPU
  * copies of the instance data and of the per-frame tables the vertex shader reads: scroll
@@ -69,6 +148,8 @@ export class ItemPainter {
   private readonly clips: DataTexture;
   private readonly empty: WebGLTexture;
   private groups: ReadonlyMap<number, Group> = new Map();
+  /** The instance data last uploaded, to tell which items a paint can leave out. */
+  private data: Float32Array = new Float32Array(0);
   private clipVersion = -1;
   /**
    * This frame's tables, uploaded only once a paint reads them: the scroll offsets when their
@@ -120,6 +201,7 @@ export class ItemPainter {
   private vaoFor(start: number): WebGLVertexArrayObject {
     const existing = this.vaos.get(start);
     if (existing) return existing;
+    if (this.vaos.size >= VAO_LIMIT) this.clearVaos();
     const gl = this.gl;
     const vao = gl.createVertexArray();
     const stride = INSTANCE_FLOATS * 4;
@@ -145,6 +227,7 @@ export class ItemPainter {
   sync(list: DisplayList, atlas: Atlas, clipVersion: number): void {
     const gl = this.gl;
     const { data, groups, rebuilt, dirtyStart, dirtyEnd } = list.instances(atlas);
+    this.data = data;
     if (rebuilt) {
       gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
       gl.bufferData(
@@ -152,7 +235,7 @@ export class ItemPainter {
         data.byteLength ? data : new Float32Array(INSTANCE_FLOATS),
         gl.DYNAMIC_DRAW,
       );
-      this.clearVaos();
+      // Vertex arrays point into the buffer by offset, whatever it holds: they stay good.
       this.groups = groups;
     } else if (dirtyEnd > dirtyStart) {
       gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
@@ -188,10 +271,23 @@ export class ItemPainter {
   paint(owner: number, target: PaintTarget, options: PaintOptions, atlas: Atlas): void {
     const group = this.groups.get(owner);
     if (!group || group.count === 0) return;
+    // Items of a surface move and scale with it; they are few, and mostly all seen.
+    const runs =
+      owner === 0 && options.space === 0
+        ? visibleRuns(
+            group.runs,
+            this.data,
+            options.only ?? this.frameScroll,
+            options.scale,
+            options.region,
+            options.only !== undefined,
+          )
+        : group.runs;
+    if (!runs.length) return;
     if (!this.beginPaint(owner !== 0, target, options)) return;
     const gl = this.gl;
     let boundPage: WebGLTexture | null = null;
-    for (const run of group.runs) {
+    for (const run of runs) {
       const page = (run.page >= 0 ? atlas.texture(run.page) : null) ?? this.empty;
       if (page !== boundPage) {
         this.bind(UNIT_PAGE, page);
