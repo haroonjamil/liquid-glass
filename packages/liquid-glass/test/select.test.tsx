@@ -191,6 +191,35 @@ test("Escape and a press outside close it without choosing", () => {
   expect(shown()).toBe("Apple");
 });
 
+test("a touch outside closes it and does nothing else, a mouse click still lands", () => {
+  let clicks = 0;
+  mount(
+    <>
+      <button type="button" id="behind" onClick={() => clicks++} />
+      <Fruits defaultValue="apple" onValueChange={() => {}} />
+    </>,
+  );
+  const behind = document.querySelector<HTMLElement>("#behind")!;
+  const tap = (pointerType: string) =>
+    act(() => {
+      for (const type of ["pointerdown", "pointerup"])
+        behind.dispatchEvent(
+          Object.assign(new Event(type, { bubbles: true, cancelable: true }), { pointerType }),
+        );
+      behind.click();
+    });
+  click(trigger());
+  tap("touch");
+  expect(trigger().getAttribute("aria-expanded")).toBe("false");
+  expect(clicks).toBe(0);
+  tap("touch");
+  expect(clicks).toBe(1);
+  click(trigger());
+  tap("mouse");
+  expect(trigger().getAttribute("aria-expanded")).toBe("false");
+  expect(clicks).toBe(2);
+});
+
 test("a controlled select shows what its owner chose", () => {
   function Owner() {
     const [value, setValue] = useState<string | null>("apple");

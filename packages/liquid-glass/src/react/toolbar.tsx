@@ -1,13 +1,20 @@
-import { ActionButton } from "./button";
-import { useRef, useState } from "react";
+import { ActionButton, faceTransform } from "./button";
+import { createContext, useCallback, useContext, useMemo, useRef, useState } from "react";
 import type { ComponentPropsWithRef, KeyboardEvent, PointerEvent } from "react";
 import type { Appearance, MaterialKind, Radii, Rect, Shape } from "../protocol";
 import type { RadiusSpec } from "../core/geometry";
+import type { PressFrame } from "../motion/press";
+import { forecast, lookAhead, type Ahead } from "../scene/ios/forecast";
 import { GlassHighlight } from "./highlight";
+import { inWindow, toolRuns, type ToolRun } from "./tool-run";
 import {
   SurfaceContext,
   chain,
+  glideStyle,
+  prefersReducedMotion,
   rectIn,
+  useGlassEngine,
+  useGlassScene,
   useGlassSurface,
   useIsomorphicLayoutEffect,
   useMergedRef,
@@ -42,33 +49,90 @@ function partsOf(bar: HTMLElement): HTMLElement[] {
   );
 }
 
+type Piece = Pick<ToolRun, "tools" | "rect" | "places">;
+
+/** How far a pressed toolbar follows the finger, px. */
+const PULL = 12;
+
+/** Whether a `GlassToolbar` moves this tool along with the rest of its glass. */
+const Moved = createContext(false);
+
 /**
  * The toolbar's pieces of glass: one per run of tools between spacers, each as tall as the bar
- * and reaching its padding past the first and last tool of the run.
+ * and reaching its padding past the first and last tool of the run. Without spacers it is one,
+ * the bar itself, with everything on it.
  */
-function clusterRects(bar: HTMLElement, parts: readonly HTMLElement[], vertical: boolean): Rect[] {
+function piecesOf(
+  bar: HTMLElement,
+  parts: readonly HTMLElement[] | null,
+  vertical: boolean,
+): Piece[] {
+  const piece = (tools: readonly HTMLElement[], rects: readonly Rect[], rect: Rect): Piece => ({
+    tools,
+    rect,
+    places: rects.map((r) => ({ ...r, x: r.x - rect.x, y: r.y - rect.y })),
+  });
+  if (!parts) {
+    const tools = [...bar.children].filter(
+      (child): child is HTMLElement =>
+        child instanceof HTMLElement && !child.matches("[data-lg-canvas],[data-lg-ignore]"),
+    );
+    const whole = { x: 0, y: 0, width: bar.offsetWidth, height: bar.offsetHeight };
+    return [
+      piece(
+        tools,
+        tools.map((tool) => rectIn(tool, bar)),
+        whole,
+      ),
+    ];
+  }
   const style = getComputedStyle(bar);
   const start = Number.parseFloat(vertical ? style.paddingTop : style.paddingLeft) || 0;
   const end = Number.parseFloat(vertical ? style.paddingBottom : style.paddingRight) || 0;
-  const rects: Rect[] = [];
+  const pieces: Piece[] = [];
+  let tools: HTMLElement[] = [];
   let run: Rect[] = [];
   const flush = () => {
     if (run.length === 0) return;
     const from = Math.min(...run.map((r) => (vertical ? r.y : r.x))) - start;
     const to = Math.max(...run.map((r) => (vertical ? r.y + r.height : r.x + r.width))) + end;
-    rects.push(
-      vertical
-        ? { x: 0, y: from, width: bar.offsetWidth, height: to - from }
-        : { x: from, y: 0, width: to - from, height: bar.offsetHeight },
+    pieces.push(
+      piece(
+        tools,
+        run,
+        vertical
+          ? { x: 0, y: from, width: bar.offsetWidth, height: to - from }
+          : { x: from, y: 0, width: to - from, height: bar.offsetHeight },
+      ),
     );
+    tools = [];
     run = [];
   };
   for (const part of parts) {
     if (part.hasAttribute("data-lg-toolbar-spacer")) flush();
-    else run.push(rectIn(part, bar));
+    else {
+      tools.push(part);
+      run.push(rectIn(part, bar));
+    }
   }
   flush();
-  return rects;
+  return pieces;
+}
+
+/** Where a tool goes as the glass under it, `rect`, takes the shape of `body`. */
+function carried(body: Rect, rect: Rect, place: Rect): string {
+  const sx = body.width / (rect.width || 1);
+  const sy = body.height / (rect.height || 1);
+  return faceTransform(
+    {
+      x: body.x + place.x * sx - place.x,
+      y: body.y + place.y * sy - place.y,
+      width: place.width * sx,
+      height: place.height * sy,
+    },
+    place.width,
+    place.height,
+  );
 }
 
 function radiiOf(radius: RadiusSpec, rect: Rect): Radii {
@@ -87,9 +151,10 @@ function radiiOf(radius: RadiusSpec, rect: Rect): Radii {
 }
 
 /**
- * A row of tools on one piece of glass. A glass pill rests under the tool the pointer is over
- * or pressing, sliding from tool to tool, and concentric with the bar near its ends. Arrow
- * keys, Home and End move focus between the tools.
+ * A row of tools on one piece of glass. A glass pill rests under the tool the pointer is over,
+ * sliding from tool to tool, and concentric with the bar near its ends. The glass answers a press
+ * on any of its tools as a whole, and melts into the menu one of them opens. Arrow keys, Home and
+ * End move focus between the tools.
  */
 export function GlassToolbar({
   specular,
@@ -102,12 +167,15 @@ export function GlassToolbar({
   ref,
   children,
   onKeyDown,
+  onPointerDown,
   onPointerOver,
   onPointerLeave,
   onFocus,
   onBlur,
   ...props
 }: GlassToolbarProps) {
+  const scene = useGlassScene();
+  const engine = useGlassEngine();
   const {
     ref: surfaceRef,
     surface,
@@ -122,7 +190,8 @@ export function GlassToolbar({
     body: true,
     labelsInGlass: undefined,
     bleed: undefined,
-    overhang: undefined,
+    // Room to grow and to follow the finger.
+    overhang: engine ? 11 + PULL * 1.8 : undefined,
     overhangY: undefined,
     lensHeight: undefined,
   });
@@ -131,29 +200,195 @@ export function GlassToolbar({
   // The bar's own parts when a spacer splits it, else null (one piece): found again only when
   // its tools change, not every frame.
   const split = useRef<HTMLElement[] | null>(null);
+  const machine = useMemo(
+    () => engine?.createPressMachine({ pullLimit: PULL, reducedMotion: prefersReducedMotion }),
+    [engine],
+  );
+  /** The press under way: the bar's glass as it lay when it began, and which piece is pressed. */
+  const pressed = useRef<{
+    readonly pieces: readonly Piece[];
+    readonly piece: Piece;
+    readonly moved: readonly boolean[];
+    body: Rect | undefined;
+    ahead: Ahead<PressFrame> | undefined;
+  } | null>(null);
+  /** Tools whose glass a menu has. */
+  const away = useRef(new Set<HTMLElement>());
   // Spacers split the bar into separate pieces of glass, re-measured whenever the layout may
   // have moved them.
   const wake = useSurfaceMotion(
     surface,
     "clusters",
-    (_now, _dt, s) => {
+    (_now, dt, s) => {
+      const press = pressed.current;
       const parts = split.current;
-      if (!parts) return unsplit;
-      const shapes: Shape[] = clusterRects(s.element, parts, vertical).map((rect) => ({
-        role: "body",
-        rect,
-        radii: radiiOf(radius, rect),
-        lift: 0,
-        magnify: 1,
-        alpha: 1,
-        merge: 0,
-        tint: null,
-        light: 0,
-      }));
-      return { shapes, moving: false };
+      const given = away.current;
+      if (!parts && !press) return unsplit;
+      const pieces = press?.pieces ?? piecesOf(s.element, parts, vertical);
+      const frame = press && machine ? machine.advance(dt) : null;
+      const resting =
+        !frame ||
+        !machine ||
+        (!frame.moving && !machine.pressed && frame.light === 0 && frame.scale === 1);
+      if (press && frame && machine) {
+        const { rect, tools, places } = press.piece;
+        press.body = resting ? undefined : frame.body;
+        press.ahead =
+          scene?.controllers && frame.moving
+            ? lookAhead(machine.revision, () => forecast(machine, (t) => machine.advance(t)))
+            : undefined;
+        tools.forEach((tool, i) => {
+          if (!press.moved[i]) return;
+          const place = places[i]!;
+          glideStyle(
+            scene,
+            tool,
+            { transform: resting ? "" : carried(frame.body, rect, place) },
+            press.ahead?.plan((f) => ({ transform: carried(f.body, rect, place) })),
+          );
+        });
+        if (resting) pressed.current = null;
+      }
+      if (resting && !parts) return unsplit;
+      const shapes = pieces
+        .filter((piece) => !piece.tools.some((tool) => given.has(tool)))
+        .flatMap((piece): Shape[] => {
+          const { rect } = piece;
+          const radii = radiiOf(radius, rect);
+          if (!resting && engine && piece === press?.piece)
+            return engine.pressShapes(frame, radii).map((shape) => ({
+              ...shape,
+              rect: { ...shape.rect, x: shape.rect.x + rect.x, y: shape.rect.y + rect.y },
+            }));
+          return [
+            {
+              role: "body",
+              rect,
+              radii,
+              lift: 0,
+              magnify: 1,
+              alpha: 1,
+              merge: 0,
+              tint: null,
+              light: 0,
+            },
+          ];
+        });
+      return { shapes, moving: frame?.moving ?? false };
     },
     "layout",
   );
+
+  const release = useRef<(() => void) | null>(null);
+  const start = (event: PointerEvent<HTMLElement>) => {
+    const item = itemOf(event.target);
+    const view = element?.ownerDocument.defaultView;
+    if (event.defaultPrevented || event.button !== 0 || !item || !element || !machine || !view)
+      return;
+    if (item.matches("[aria-disabled=true]") || release.current) return;
+    const pieces =
+      pressed.current?.pieces.some((piece) => piece.tools.some((tool) => tool.contains(item))) &&
+      pressed.current
+        ? pressed.current.pieces
+        : piecesOf(element, split.current, vertical);
+    const piece = pieces.find(({ tools }) => tools.some((tool) => tool.contains(item)));
+    if (!piece) return;
+    const before = pressed.current;
+    if (before && before.piece !== piece)
+      before.piece.tools.forEach((tool, i) => {
+        if (before.moved[i]) glideStyle(scene, tool, { transform: "" });
+      });
+    pressed.current = {
+      pieces,
+      piece,
+      // Leave an author's own inline transform alone.
+      moved:
+        before?.piece === piece ? before.moved : piece.tools.map((tool) => !tool.style.transform),
+      body: undefined,
+      ahead: undefined,
+    };
+    const box = inWindow(piece.rect, element);
+    const point = (at: { clientX: number; clientY: number }) => ({
+      x: ((at.clientX - box.x) * piece.rect.width) / (box.width || 1),
+      y: ((at.clientY - box.y) * piece.rect.height) / (box.height || 1),
+    });
+    const { pointerId } = event;
+    const move = (e: globalThis.PointerEvent) => {
+      if (e.pointerId !== pointerId) return;
+      machine.move(point(e));
+      wake();
+    };
+    const up = (e: globalThis.PointerEvent) => {
+      if (e.pointerId === pointerId) release.current?.();
+    };
+    release.current = () => {
+      view.removeEventListener("pointermove", move, true);
+      view.removeEventListener("pointerup", up, true);
+      view.removeEventListener("pointercancel", up, true);
+      view.removeEventListener("blur", letGo);
+      release.current = null;
+      machine.release();
+      wake();
+    };
+    const letGo = () => release.current?.();
+    view.addEventListener("pointermove", move, true);
+    view.addEventListener("pointerup", up, true);
+    view.addEventListener("pointercancel", up, true);
+    view.addEventListener("blur", letGo);
+    machine.size(piece.rect.width, piece.rect.height);
+    machine.press(point(event));
+    wake();
+  };
+  useIsomorphicLayoutEffect(
+    () => () => {
+      release.current?.();
+      const press = pressed.current;
+      press?.piece.tools.forEach((tool, i) => {
+        if (press.moved[i]) glideStyle(scene, tool, { transform: "" });
+      });
+      pressed.current = null;
+    },
+    [machine, scene],
+  );
+
+  const runOf = useCallback(
+    (tool: HTMLElement): ToolRun | null => {
+      if (!element) return null;
+      const held = pressed.current;
+      const has = (piece: Piece) => piece.tools.some((part) => part.contains(tool));
+      const pieces = held?.pieces ?? piecesOf(element, split.current, vertical);
+      const piece = pieces.find(has);
+      if (!piece) return null;
+      const press = () => (pressed.current && has(pressed.current.piece) ? pressed.current : null);
+      return {
+        ...piece,
+        bar: element,
+        body: () => press()?.body,
+        ahead: () => press()?.ahead,
+        give(gone) {
+          for (const part of piece.tools) {
+            part.toggleAttribute("data-lg-absorbed", gone);
+            if (gone) away.current.add(part);
+            else away.current.delete(part);
+          }
+          // The other pieces of a split bar stay.
+          element.toggleAttribute(
+            "data-lg-hidden",
+            pieces.every(({ tools }) => tools.some((part) => away.current.has(part))),
+          );
+          wake();
+        },
+      };
+    },
+    [element, vertical, wake],
+  );
+  useIsomorphicLayoutEffect(() => {
+    if (!element || !surface) return;
+    toolRuns.set(element, runOf);
+    return () => {
+      toolRuns.delete(element);
+    };
+  }, [element, surface, runOf]);
   useIsomorphicLayoutEffect(() => {
     if (!element) return;
     // A tool that changes size (a label that changes) moves the runs after it.
@@ -227,6 +462,7 @@ export function GlassToolbar({
       {...props}
       ref={mergedRef}
       onKeyDown={chain(keyDown, onKeyDown)}
+      onPointerDown={chain(start, onPointerDown)}
       onPointerOver={chain((event: PointerEvent<HTMLDivElement>) => {
         if (event.pointerType === "mouse" || event.pointerType === "pen")
           setHovered(itemOf(event.target));
@@ -240,7 +476,7 @@ export function GlassToolbar({
     >
       <SurfaceContext value={surface}>
         <GlassHighlight target={hovered ?? focused} />
-        {children}
+        <Moved value>{children}</Moved>
       </SurfaceContext>
     </div>
   );
@@ -250,7 +486,9 @@ export interface GlassToolbarButtonProps extends ComponentPropsWithRef<"button">
 
 /** One tool: a real button, usually holding an icon (give it an `aria-label`). */
 export function GlassToolbarButton({ type = "button", ...props }: GlassToolbarButtonProps) {
-  return <ActionButton type={type} data-lg-toolbar-item="" {...props} />;
+  // The glass it is on moves as a whole; one without a toolbar moves by itself.
+  const Button = useContext(Moved) ? "button" : ActionButton;
+  return <Button type={type} data-lg-toolbar-item="" {...props} />;
 }
 
 /** A thin rule between groups of tools. */

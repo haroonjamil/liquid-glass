@@ -10,9 +10,13 @@ import {
 import type { Rect, Rgba } from "../protocol";
 import type { GlassScene, GlassSurfaceHandle } from "../scene/scene";
 import { forecast, lookAhead, type Ahead } from "../scene/ios/forecast";
+import { pictureTools, type ToolRun } from "./tool-run";
 import { glideStyle, pressAhead, pressBodies, prefersReducedMotion, runMotion } from "./hooks";
 
-export type PanelGeometry = Pick<Parameters<typeof morphFrame>[1], "panel" | "button" | "side">;
+export type PanelGeometry = Pick<
+  Parameters<typeof morphFrame>[1],
+  "panel" | "button" | "side" | "drop"
+>;
 
 type MorphView = ReturnType<typeof morphFrame>;
 
@@ -40,7 +44,12 @@ export function menuBody(
   };
 }
 
+/** The toolbar glass each open menu's trigger has given it. */
+const given = new WeakMap<HTMLElement, ToolRun>();
+
 export function resetTrigger(trigger: HTMLElement) {
+  given.get(trigger)?.give(false);
+  given.delete(trigger);
   trigger.removeAttribute("data-lg-hidden");
   trigger.style.removeProperty("--lg-menu-icon");
   trigger.style.removeProperty("--lg-menu-icon-transform");
@@ -87,6 +96,9 @@ const isOpen = (state: Morph) =>
   Math.abs(state.scale.velocity) < 0.01 &&
   Math.abs(state.kick.value) < 0.0003 &&
   Math.abs(state.round.value) < 0.001;
+
+/** Whether a panel that has no glass to go back to has faded out. */
+const gone = (state: Morph) => state.veil.value < 0.004 && state.label.value < 0.004;
 
 /** Whether the content is where it rests, near enough to take its transform off. */
 const isStill = (view: MorphView) =>
@@ -164,6 +176,8 @@ export function animatePanelMorph({
   surface,
   radius,
   replace,
+  run = null,
+  kicked = false,
   popupTint,
   immediate = false,
   onClosed,
@@ -179,6 +193,10 @@ export function animatePanelMorph({
   surface: GlassSurfaceHandle | null;
   radius: number;
   replace: boolean;
+  /** The toolbar glass the trigger is on: the panel comes out of all of it. */
+  run?: ToolRun | null;
+  /** The panel leaves a trigger that is no glass with the kick of one that is. */
+  kicked?: boolean;
   popupTint?: React.RefObject<string | null | undefined>;
   immediate?: boolean;
   onClosed: () => void;
@@ -186,13 +204,15 @@ export function animatePanelMorph({
   if (opening && scene?.controllers && !scene.error && !surface) return;
   const instant = immediate || prefersReducedMotion() || !!scene?.error;
   retarget(state, opening, instant);
-  const glass = replace && trigger.hasAttribute("data-lg-button");
+  const glass = replace && (!!run || trigger.hasAttribute("data-lg-button"));
+  const bodyOf = () => (!glass ? undefined : run ? run.body() : pressBodies.get(trigger));
+  const pressOf = () => (!glass ? undefined : run ? run.ahead() : pressAhead.get(trigger));
   const start = geometry.current;
   if (!start) return;
   if (surface && glass) {
     const b = start.button;
     const p = start.panel;
-    const pull = pressBodies.get(trigger);
+    const pull = bodyOf();
     const reach = pull
       ? Math.max(-pull.x, -pull.y, pull.x + pull.width - b.width, pull.y + pull.height - b.height)
       : 0;
@@ -207,7 +227,12 @@ export function animatePanelMorph({
       rooms.set(surface, room);
       surface.update({ overhang: room });
     }
-    trigger.setAttribute("data-lg-hidden", "");
+    if (run) {
+      if (proxy.current) pictureTools(proxy.current, run);
+      if (given.get(trigger)?.bar !== run.bar) given.get(trigger)?.give(false);
+      given.set(trigger, run);
+      run.give(true);
+    } else trigger.setAttribute("data-lg-hidden", "");
   }
   if (glass) syncFaceProxy(proxy.current, start.button, trigger);
   const ios = scene?.controllers;
@@ -218,13 +243,12 @@ export function animatePanelMorph({
   let handBack = 0;
   let handedAt = 0;
   const begun = performance.now();
-  // On iOS the page paints at half the glass's rate, so there only the glass moves: the content
-  // stays where it is laid out, clipped to the glass and fading in, which needs no more than that.
-  const still = popover || !!ios;
+  // A popover's controls are glass themselves: they stay where they are laid out.
+  const still = popover;
   const follower = createGlassFollower<MorphView>();
   let started = false;
   const viewOf = (at: PanelGeometry, pressed: Rect | undefined) =>
-    morphFrame(state, { ...at, pressed, seedless: !glass, popover, still, radius });
+    morphFrame(state, { ...at, pressed, seedless: !glass, kicked, popover, radius });
   const innerStyle = (view: MorphView) => {
     const opacity = view.contentAlpha >= 0.999 ? "" : String(view.contentAlpha);
     if (still) return { opacity };
@@ -245,12 +269,12 @@ export function animatePanelMorph({
       : { opacity: "0", transform: iconTransformOf(view) };
   /** The rest of the morph on iOS, for what the compositor moves along with the glass. */
   const lookOn = (at: PanelGeometry): Ahead<MorphView> => {
-    const press = glass ? pressAhead.get(trigger) : undefined;
+    const press = pressOf();
     const { panel: p, button: b } = at;
     const place = [p.width, p.height, b.x, b.y, b.width, b.height].join();
     return lookAhead(`${begun}:${place}:${press?.key}`, () => {
       const pressed = press?.frames();
-      const held = glass ? pressBodies.get(trigger) : undefined;
+      const held = bodyOf();
       let tick = 0;
       return forecast({ save: () => saveMorph(state) }, (dt) => {
         const moving = stepMorph(state, dt) && !(opening && isOpen(state));
@@ -262,12 +286,10 @@ export function animatePanelMorph({
   const apply = (final = false) => {
     const at = geometry.current;
     if (!at) return;
-    const view = viewOf(at, glass ? pressBodies.get(trigger) : undefined);
+    const view = viewOf(at, bodyOf());
     const buttonTint =
       !popupTint?.current && trigger.hasAttribute("data-invalid") ? INVALID_SELECT_TINT : null;
-    const shapes = [
-      menuBody(view.panel, view.corner, view.merge, glass ? 1 : Math.min(1, view.grown / 0.35)),
-    ];
+    const shapes = [menuBody(view.panel, view.corner, view.merge, view.alpha)];
     if (glass && view.buttonScale > 0.01)
       shapes.push(menuBody(view.button, Infinity, view.merge, 1, buttonTint));
     surface?.setShapes(shapes, "morph");
@@ -284,8 +306,7 @@ export function animatePanelMorph({
         clip = view;
       }
     }
-    const ahead =
-      playing && !popover && glass && (!opening || follower.visible) ? lookOn(at) : undefined;
+    const ahead = playing && !popover && (!opening || follower.visible) ? lookOn(at) : undefined;
     if (clip) {
       const p = clip.panel;
       const { width: w, height: h } = at.panel;
@@ -295,9 +316,10 @@ export function animatePanelMorph({
           : `inset(${p.y}px ${w - p.x - p.width}px ${h - p.y - p.height}px ${p.x}px round ${clip.corner}px)`;
     }
     if (!still) {
-      inner.style.transformOrigin = isStill(view) ? "" : view.anchorRest;
-      setFilter(inner, opening ? contentBlur(view.blur, view.contentAlpha) : "");
-      glideStyle(scene, inner, innerStyle(view));
+      // What the page paints is there before its glass.
+      const seen = clip ?? null;
+      if (seen) setFilter(inner, contentBlur(seen.blur, seen.contentAlpha));
+      glideStyle(scene, inner, innerStyle(view), ahead?.plan(innerStyle));
     } else if (clip) glideStyle(scene, popover ? mask : inner, innerStyle(clip));
     if (!replace) return;
     const iconTransform = glass && view.buttonScale > 0.01 ? iconTransformOf(view) : "";
@@ -322,6 +344,7 @@ export function animatePanelMorph({
       // writing CSS vars onto the trigger would wake the scene's MutationObserver every frame.
       if (trigger.hasAttribute("data-lg-face-proxied")) return;
     }
+    if (run) return;
     if (iconTransform) trigger.style.setProperty("--lg-menu-icon-transform", iconTransform);
     trigger.style.setProperty("--lg-menu-icon", iconOpacity);
   };
@@ -346,7 +369,7 @@ export function animatePanelMorph({
     release();
     resetTrigger(trigger);
     surface.element.setAttribute("data-lg-hidden", "");
-    handBack = scene.frameOf(trigger).next;
+    handBack = scene.frameOf(run?.bar ?? trigger).next;
     handedAt = now;
     return true;
   };
@@ -358,7 +381,11 @@ export function animatePanelMorph({
   let last = performance.now();
   const tick = (now: number) => {
     if (handBack) {
-      if (scene && scene.frameOf(trigger).shown < handBack && now - handedAt < HAND_BACK_MS)
+      if (
+        scene &&
+        scene.frameOf(run?.bar ?? trigger).shown < handBack &&
+        now - handedAt < HAND_BACK_MS
+      )
         return true;
       onClosed();
       return false;
@@ -374,8 +401,9 @@ export function animatePanelMorph({
       !moving ||
       settled ||
       (!opening &&
-        state.open.value <= 0.006 &&
-        (!glass || Math.abs(1 - state.trigger.value) < 0.012))
+        (glass
+          ? state.open.value <= 0.006 && Math.abs(1 - state.trigger.value) < 0.012
+          : gone(state)))
     ) {
       if (!opening) return giveBack(now);
       finish();

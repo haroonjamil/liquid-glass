@@ -15,6 +15,9 @@ const ABSORB = { dampingRatio: 0.8, response: 0.49 };
 const KICK = { dampingRatio: 1, response: 0.14 };
 const BLUR_IN = { dampingRatio: 1, response: 0.21 };
 const BLUR_OUT = { dampingRatio: 0.8, response: 0.315 };
+// Glass that comes out of a plain button has nothing to melt back into: it is gone in 130 ms,
+// while it still shrinks. Fitted to the menus of Apple Music on iOS 27, frame by frame.
+const VEIL = { dampingRatio: 1, response: 0.17 };
 
 export interface Morph {
   readonly open: Spring;
@@ -25,6 +28,7 @@ export interface Morph {
   readonly label: Spring;
   readonly trigger: Spring;
   readonly union: Spring;
+  readonly veil: Spring;
   elapsed: number;
 }
 
@@ -38,6 +42,7 @@ export function createMorph(): Morph {
     label: spring(),
     trigger: spring(1),
     union: spring(),
+    veil: spring(),
     elapsed: 0,
   };
 }
@@ -48,6 +53,7 @@ export function retarget(m: Morph, opening: boolean, instant: boolean) {
   const main = opening ? EJECT : ABSORB;
   aim(m.open, end, main);
   aim(m.trigger, 1 - end, main);
+  aim(m.veil, end, VEIL);
   aim(m.kick, instant ? 0 : 1, KICK);
   aim(m.groupKick, instant || opening ? 0 : 1, ABSORB);
   aim(m.round, opening && instant ? 0 : 1, main);
@@ -68,6 +74,7 @@ const channels = (m: Morph) => [
   m.label,
   m.trigger,
   m.union,
+  m.veil,
 ];
 
 /** Remember the motion as it is; the returned function puts it back (see `forecast`). */
@@ -94,7 +101,7 @@ export function stepMorph(m: Morph, dt: number): boolean {
       moving = advance(s, m.elapsed - delay) || moving;
     } else moving = advance(s, dt) || moving;
   }
-  for (const s of [m.open, m.label, m.trigger]) moving = advance(s, dt) || moving;
+  for (const s of [m.open, m.label, m.trigger, m.veil]) moving = advance(s, dt) || moving;
   channel(m.kick, 0.07, 0, main);
   channel(m.groupKick, 0.105, 0, ABSORB);
   channel(m.scale, opening ? 0.084 : 0.07, 1, BLUR_OUT);
@@ -117,20 +124,27 @@ export function morphFrame(
     button: Rect;
     pressed?: Rect;
     seedless: boolean;
+    /** Without a glass button, whether the panel still leaves with the kick of one. */
+    kicked?: boolean;
+    /**
+     * The centre of the tool in `button`, a toolbar's pill, that the panel comes out of. The
+     * panel goes back to it, and the pill grows out of the panel where it lies.
+     */
+    drop?: { readonly x: number; readonly y: number };
+    /** Leave the content where it is laid out and only fade it in. */
     popover?: boolean;
-    /** Leave the content where it is laid out and only fade it in. A popover's always is. */
-    still?: boolean;
     side: "top" | "bottom" | "left" | "right";
     radius: number;
   },
 ) {
   const { panel: p, button: b, seedless } = at;
-  const still = at.still || at.popover;
+  const still = at.popover;
   const vertical = at.side === "top" || at.side === "bottom";
   const bx = b.x + b.width / 2;
   const by = b.y + b.height / 2;
-  const dx = p.x + p.width / 2 - bx;
-  const dy = p.y + p.height / 2 - by;
+  const from = at.drop ?? { x: bx, y: by };
+  const dx = p.x + p.width / 2 - from.x;
+  const dy = p.y + p.height / 2 - from.y;
   const h = Math.max(0, m.open.value);
   const seed = seedless ? 0 : (b.height * 0.5) / Math.max(1, p.width, p.height);
   const panelScale = lerp(seed, 1, h);
@@ -142,19 +156,21 @@ export function morphFrame(
     : lerp(p.width, p.height, h) * panelScale;
   const travel = seedless ? 0 : 0.25 * h;
   const edge = at.side === "top" ? 1 : at.side === "bottom" ? 0 : 0.5;
-  const anchor = p.y + edge * p.height;
   const kick =
-    seedless || !vertical || at.popover
+    (seedless && !at.kicked) || !vertical || at.popover
       ? 0
       : (1 - 2 * edge) * Math.max(0.5, clamp01((p.height - 60) / 140));
-  const x = bx + dx * h - width / 2;
-  const y = by + dy * h + 80 * kick * m.kick.value * panelScale - height / 2;
+  const x = from.x + dx * h - width / 2;
+  const y = from.y + dy * h + 80 * kick * m.kick.value * panelScale - height / 2;
   const press = at.pressed;
   // The return impulse outlives the size spring. Land the proxy and its
   // glass together before switching back to the real button, even on a
   // skipped frame. Position-based weighting also works through reversals.
-  const flight = seedless ? 1 : smooth((h - 0.06) / 0.2);
-  const remaining = lerp(1, Math.max(0, m.trigger.value), flight);
+  // A pill's tail is longer: it is still growing when the drop is gone.
+  const flight = seedless ? 1 : at.drop ? smooth(h / 0.06) : smooth((h - 0.06) / 0.2);
+  // A pill is swallowed whole while the panel is still small, and comes out of it as late.
+  const swallowed = at.drop ? 1 - clamp01(h / 0.53) ** 3 : 1;
+  const remaining = lerp(1, Math.max(0, m.trigger.value), flight) * swallowed;
   const scale = remaining * (press && b.width ? press.width / b.width : 1);
   const scaleY = remaining * (press && b.height ? press.height / b.height : 1);
   const bw = b.width * scale;
@@ -166,7 +182,7 @@ export function morphFrame(
   let ty = dy * travel - 40 * kick * m.groupKick.value * scaleY + pressY;
   // Keep the retreating button in contact with the rounded end of the drop.
   // Weight by velocity so reversing mid-flight doesn't snap either shape.
-  if (!seedless && scale > 0) {
+  if (!seedless && !at.drop && scale > 0) {
     const cx = x + width / 2;
     const cy = y + radius + (height - 2 * radius) * edge;
     const vx = cx - bx - tx;
@@ -177,11 +193,13 @@ export function morphFrame(
     tx += vx * join;
     ty += vy * join;
   }
+  if (at.drop) tx = pressX;
   tx = lerp(pressX, tx, flight);
   ty = lerp(pressY, ty, flight);
-  // Keep nested popover controls at their final layout. Settle menu rows
-  // while still blurred so a near-identity transform cannot move their ink.
-  const follow = still ? 0 : 1 - smooth((h - 0.62) / 0.32);
+  // Keep nested popover controls at their final layout. Menu rows ride on the panel's middle all
+  // the way, through its rebound too, and swell with their blur.
+  const follow = still ? 0 : 1;
+  const there = clamp01(h) ** 1.2;
   return {
     panel: { x, y, width, height },
     corner: Math.min(radius, lerp(at.radius, p.width, clamp01(m.round.value)) * panelScale),
@@ -192,16 +210,17 @@ export function morphFrame(
     ty,
     merge: seedless ? 0 : Math.max(0, m.union.value) * flight,
     grown: h,
+    /** How much of the panel's glass is there. */
+    alpha: seedless ? there * clamp01(m.veil.value) : 1,
     iconAlpha: seedless ? 1 - clamp01(h) : clamp01(remaining),
-    contentAlpha: clamp01(m.label.value) * (still ? smooth((h - 0.5) / 0.45) : 1),
-    contentScale:
-      1 + (m.scale.value - 1) * lerp(0.65, 0.2, clamp01((p.height - 215) / 305)) * follow,
-    blur: still ? 0 : 4 * clamp01(m.scale.value - 1),
+    // The rows are never clearer than the drop they are in.
+    contentAlpha: clamp01(m.label.value) * (still ? smooth((h - 0.5) / 0.45) : there),
+    contentScale: 1 + 0.3 * (m.scale.value - 1) * follow,
+    blur: still ? 0 : 2.5 * clamp01(m.scale.value - 1),
     shift: {
       x: (x + width / 2 - p.x - p.width / 2) * follow,
-      y: (y + edge * height - anchor) * follow,
+      y: (y + height / 2 - p.y - p.height / 2) * follow,
     },
-    anchorRest: `50% ${edge * 100}%`,
   };
 }
 

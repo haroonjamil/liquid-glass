@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, test, vi } from "vite-plus/test";
+import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import {
   GlassButton,
   GlassGroup,
@@ -27,6 +27,9 @@ import {
   GlassDialogPopup,
   GlassTabBar,
   GlassTab,
+  GlassToolbar,
+  GlassToolbarButton,
+  GlassToolbarSpacer,
   GlassPopover,
   GlassPopoverPopup,
   GlassPopoverTrigger,
@@ -615,7 +618,7 @@ test("replacement popover reveals controls with the presented glass and reverses
   c.unmount();
 });
 
-test("iOS draws the desktop menu droplet and fades its rows in where they are", () => {
+test("iOS draws the desktop menu droplet and moves its rows with it", () => {
   vi.spyOn(performance, "now").mockReturnValue(0);
   vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(280);
   vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(480);
@@ -665,11 +668,106 @@ test("iOS draws the desktop menu droplet and fades its rows in where they are", 
     expect(ios[i]).toMatchObject({ shapes, clip: desktop[i - 1].clip });
     // Once it is gone, iOS leaves it alone.
     if (!face.endsWith("scale(0.01)")) expect(ios[i].face).toBe(face);
-    // The rows only fade in: the page would move them at half the glass's rate.
-    expect(ios[i].labels).toBe("");
+    // The rows ride on the panel, played like the face.
+    expect(ios[i].labels).toBe(desktop[i].labels);
   }
-  expect(Number(ios[3].opacity)).toBeLessThan(0.1);
   expect(Number(ios.at(-1)!.opacity)).toBeGreaterThan(0.99);
+});
+
+describe("a menu on a toolbar", () => {
+  const place = (el: Element, x: number, width: number) => {
+    el.getBoundingClientRect = () => new DOMRect(x, 20, width, 44);
+  };
+  const open = (spacer: boolean, side?: "auto") => {
+    vi.spyOn(performance, "now").mockReturnValue(0);
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.matches("[data-lg-toolbar]") ? 88 : this.matches("button") ? 44 : 250;
+    });
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(44);
+    recordPlayback();
+    const c = controls(
+      <GlassToolbar>
+        <GlassToolbarButton aria-label="Share">
+          <svg id="share" />
+        </GlassToolbarButton>
+        {spacer && <GlassToolbarSpacer />}
+        <GlassMenu>
+          <GlassMenuTrigger render={<GlassToolbarButton aria-label="More">…</GlassToolbarButton>} />
+          <GlassMenuPopup align="end" side={side}>
+            <GlassMenuItem>Go to Artist</GlassMenuItem>
+          </GlassMenuPopup>
+        </GlassMenu>
+      </GlassToolbar>,
+      true,
+      false,
+    );
+    const bar = get("[data-lg-toolbar]");
+    const share = get("[aria-label=Share]");
+    const more = get("[aria-label=More]");
+    place(bar, 292, 88);
+    place(share, 292, 44);
+    place(more, 336, 44);
+    act(() => more.click());
+    return { c, bar, share, more };
+  };
+
+  test("takes the whole pill with it, and gives it back", () => {
+    const { c, bar, share, more } = open(false);
+    expect(bar.hasAttribute("data-lg-hidden")).toBe(true);
+    for (const tool of [share, more]) expect(tool.hasAttribute("data-lg-absorbed")).toBe(true);
+    const face = get("[data-lg-menu-face-proxy]");
+    // Pictures of both tools, on a box as large as the pill.
+    expect(face.style.width).toBe("88px");
+    expect([...face.children].map((el) => (el as HTMLElement).style.left)).toEqual(["0px", "44px"]);
+    expect(face.querySelector("button,[id],[aria-label]")).toBeNull();
+    // Level with the bar, and lined up with its end.
+    const panel = get("[data-lg-menu-popup]");
+    expect(panel.style.top).toBe("20px");
+    expect(parseFloat(panel.style.left) + 250).toBe(380);
+    for (let i = 0; i < 60; i++) c.tick();
+    act(() => more.click());
+    for (let i = 0; i < 90; i++) c.tick();
+    expect(document.querySelector("[data-lg-menu-popup]")).toBeNull();
+    expect(bar.hasAttribute("data-lg-hidden")).toBe(false);
+    expect(document.querySelector("[data-lg-absorbed]")).toBeNull();
+    c.unmount();
+  });
+
+  test("leaves the other pieces of a split bar alone", () => {
+    const { c, bar, share, more } = open(true);
+    expect(bar.hasAttribute("data-lg-hidden")).toBe(false);
+    expect(share.hasAttribute("data-lg-absorbed")).toBe(false);
+    expect(more.hasAttribute("data-lg-absorbed")).toBe(true);
+    c.tick();
+    expect(c.shapes.get(bar)).toHaveLength(1);
+    c.unmount();
+    expect(more.hasAttribute("data-lg-absorbed")).toBe(false);
+  });
+});
+
+test("a menu with an automatic side opens towards the roomier half", () => {
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(250);
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(44);
+  for (const [y, side] of [
+    [40, "bottom"],
+    [window.innerHeight - 200, "top"],
+  ] as const) {
+    const c = controls(
+      <GlassMenu>
+        <GlassMenuTrigger render={<button>More</button>} />
+        <GlassMenuPopup side="auto">
+          <GlassMenuItem>Share</GlassMenuItem>
+        </GlassMenuPopup>
+      </GlassMenu>,
+    );
+    const trigger = get("[aria-haspopup=menu]");
+    trigger.getBoundingClientRect = () => new DOMRect(300, y, 40, 44);
+    act(() => trigger.click());
+    expect(get("[data-lg-menu-popup]").dataset.side).toBe(side);
+    c.unmount();
+  }
 });
 
 test("a nested select morphs from its trigger and hands back the chosen option", () => {

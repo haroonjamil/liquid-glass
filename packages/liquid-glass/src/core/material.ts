@@ -94,7 +94,7 @@ const LIGHTING = {
 /** Regular glass's face, per appearance, at tint amount 0.5. */
 const FACE = {
   light: { frost: 10, lift: 128 / 255, gain: 0.55, curve: 0.06, saturation: 1.2 },
-  dark: { frost: 10, lift: 20 / 255, gain: 0.86, curve: 0.42, saturation: 1.3 },
+  dark: { frost: 10, lift: 30 / 255, gain: 0.83, curve: 0.405, saturation: 1.3 },
 } as const;
 
 export function resolveMaterial(options: MaterialOptions): Material {

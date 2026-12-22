@@ -1,7 +1,9 @@
 import {
   GlassMenu,
+  GlassMenuActions,
   GlassMenuItem,
   GlassMenuPopup,
+  GlassMenuSeparator,
   GlassMenuTrigger,
 } from "@moerat/liquid-glass/react";
 import { createContext, memo, startTransition, use, useEffect, useRef, useState } from "react";
@@ -9,18 +11,20 @@ import type { ReactNode, UIEvent } from "react";
 import { paintMelt } from "../melt";
 import { fade, ProgressiveBlur } from "../ProgressiveBlur";
 import {
-  AlbumGlyph,
+  AddGlyph,
   CheckGlyph,
   ChevronGlyph,
   LosslessGlyph,
   MoreGlyph,
   PauseGlyph,
   PlayGlyph,
-  PlayNextGlyph,
   PlusGlyph,
+  RemoveGlyph,
+  SendGlyph,
   ShuffleGlyph,
+  StandGlyph,
   StarGlyph,
-  SungGlyph,
+  TrackGlyph,
 } from "../symbols";
 import { artistOf, artUrl, isDark, RELEASES, releasesBy, topSongsOf, tunesOf } from "./charts";
 import type { Art, Artist, Release, Tune } from "./charts";
@@ -32,7 +36,7 @@ export interface Music {
   readonly play: (tunes: readonly Tune[], at?: number) => void;
   readonly shuffle: (tunes: readonly Tune[]) => void;
   readonly toggle: () => void;
-  readonly playNext: (tune: Tune) => void;
+  readonly share: () => void;
   readonly saved: ReadonlySet<string>;
   readonly save: (id: string) => void;
   /** Open a page out of the element that was tapped, or from the side without one. */
@@ -86,7 +90,7 @@ const Bars = ({ moving }: { readonly moving: boolean }) => (
 );
 
 function TuneMenu({ tune, here }: { readonly tune: Tune; readonly here?: Release }) {
-  const { playNext, openRelease, openArtist } = useMusic();
+  const { saved, save, share, openRelease, openArtist } = useMusic();
   const { release } = tune;
   const artist = release && artistOf(release.artistId);
   return (
@@ -98,17 +102,37 @@ function TuneMenu({ tune, here }: { readonly tune: Tune; readonly here?: Release
           </button>
         }
       />
-      <GlassMenuPopup aria-label={tune.title} align="end" width={230}>
-        <GlassMenuItem icon={<PlayNextGlyph />} onSelect={() => playNext(tune)}>
-          Play Next
-        </GlassMenuItem>
+      <GlassMenuPopup
+        aria-label={tune.title}
+        side="auto"
+        align="end"
+        offset={4}
+        alignOffset={5}
+        width={250}
+      >
+        <GlassMenuActions aria-label={tune.title}>
+          <GlassMenuItem
+            icon={saved.has(tune.id) ? <RemoveGlyph /> : <AddGlyph />}
+            onSelect={() => save(tune.id)}
+          >
+            {saved.has(tune.id) ? "Remove" : "Add to Library"}
+          </GlassMenuItem>
+          <GlassMenuItem icon={<SendGlyph />} onSelect={share}>
+            Share
+          </GlassMenuItem>
+        </GlassMenuActions>
+        {((release && release !== here) || artist) && <GlassMenuSeparator />}
         {release && release !== here && (
-          <GlassMenuItem icon={<AlbumGlyph />} onSelect={() => openRelease(release)}>
+          <GlassMenuItem
+            icon={<TrackGlyph />}
+            subtitle={release.title}
+            onSelect={() => openRelease(release)}
+          >
             Go to Album
           </GlassMenuItem>
         )}
         {artist && (
-          <GlassMenuItem icon={<SungGlyph />} onSelect={() => openArtist(artist)}>
+          <GlassMenuItem icon={<StandGlyph />} onSelect={() => openArtist(artist)}>
             Go to Artist
           </GlassMenuItem>
         )}

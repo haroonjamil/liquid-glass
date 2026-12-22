@@ -62,6 +62,14 @@
 - Glass rims catch more of the color of what is near them.
 - A checked item in `GlassMenuActions` sits on a tile, as on iOS, instead of having a checkmark.
 - `GlassSearchField` no longer draws a focus ring by default. `focusRing` turns it on.
+- A menu on a `GlassToolbar` takes in the whole piece of glass its tool is on, icons included, and
+  collapses back into it as it closes. A press lifts and lights that whole piece.
+- A menu opened from a trigger without glass, like the "…" of a row, springs out of it and fades
+  away as it closes instead of melting back.
+- The rows of a menu ride on its glass while it opens and closes, on iOS too.
+- `side="auto"` on `GlassMenuPopup` opens a menu above or below, whichever has more room.
+- A touch that puts a menu away no longer also clicks what is under it.
+- Dark glass over black is a little lighter, as measured in iOS.
 - Added an Examples tab to the site, built from these components: the iOS Photos app, the lock
   screen gallery and editor, a music player with recordings that are free to use, and the iOS
   Music app.

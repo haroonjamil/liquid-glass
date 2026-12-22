@@ -62,20 +62,101 @@ for (const hz of [60, 120]) {
       expect(landed).toBeGreaterThan(1);
     });
   }
-  test(`menu and select rows stay fixed through the opening rebound at ${hz} Hz`, () => {
+  test(`menu and select rows ride on the middle of the panel at ${hz} Hz`, () => {
     const motion = createMorph();
-    retarget(motion, true, false);
+    const { panel } = geometry;
+    const middle = (rect: { x: number; y: number; width: number; height: number }) => [
+      rect.x + rect.width / 2,
+      rect.y + rect.height / 2,
+    ];
     let overshoot = false;
-    for (let i = 1; i <= hz; i++) {
-      stepMorph(motion, 1 / hz);
-      const frame = morphFrame(motion, geometry);
-      if (i === hz / 10) expect(frame.contentScale).toBeGreaterThan(1);
-      if (i < hz / 5) continue;
-      if (frame.panel.width > geometry.panel.width) overshoot = true;
-      expect(frame.contentScale).toBe(1);
-      expect(Math.abs(frame.shift.x) + Math.abs(frame.shift.y)).toBe(0);
+    for (const opening of [true, false]) {
+      retarget(motion, opening, false);
+      for (let i = 1; i <= hz / 2; i++) {
+        stepMorph(motion, 1 / hz);
+        const frame = morphFrame(motion, geometry);
+        const [x, y] = middle(frame.panel);
+        const [restX, restY] = middle(panel);
+        expect(frame.shift.x).toBeCloseTo(x - restX, 6);
+        expect(frame.shift.y).toBeCloseTo(y - restY, 6);
+        expect(frame.contentScale).toBeLessThan(1.3);
+        if (frame.panel.width > panel.width) overshoot = true;
+      }
     }
     expect(overshoot).toBe(true);
+  });
+
+  test(`a panel without a glass trigger is gone long before it has shrunk at ${hz} Hz`, () => {
+    // A song's menu in Apple Music on iOS 27: its left edge and how much of it was left, in the
+    // frames of a recording after it was dismissed.
+    const at = {
+      panel: { x: 105.6, y: 303, width: 250, height: 223.7 },
+      button: { x: 325, y: 303, width: 30, height: 35 },
+      side: "bottom",
+      radius: 32,
+      seedless: true,
+      kicked: true,
+    } as const;
+    const motion = createMorph();
+    retarget(motion, true, true);
+    retarget(motion, false, false);
+    const seen: [number, number, number][] = [
+      [0.88, 109, 0.87],
+      [1.91, 121.3, 0.66],
+      [3.36, 147.3, 0.33],
+      [4.36, 167.7, 0.165],
+      [5.36, 189.3, 0.066],
+    ];
+    let time = 0;
+    for (const [frame, left, alpha] of seen) {
+      const until = frame / 60;
+      while (until - time > 1e-9) {
+        const dt = Math.min(1 / hz, until - time);
+        stepMorph(motion, dt);
+        time += dt;
+      }
+      const view = morphFrame(motion, at);
+      expect(Math.abs(view.panel.x - left)).toBeLessThan(1.5);
+      expect(Math.abs(view.alpha - alpha)).toBeLessThan(0.06);
+    }
+    // One with a glass trigger melts back into it instead.
+    expect(morphFrame(motion, { ...at, seedless: false }).alpha).toBe(1);
+  });
+
+  test(`a toolbar's pill grows out of the menu where it lies at ${hz} Hz`, () => {
+    // ChatGPT on iOS 27: the drop's middle and the pill's width, 122.6 px at rest.
+    const at = {
+      panel: { x: 77.8, y: 13, width: 297, height: 420 },
+      button: { x: 253.5, y: 11.8, width: 122.6, height: 51 },
+      drop: { x: 347.8, y: 37.7 },
+      side: "bottom",
+      radius: 32,
+      seedless: false,
+    } as const;
+    const motion = createMorph();
+    retarget(motion, true, true);
+    expect(morphFrame(motion, at).buttonScale).toBe(0);
+    retarget(motion, false, false);
+    const step = (seconds: number) => {
+      for (let i = 0; i < Math.round(seconds * hz); i++) stepMorph(motion, 1 / hz);
+      return morphFrame(motion, at);
+    };
+    step(1 / 20);
+    expect(morphFrame(motion, at).buttonScale).toBe(0);
+    for (const [cx, width] of [
+      [320.3, 81],
+      [326.3, 90],
+      [330.6, 97],
+      [334.5, 103.6],
+    ] as const) {
+      const view = step(cx === 320.3 ? 8 / 60 : 1 / 60);
+      expect(Math.abs(view.panel.x + view.panel.width / 2 - cx)).toBeLessThan(6);
+      expect(Math.abs(view.button.width - width)).toBeLessThan(9);
+      expect(view.button.x + view.button.width / 2).toBeCloseTo(314.8, 6);
+    }
+    const landed = step(1);
+    expect(landed.button.width).toBeCloseTo(122.6, 6);
+    expect(landed.button.y).toBeCloseTo(11.8, 6);
   });
 
   test(`menu leaves the trigger as a drop, overshoots, then settles at ${hz} Hz`, () => {

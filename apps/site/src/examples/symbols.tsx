@@ -327,9 +327,45 @@ export const LosslessGlyph = line(
   <path d="M2.500 15.500c2.200 0 2.700-7 4.800-7s2.500 7 4.700 7 2.700-7 4.700-7 2.600 7 4.800 7" />,
   2.6,
 );
-export const PlayNextGlyph = line(
+/* Apple Music's own, for the menu of a song. */
+export const AddGlyph = solid(
+  <path d="M13.500 3.900a9.600 9.600 0 1 0 0 19.200 9.600 9.600 0 0 0 0-19.200zM12.750 9.900a.75.75 0 0 1 1.500 0v2.850h2.850a.75.75 0 0 1 0 1.500h-2.850v2.850a.75.75 0 0 1-1.500 0v-2.850H9.900a.75.75 0 0 1 0-1.500h2.850z" />,
+  MENU,
+);
+export const RemoveGlyph = solid(
+  <path d="M13.500 3.900a9.600 9.600 0 1 0 0 19.200 9.600 9.600 0 0 0 0-19.200zM9.900 12.750h7.200a.75.75 0 0 1 0 1.500H9.900a.75.75 0 0 1 0-1.500z" />,
+  MENU,
+);
+export const SendGlyph = solid(
   <>
-    <path d="M4 6.500h16M12 12h8M12 17.500h8" />
-    <path d="M3.500 11.300v6.600l5-3.300z" fill="currentColor" strokeWidth={1.2} />
+    <path d="M8.600 8.700h3.500v7a1.400 1.400 0 0 0 2.800 0v-7h3.500a3.400 3.400 0 0 1 3.400 3.400v7.900a3.400 3.400 0 0 1-3.400 3.400H8.600a3.400 3.400 0 0 1-3.400-3.400v-7.900a3.400 3.400 0 0 1 3.400-3.400z" />
+    <path d="M12.800 5.100v10.600a.7.700 0 0 0 1.400 0V5.100l2.300 2.300a.7.700 0 0 0 1-1L14 2.900a.7.700 0 0 0-1 0L9.500 6.400a.7.700 0 0 0 1 1z" />
   </>,
+  MENU,
+);
+export const TrackGlyph = line(
+  <>
+    <rect x="5.600" y="5.600" width="15.800" height="15.800" rx="2.300" />
+    <path
+      d="M11.500 17.200V10.300l5.300-1.200v6.800M11.500 12.200l5.300-1.200"
+      strokeWidth={1.3}
+      strokeLinejoin="miter"
+    />
+    <ellipse cx="10.400" cy="17.100" rx="1.300" ry="1.050" fill="currentColor" strokeWidth={0.6} />
+    <ellipse cx="15.700" cy="15.900" rx="1.300" ry="1.050" fill="currentColor" strokeWidth={0.6} />
+  </>,
+  1.5,
+  MENU,
+);
+export const StandGlyph = line(
+  <>
+    <path d="M14.300 9.300 5 20.600l1.300 1.300 11.400-9.200M13.600 16v6.700" />
+    <path
+      d="M15.500 6.300a3.900 3.900 0 0 1 6.200 4.700l-6.200-4.700zM14.900 7.500l5.700 4.600a3.900 3.900 0 0 1-5.700-4.600z"
+      fill="currentColor"
+      strokeWidth={0.5}
+    />
+  </>,
+  1.5,
+  MENU,
 );

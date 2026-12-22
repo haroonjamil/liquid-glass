@@ -22,7 +22,7 @@ import {
   useSurfaceMotion,
 } from "./hooks";
 
-function faceTransform(body: Rect, width: number, height: number) {
+export function faceTransform(body: Rect, width: number, height: number) {
   if (!width || !height) return "";
   const dx = body.x + (body.width - width) / 2;
   const dy = body.y + (body.height - height) / 2;

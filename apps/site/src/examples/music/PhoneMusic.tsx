@@ -36,6 +36,7 @@ import {
   ShelfGlyph,
   ChevronGlyph,
   SquaresGlyph,
+  StandGlyph,
   StarGlyph,
   SungGlyph,
 } from "../symbols";
@@ -161,15 +162,7 @@ function usePlayer() {
     },
     [play],
   );
-  const playNext = useCallback(
-    (tune: Tune) =>
-      setQueue(({ queue: tunes, at: now }) => ({
-        queue: [...tunes.slice(0, now + 1), tune, ...tunes.slice(now + 1)],
-        at: now,
-      })),
-    [],
-  );
-  return { current, playing, play, toggle, shuffle, playNext, next };
+  return { current, playing, play, toggle, shuffle, next };
 }
 
 export default function PhoneMusic({ appearance }: ExampleAppProps) {
@@ -266,7 +259,7 @@ export default function PhoneMusic({ appearance }: ExampleAppProps) {
     });
   }, []);
 
-  const { current, playing, play, toggle, shuffle, playNext } = player;
+  const { current, playing, play, toggle, shuffle } = player;
   const music = useMemo<Music>(
     () => ({
       current,
@@ -274,29 +267,14 @@ export default function PhoneMusic({ appearance }: ExampleAppProps) {
       play,
       toggle,
       shuffle,
-      playNext: (tune) => {
-        playNext(tune);
-        setNotice("Playing Next");
-      },
+      share: () => setNotice("Nothing leaves this demo"),
       saved,
       save,
       openRelease,
       openArtist,
       onScroll,
     }),
-    [
-      current,
-      playing,
-      play,
-      toggle,
-      shuffle,
-      playNext,
-      saved,
-      save,
-      openRelease,
-      openArtist,
-      onScroll,
-    ],
+    [current, playing, play, toggle, shuffle, saved, save, openRelease, openArtist, onScroll],
   );
 
   const searchLayer = usePresence(searching, SEARCH_MS);
@@ -402,7 +380,7 @@ export default function PhoneMusic({ appearance }: ExampleAppProps) {
           <GlassButton className="ph-round44" radius="capsule" aria-label="Back" onClick={back}>
             <BackGlyph size={24} />
           </GlassButton>
-          <PageActions page={shown.current} onShare={() => setNotice("Nothing leaves this demo")} />
+          <PageActions page={shown.current} />
         </div>
 
         <div
@@ -507,14 +485,8 @@ const groundFor = (page: Page) =>
       : undefined;
 
 /** Share and more, in one capsule. */
-function PageActions({
-  page,
-  onShare,
-}: {
-  readonly page: Page | undefined;
-  readonly onShare: () => void;
-}) {
-  const { saved, save, openArtist, shuffle } = useMusic();
+function PageActions({ page }: { readonly page: Page | undefined }) {
+  const { saved, save, share, openArtist, shuffle } = useMusic();
   if (!page || page.kind === "list") return null;
   const release = page.kind === "release" ? page.release : null;
   const artist = page.kind === "artist" ? page.artist : artistOf(page.release.artistId);
@@ -524,7 +496,7 @@ function PageActions({
     : `https://music.apple.com/us/artist/${id}`;
   return (
     <GlassToolbar className="am-actions" aria-label="Page">
-      <GlassToolbarButton aria-label="Share" onClick={onShare}>
+      <GlassToolbarButton aria-label="Share" onClick={share}>
         <ShareGlyph size={23} />
       </GlassToolbarButton>
       <GlassMenu>
@@ -549,7 +521,7 @@ function PageActions({
                 : "Favorite"}
           </GlassMenuItem>
           {release && artist && (
-            <GlassMenuItem icon={<SungGlyph />} onSelect={() => openArtist(artist)}>
+            <GlassMenuItem icon={<StandGlyph />} onSelect={() => openArtist(artist)}>
               Go to Artist
             </GlassMenuItem>
           )}

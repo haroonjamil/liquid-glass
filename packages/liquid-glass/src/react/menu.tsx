@@ -32,6 +32,7 @@ import {
   syncFaceProxy,
   type PanelGeometry,
 } from "./panel-morph";
+import { inWindow, runOf } from "./tool-run";
 import { fixedContainer, frameOf, intoFrame } from "./fixed-frame";
 import { animateSubmenu, DISMISS_MS, recede, SEED, submenuFrame } from "./submenu-motion";
 import { GlassButton, useActionPress } from "./button";
@@ -101,6 +102,26 @@ interface MenuContext {
 const Context = createContext<MenuContext | null>(null);
 /** Separate from `MenuContext` so mounting the proxy div only re-renders the trigger, not every item. */
 const FaceHostContext = createContext<HTMLDivElement | null>(null);
+
+/** A tap that puts a menu away does nothing else, as on iOS: the click that ends it is dropped. */
+const swallowClick = () => {
+  const done = () => {
+    document.removeEventListener("click", swallow, true);
+    document.removeEventListener("pointercancel", done, true);
+    document.removeEventListener("pointerup", up, true);
+  };
+  const swallow = (event: Event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    done();
+  };
+  // Not every press ends in a click, and the next one is not to be lost.
+  const up = () => setTimeout(done, 400);
+  document.addEventListener("click", swallow, true);
+  document.addEventListener("pointercancel", done, true);
+  document.addEventListener("pointerup", up, true);
+};
+
 export const useMenuFaceHost = () => useContext(FaceHostContext);
 
 /** Inside a popup: which of its submenus is open (only one at a time). */
@@ -391,9 +412,10 @@ export function GlassContextMenuTrigger({
 export interface GlassMenuPopupProps extends Omit<ComponentPropsWithRef<"div">, "role"> {
   /**
    * Which side of the trigger it opens towards. Default: "bottom". It moves to the other side
-   * when there is more room there, and shifts along to stay in the window.
+   * when it doesn't fit and there is more room there, and shifts along to stay in the window.
+   * "auto" is up or down, whichever has more room, as the menus of a list do on iOS.
    */
-  side?: Side;
+  side?: Side | "auto";
   /** How it lines up with the trigger. Default: "start". */
   align?: Align;
   /**
@@ -484,6 +506,8 @@ function layoutTop(row: HTMLElement, panel: HTMLElement): number | null {
     top -= parent.scrollTop;
   return top;
 }
+
+const rectOf = ({ x, y, width, height }: Rect) => ({ left: x, top: y, width, height });
 
 /** The panel's inset around its rows, a row's height and its line of text, px (styles.ts). */
 const PANEL_INSET = 6;
@@ -603,7 +627,7 @@ export function MenuPopup(props: PanelProps & { container?: HTMLElement | null }
 }
 
 function MenuPanel({
-  side = "bottom",
+  side: sideProp = "bottom",
   align = "start",
   offset = 0,
   alignOffset = 0,
@@ -626,6 +650,8 @@ function MenuPanel({
 }: PanelProps) {
   const menu = useMenu("GlassMenuPopup");
   const scene = useGlassScene();
+  const auto = sideProp === "auto";
+  const side = sideProp === "auto" ? "bottom" : sideProp;
   const panel = useRef<HTMLDivElement | null>(null);
   const [shown, setShown] = useState(menu.open);
   const [active, setActive] = useState<HTMLElement | null>(null);
@@ -743,6 +769,28 @@ function MenuPanel({
     if (point) anchor = intoFrame(frame, { left: point.x, top: point.y, width: 0, height: 0 });
     else if (anchorElement) anchor = intoFrame(frame, anchorElement.getBoundingClientRect());
     if (!anchor) return;
+    // On a toolbar the panel lies over the whole piece of glass, level with it, and starts at the
+    // tool, or at the end of the glass for the tool there.
+    const run =
+      anchorElement && !point && !menu.sub && !keepTrigger && !scene?.error
+        ? runOf(anchorElement)
+        : null;
+    const pill = run && intoFrame(frame, rectOf(inWindow(run.rect, run.bar)));
+    const drop = pill && {
+      x: anchor.x + anchor.width / 2,
+      y: anchor.y + anchor.height / 2,
+    };
+    if (run && pill) {
+      const held = (tool: HTMLElement | undefined) => !!tool?.contains(anchorElement);
+      const ends = side === "top" || side === "bottom";
+      const from = held(run.tools[0]);
+      const to = held(run.tools.at(-1));
+      const right = to && ends ? pill.x + pill.width : anchor.x + anchor.width;
+      const left = from && ends ? pill.x : anchor.x;
+      anchor = ends
+        ? { x: left, width: right - left, y: pill.y, height: pill.height }
+        : { ...anchor, x: pill.x, width: pill.width };
+    }
     const parent = menu.stacked
       ? anchorElement?.closest<HTMLElement>("[data-lg-menu-popup]")
       : null;
@@ -780,10 +828,11 @@ function MenuPanel({
           ? "end"
           : "start"
         : align;
+    const upwards = auto && anchor.y + anchor.height > frame.height - anchor.y;
     const next = placePanel(
       anchor,
       size,
-      parent ? "bottom" : side,
+      parent ? "bottom" : upwards ? "top" : side,
       point || parent ? "start" : logical,
       point || parent ? 0 : offset,
       parent ? 0 : menu.sub ? alignOffset - PANEL_INSET : alignOffset,
@@ -828,7 +877,8 @@ function MenuPanel({
     node.style.maxHeight = `${Math.floor(next.maxHeight)}px`;
     node.dataset.side = next.side;
     const panelRect = { x: 0, y: 0, width: size.width, height: Math.floor(next.maxHeight) };
-    let buttonRect: Rect = { ...anchor, x: anchor.x - left, y: anchor.y - top };
+    const source = pill ?? anchor;
+    let buttonRect: Rect = { ...source, x: source.x - left, y: source.y - top };
     if (keepTrigger) {
       // Seed the drop from the panel's edge nearest the trigger so it blooms out without clipping.
       const cx = Math.min(panelRect.width, Math.max(0, buttonRect.x + buttonRect.width / 2));
@@ -846,6 +896,7 @@ function MenuPanel({
       panel: panelRect,
       button: buttonRect,
       side: next.side,
+      drop: drop ? { x: drop.x - left, y: drop.y - top } : undefined,
     };
     if (!menu.sub && !point && !keepTrigger && anchorElement)
       syncFaceProxy(proxy.current, geometry.current.button, anchorElement);
@@ -862,6 +913,8 @@ function MenuPanel({
     maxHeight,
     alignItem,
     keepTrigger,
+    auto,
+    scene,
     syncScrollCue,
   ]);
 
@@ -939,6 +992,8 @@ function MenuPanel({
       surface,
       radius,
       replace: !point && !keepTrigger,
+      run: point || keepTrigger || scene?.error ? null : runOf(trigger),
+      kicked: !point && !keepTrigger,
       popupTint,
       onClosed() {
         morph.current = null;
@@ -1159,6 +1214,7 @@ function MenuPanel({
         return;
       }
       if (menu.sub || (menu.point === null && menu.trigger.current?.contains(target))) return;
+      if (event.pointerType === "touch") swallowClick();
       menu.setOpen(false);
     };
     const away = () => {

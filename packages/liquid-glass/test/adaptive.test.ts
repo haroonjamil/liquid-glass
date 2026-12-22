@@ -51,7 +51,7 @@ test("busy backdrops soften color while preserving frost and a monotone tone cur
       expect(text.saturation).toBeLessThan(photo.saturation);
       expect(text.frost).toBe(photo.frost);
       expect(text.gain - 2 * text.curve).toBeGreaterThan(0);
-      if (appearance === "dark") expect(photo.lift).toBeLessThan(0.1);
+      if (appearance === "dark") expect(photo.lift).toBeLessThanOrEqual(base.lift);
       else expect(text.lift).toBeGreaterThan(photo.lift);
     }
   }

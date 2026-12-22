@@ -392,6 +392,20 @@
   white-space: normal;
 }
 
+.phone-screen [data-lg-menu-item]:has([data-lg-menu-subtitle]) {
+  padding-block: 11px 10px;
+}
+
+.phone-screen [data-lg-menu-subtitle] {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  margin-top: 2px;
+  font-size: 16px;
+  line-height: 22px;
+  opacity: 0.4;
+}
+
 .phone-screen [data-lg-menu-heading] {
   padding: 5px 35px 4px;
   font-size: 15.5px;
