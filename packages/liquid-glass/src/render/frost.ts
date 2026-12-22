@@ -118,6 +118,7 @@ export class FrostCache {
   private readonly entries = new Map<string, Entry>();
   private readonly scratch = new Map<string, Scratch>();
   private frame = 0;
+  private blurSigma = Number.NaN;
 
   static begin(gl: GL): { down: PendingProgram; blur: PendingProgram } {
     return {
@@ -272,17 +273,20 @@ export class FrostCache {
     state.use(this.down);
     state.framebuffer(scratch.down.framebuffer);
     state.texture(0, source.target.texture);
-    gl.uniform2f(this.uDown.uSourceSize, source.target.width, source.target.height);
+    state.uniform2f(this.uDown.uSourceSize, source.target.width, source.target.height);
     const texelsPerCell = (c * source.target.width) / viewport.width;
-    gl.uniform1f(this.uDown.uCell, texelsPerCell);
+    state.uniform1f(this.uDown.uCell, texelsPerCell);
     // Enough bilinear samples to touch every source texel of a cell, at most 8 × 8.
-    gl.uniform1i(this.uDown.uTaps, Math.min(8, Math.max(1, Math.ceil(texelsPerCell / 2))));
-    gl.uniform1f(this.uDown.uGamma, entry.gamma);
+    state.uniform1i(this.uDown.uTaps, Math.min(8, Math.max(1, Math.ceil(texelsPerCell / 2))));
+    state.uniform1f(this.uDown.uGamma, entry.gamma);
     drawRegion(gl, down);
 
     state.use(this.blur);
-    gl.uniform1i(this.uBlur.uTaps, entry.taps);
-    gl.uniform1fv(this.uBlur.uWeights, entry.weights);
+    state.uniform1i(this.uBlur.uTaps, entry.taps);
+    if (this.blurSigma !== entry.sigma) {
+      gl.uniform1fv(this.uBlur.uWeights, entry.weights);
+      this.blurSigma = entry.sigma;
+    }
 
     state.framebuffer(scratch.across.framebuffer);
     state.texture(0, scratch.down.texture);

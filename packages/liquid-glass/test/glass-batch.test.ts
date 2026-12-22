@@ -178,11 +178,18 @@ test("a batch sets a material once for surfaces whose materials are equal copies
   glass.draw(draw([shape(50)], page, structuredClone(material)));
   glass.draw(draw([shape(0)], page, { ...material, bezel: 20 }));
   glass.draw(draw([shape(50)], page, { ...material, dim: 0.5, bezel: 20 }));
-  expect(bezels()).toEqual([12, 20, 20]);
+  expect(bezels()).toEqual([12, 20]);
+  // The change to dim uploads the params alone.
+  expect(
+    recording
+      .named("uniform3f")
+      .filter((call) => recording.uniformName(call.args[0]) === "uParams")
+      .map((call) => call.args[2]),
+  ).toEqual([0, 0.5]);
   expect(recording.named("drawArrays")).toHaveLength(4);
   // A new batch still updates a material that differs from the last one.
   glass.draw(draw([shape(0)], page, structuredClone(material)));
-  expect(bezels()).toEqual([12, 20, 20, 12]);
+  expect(bezels()).toEqual([12, 20, 12]);
 });
 
 test("each linked program keeps its own shape and material uniforms across batches", () => {
@@ -197,13 +204,9 @@ test("each linked program keeps its own shape and material uniforms across batch
   };
   batch([shape(0)]);
   batch([shape(1), shape(2)], { ...material, bezel: 20 });
-  expect(batch([shape(0)])).toEqual(["uFragToLocal", "uLocalToBackdrop"]);
-  expect(batch([shape(1)])).toEqual(["uFragToLocal", "uLocalToBackdrop", "uBox"]);
-  expect(batch([{ ...shape(1), light: 0.5 }])).toEqual([
-    "uFragToLocal",
-    "uLocalToBackdrop",
-    "uShapeLight",
-  ]);
+  expect(batch([shape(0)])).toEqual([]);
+  expect(batch([shape(1)])).toEqual(["uBox"]);
+  expect(batch([{ ...shape(1), light: 0.5 }])).toEqual(["uShapeLight"]);
   const changed = batch([shape(1), shape(2)], { ...material, bezel: 12 });
   expect(changed).toContain("uOptics");
   expect(changed).not.toContain("uBox");

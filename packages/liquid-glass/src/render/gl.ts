@@ -44,6 +44,44 @@ class DrawState {
 
   constructor(private readonly gl: GL) {}
 
+  // Locations are unique to a link. A different program can't overwrite these
+  // values. Optimized-out uniforms have no location and need no GL call.
+  private values = new WeakMap<WebGLUniformLocation, number[]>();
+
+  private changed(location: WebGLUniformLocation | null, x: number, y = 0, z = 0, w = 0): boolean {
+    if (!location) return false;
+    const held = this.values.get(location);
+    if (held) return update(held, x, y, z, w);
+    this.values.set(location, [x, y, z, w]);
+    return true;
+  }
+
+  uniform1i(location: WebGLUniformLocation | null, x: number): void {
+    if (this.changed(location, x)) this.gl.uniform1i(location, x);
+  }
+
+  uniform1f(location: WebGLUniformLocation | null, x: number): void {
+    if (this.changed(location, x)) this.gl.uniform1f(location, x);
+  }
+
+  uniform2f(location: WebGLUniformLocation | null, x: number, y: number): void {
+    if (this.changed(location, x, y)) this.gl.uniform2f(location, x, y);
+  }
+
+  uniform3f(location: WebGLUniformLocation | null, x: number, y: number, z: number): void {
+    if (this.changed(location, x, y, z)) this.gl.uniform3f(location, x, y, z);
+  }
+
+  uniform4f(
+    location: WebGLUniformLocation | null,
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+  ): void {
+    if (this.changed(location, x, y, z, w)) this.gl.uniform4f(location, x, y, z, w);
+  }
+
   use(program: WebGLProgram): void {
     if (this.program === program) return;
     this.gl.useProgram(program);
@@ -110,7 +148,13 @@ class DrawState {
 }
 
 function update(values: number[], x: number, y: number, z: number, w: number): boolean {
-  if (values[0] === x && values[1] === y && values[2] === z && values[3] === w) return false;
+  if (
+    Object.is(values[0], x) &&
+    Object.is(values[1], y) &&
+    Object.is(values[2], z) &&
+    Object.is(values[3], w)
+  )
+    return false;
   values[0] = x;
   values[1] = y;
   values[2] = z;

@@ -64,10 +64,12 @@ test("attributes are pointed at a run again only when it starts elsewhere", () =
   items([box(3, 7)]);
   painter.sync(list, atlas, list.clipVersion);
   painter.paint(7, target, options, atlas);
-  // The samplers' units are set when the painter is made, not per paint.
+  // The samplers and paint settings are still current.
+  expect(recording.named("uniform1i")).toHaveLength(0);
+  expect(recording.named("uniform2f")).toHaveLength(0);
+  painter.paint(7, target, { ...options, space: 1 }, atlas);
   expect(recording.named("uniform1i").map((call) => recording.uniformName(call.args[0]))).toEqual([
     "uSpace",
-    "uOnly",
   ]);
   expect(pointers()).toBe(0);
 });

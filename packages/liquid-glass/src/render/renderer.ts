@@ -1500,8 +1500,6 @@ export class Renderer {
             labels,
             blend: true,
             opacity: surface.opacity,
-            materialLo: plan.facts.material.lo,
-            materialHi: plan.facts.material.hi,
           });
           if (!(surface.labelsInGlass && labels) && gpu.painter.hasItems(surface.id))
             owners.push(surface.id);
@@ -1544,8 +1542,6 @@ export class Renderer {
             labels,
             blend: true,
             opacity: surface.opacity,
-            materialLo: plan.facts.material.lo,
-            materialHi: plan.facts.material.hi,
           });
           // Items on the surface (its DOM content) sit over its glass, unless the glass drew them.
           if (!(surface.labelsInGlass && labels) && gpu.painter.hasItems(surface.id)) {
@@ -1748,8 +1744,6 @@ export class Renderer {
       labels,
       blend: false,
       opacity: 1,
-      materialLo: plan.facts.material.lo,
-      materialHi: plan.facts.material.hi,
     });
   }
 

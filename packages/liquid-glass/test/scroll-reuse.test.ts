@@ -219,7 +219,8 @@ test("labels drawn in glass that stays put are kept while the page scrolls", () 
   const spaces = recording
     .named("uniform1i")
     .filter((call) => recording.uniformName(call.args[0]) === "uSpace");
-  expect(spaces.map((call) => call.args[1])).toEqual([0]);
+  expect(spaces).toHaveLength(0);
+  expect(recording.named("drawArraysInstanced").length).toBeGreaterThan(0);
 });
 
 test("glass stacked on glass follows the glass below, not the scroll position", () => {

@@ -98,7 +98,10 @@ test("frost batches by target and downsamples overlapping kernels once without f
   passes();
   cache.ensure("page", source("b"), 8, 1.4, [left, right], VIEW);
   expect(recording.named("bindFramebuffer")).toHaveLength(3);
-  expect(recording.named("uniform1fv")).toHaveLength(1);
+  // Source pixels changed, but both programs still hold their kernel parameters.
+  expect(recording.named("uniform1fv")).toHaveLength(0);
+  expect(recording.named("uniform1i")).toHaveLength(0);
+  expect(recording.named("uniform1f")).toHaveLength(0);
   expect(passes()).toEqual([
     [23, 23, 85, 32],
     [30, 23, 34, 32],
@@ -132,6 +135,7 @@ test("downsampling selects the full bilinear grid for each cell size, up to 8 by
   const { recording, cache, source } = setup();
   // Sigma 10 gives a four CSS pixel cell. Cross each two-texel threshold by
   // a fraction of a texel, including the cap on very dense targets.
+  let grid: unknown;
   for (let taps = 1; taps <= 8; taps += 1) {
     for (const width of [(taps - 1) * 400 + 1, taps * 400, taps * 400 + 1]) {
       const page = source(`${taps}-${width}`);
@@ -144,10 +148,11 @@ test("downsampling selects the full bilinear grid for each cell size, up to 8 by
         [[100, 100, 200, 150]],
         VIEW,
       );
-      const grid = recording
+      const uploaded = recording
         .named("uniform1i")
         .find((call) => recording.uniformName(call.args[0]) === "uTaps");
-      expect(grid?.args[1]).toBe(Math.min(8, Math.ceil(width / 400)));
+      if (uploaded) grid = uploaded.args[1];
+      expect(grid).toBe(Math.min(8, Math.ceil(width / 400)));
     }
   }
 });

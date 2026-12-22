@@ -364,12 +364,12 @@ export class ItemPainter {
     state.blend(true);
     state.use(this.program);
     const u = this.u;
-    gl.uniform1i(u.uSpace, options.space);
-    gl.uniform2f(u.uLocalOrigin, options.localOrigin[0], options.localOrigin[1]);
-    gl.uniform1f(u.uScale, options.scale);
-    gl.uniform2f(u.uTarget, target.width, target.height);
-    gl.uniform4f(u.uCull, x0, y0, x1, y1);
-    gl.uniform1i(u.uOnly, options.only ? 1 : 0);
+    state.uniform1i(u.uSpace, options.space);
+    state.uniform2f(u.uLocalOrigin, options.localOrigin[0], options.localOrigin[1]);
+    state.uniform1f(u.uScale, options.scale);
+    state.uniform2f(u.uTarget, target.width, target.height);
+    state.uniform4f(u.uCull, x0, y0, x1, y1);
+    state.uniform1i(u.uOnly, options.only ? 1 : 0);
     if (options.only) {
       this.scrollOnly.upload(options.only, Math.max(1, options.only.length / 4));
       state.texture(UNIT_SCROLL, this.scrollOnly.texture);

@@ -256,8 +256,8 @@ export class BackdropMeter {
       }
       state.scissor(start, 0, count, 1);
       state.texture(0, first.backdrop);
-      gl.uniform2f(u.uViewport, first.viewport.width, first.viewport.height);
-      gl.uniform1i(u.uOffset, start);
+      state.uniform2f(u.uViewport, first.viewport.width, first.viewport.height);
+      state.uniform1i(u.uOffset, start);
       gl.uniform4fv(u.uBoxes, this.boxes, 0, count * 4);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       start = end;

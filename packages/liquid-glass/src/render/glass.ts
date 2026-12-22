@@ -303,12 +303,6 @@ export interface GlassDraw {
    * surface. Drawn into a higher surface's backdrop, it carries the surface's opacity.
    */
   readonly opacity: number;
-  /**
-   * A hash of `surface.material` (see renderer.ts), so a draw can tell an equal material in
-   * another object apart from a different one without comparing every field.
-   */
-  readonly materialLo?: number;
-  readonly materialHi?: number;
 }
 
 // Four extra scissors and a program switch only pay off for large shadow regions.
@@ -363,22 +357,7 @@ interface HeldUniforms {
   readonly tint: Float32Array;
   readonly light: Float32Array;
   readonly smoothing: Float32Array;
-  pixel: number;
-  opacity: number;
-  frosted: number;
-  frostGamma: number;
-  labeled: number;
-  labelMap0: number;
-  labelMap1: number;
-  labelMap2: number;
-  labelMap3: number;
   bodyEnd: number;
-  lensEnd: number;
-  pillEnd: number;
-  lensKind: number;
-  material: Material | null;
-  materialLo: number | undefined;
-  materialHi: number | undefined;
 }
 
 function unknownUniforms(): HeldUniforms {
@@ -390,22 +369,7 @@ function unknownUniforms(): HeldUniforms {
     tint: new Float32Array(MAX_SHAPES * 4).fill(Number.NaN),
     light: new Float32Array(MAX_SHAPES).fill(Number.NaN),
     smoothing: new Float32Array(MAX_SHAPES).fill(Number.NaN),
-    pixel: Number.NaN,
-    opacity: Number.NaN,
-    frosted: Number.NaN,
-    frostGamma: Number.NaN,
-    labeled: Number.NaN,
-    labelMap0: Number.NaN,
-    labelMap1: Number.NaN,
-    labelMap2: Number.NaN,
-    labelMap3: Number.NaN,
     bodyEnd: Number.NaN,
-    lensEnd: Number.NaN,
-    pillEnd: Number.NaN,
-    lensKind: Number.NaN,
-    material: null,
-    materialLo: undefined,
-    materialHi: undefined,
   };
 }
 
@@ -420,47 +384,6 @@ function changed(held: Float32Array, data: Float32Array, count: number): boolean
     return true;
   }
   return false;
-}
-
-/** Whether two materials set the same material uniforms (see the end of `GlassPass.draw`). */
-function sameMaterial(a: Material, b: Material): boolean {
-  if (
-    a.appearance !== b.appearance ||
-    a.bezel !== b.bezel ||
-    a.pull !== b.pull ||
-    a.falloff !== b.falloff ||
-    a.dispersion !== b.dispersion ||
-    a.sharp !== b.sharp ||
-    a.rimSharp !== b.rimSharp ||
-    (a.lightAngle ?? null) !== (b.lightAngle ?? null) ||
-    a.lift !== b.lift ||
-    a.gain !== b.gain ||
-    a.curve !== b.curve ||
-    a.saturation !== b.saturation ||
-    a.shine !== b.shine ||
-    a.sheen !== b.sheen ||
-    a.hairline !== b.hairline ||
-    a.hairlineCap !== b.hairlineCap ||
-    a.dim !== b.dim
-  )
-    return false;
-  const at = a.tint;
-  const bt = b.tint;
-  if (at !== bt) {
-    if (!at || !bt) return false;
-    if (at[0] !== bt[0] || at[1] !== bt[1] || at[2] !== bt[2] || at[3] !== bt[3]) return false;
-  }
-  const as = a.shadow;
-  const bs = b.shadow;
-  if (as === bs) return true;
-  if (!as || !bs) return false;
-  return (
-    as.x === bs.x &&
-    as.y === bs.y &&
-    as.blur === bs.blur &&
-    as.spread === bs.spread &&
-    as.color[3] === bs.color[3]
-  );
 }
 
 export class GlassPass {
@@ -682,8 +605,9 @@ export class GlassPass {
     });
     const pass = this.programFor(GlassVariant.TabDispersion);
     this.bind(d, pass);
-    drawState(gl).texture(UNIT_BAR, this.bar.texture);
-    gl.uniform2f(pass.u.uOrigin, x, y);
+    const state = drawState(gl);
+    state.texture(UNIT_BAR, this.bar.texture);
+    state.uniform2f(pass.u.uOrigin, x, y);
     // Reuse the exact corner geometry packed by drawGlass for the moving selection.
     const index = d.set.bodyEnd;
     gl.uniform4fv(pass.u.uBox, this.box, index * 4, 4);
@@ -691,15 +615,15 @@ export class GlassPass {
     gl.uniform4fv(pass.u.uSplits, this.splits, index * 4, 4);
     gl.uniform1fv(pass.u.uSmoothing, this.smoothing, index, 1);
     this.setLighting(pass.u, d.surface.material);
-    gl.uniform1i(pass.u.uSegment, lens.selectionLens === "segment" ? 1 : 0);
-    gl.uniform1f(pass.u.uLift, lift);
-    gl.uniform1f(pass.u.uOpacity, Math.min(1, Math.max(0, d.opacity)));
+    state.uniform1i(pass.u.uSegment, lens.selectionLens === "segment" ? 1 : 0);
+    state.uniform1f(pass.u.uLift, lift);
+    state.uniform1f(pass.u.uOpacity, Math.min(1, Math.max(0, d.opacity)));
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
   private setLighting(u: GlassProgram["u"], material: Material): void {
-    const gl = this.gl;
-    gl.uniform4f(
+    const state = drawState(this.gl);
+    state.uniform4f(
       u.uOptics,
       material.appearance === "dark" ? 1 : 0,
       Math.max(0, material.bezel),
@@ -708,12 +632,12 @@ export class GlassPass {
     );
     // Specular glass turns its highlights to the axis it is given; other glass is lit from above.
     const angle = material.lightAngle ?? null;
-    gl.uniform2f(
+    state.uniform2f(
       u.uLight,
       angle === null ? 0 : Math.cos(angle),
       angle === null ? -1 : Math.sin(angle),
     );
-    gl.uniform4f(
+    state.uniform4f(
       u.uLighting,
       material.shine,
       material.sheen,
@@ -723,25 +647,23 @@ export class GlassPass {
   }
 
   private bind(d: GlassDraw, glass: GlassProgram): void {
-    const gl = this.gl;
     const { surface } = d;
     const { program, u } = glass;
     const [x0, y0, x1, y1] = d.scissor;
-    const state = drawState(gl);
+    const state = drawState(this.gl);
     state.framebuffer(d.framebuffer);
     state.viewport(0, 0, d.targetWidth, d.targetHeight);
     // The shadow pass sets a separate scissor per strip.
     if (glass !== this.programs[GlassVariant.Shadow]) state.scissor(x0, y0, x1 - x0, y1 - y0);
     state.blend(d.blend);
     state.use(program);
-    const held = glass.held;
 
     // Local CSS px to screen CSS px: a scale and an offset.
     const sx = (surface.size.width > 0 ? surface.screen.width / surface.size.width : 1) || 1;
     const sy = (surface.size.height > 0 ? surface.screen.height / surface.size.height : 1) || 1;
     const ox = surface.screen.x;
     const oy = surface.screen.y;
-    gl.uniform4f(
+    state.uniform4f(
       u.uFragToLocal,
       d.fragToLocal[0],
       d.fragToLocal[1],
@@ -750,16 +672,12 @@ export class GlassPass {
     );
     const vw = d.viewport.width;
     const vh = d.viewport.height;
-    if (u.uLocalToBackdrop) gl.uniform4f(u.uLocalToBackdrop, sx / vw, sy / vh, ox / vw, oy / vh);
+    if (u.uLocalToBackdrop) state.uniform4f(u.uLocalToBackdrop, sx / vw, sy / vh, ox / vw, oy / vh);
     if (d.frost && u.uLocalToFrost) {
       const [fx, fy] = d.frost.uvScale;
-      gl.uniform4f(u.uLocalToFrost, sx * fx, sy * fy, ox * fx, oy * fy);
+      state.uniform4f(u.uLocalToFrost, sx * fx, sy * fy, ox * fx, oy * fy);
     }
-    if (held.pixel !== d.pixel) {
-      gl.uniform1f(u.uPixel, d.pixel);
-      held.pixel = d.pixel;
-    }
-
+    state.uniform1f(u.uPixel, d.pixel);
     state.texture(UNIT_BACKDROP, d.backdrop);
   }
 
@@ -825,28 +743,15 @@ export class GlassPass {
     const state = drawState(gl);
     const frost = d.frost?.texture ?? this.empty;
     state.texture(UNIT_FROST, frost);
-    const frosted = d.frost ? 1 : 0;
-    if (held.frosted !== frosted) {
-      gl.uniform1i(u.uFrosted, frosted);
-      held.frosted = frosted;
-    }
-    if (d.frost) {
-      const gamma = d.frost.gamma;
-      if (held.frostGamma !== gamma) {
-        gl.uniform1f(u.uInvFrostGamma, 1 / gamma);
-        held.frostGamma = gamma;
-      }
-    }
+    state.uniform1i(u.uFrosted, d.frost ? 1 : 0);
+    if (d.frost) state.uniform1f(u.uInvFrostGamma, 1 / d.frost.gamma);
     const labels = d.labels?.texture ?? this.empty;
     state.texture(UNIT_LABELS, labels);
     const bar = set.shapes[0];
     const accent = d.labels && bar?.selectionColor;
     const labeled = accent ? 2 : d.labels ? 1 : bar?.selectionColor ? -1 : 0;
-    if (accent) gl.uniform4f(u.uSelectionColor, accent[0], accent[1], accent[2], accent[3]);
-    if (held.labeled !== labeled) {
-      gl.uniform1i(u.uLabeled, labeled);
-      held.labeled = labeled;
-    }
+    if (accent) state.uniform4f(u.uSelectionColor, accent[0], accent[1], accent[2], accent[3]);
+    state.uniform1i(u.uLabeled, labeled);
     const map = d.labels?.map;
     // The texture is captured once at rest. Carry its labels with the moving bar
     // without modifying the DOM or having to repaint the texture on every frame.
@@ -855,18 +760,7 @@ export class GlassPass {
     const map1 = map ? map[1] * (rect ? surface.size.height / rect.height : 1) : 0;
     const map2 = map ? map[2] - (rect ? rect.x * map0 : 0) : 0;
     const map3 = map ? map[3] - (rect ? rect.y * map1 : 0) : 0;
-    if (
-      held.labelMap0 !== map0 ||
-      held.labelMap1 !== map1 ||
-      held.labelMap2 !== map2 ||
-      held.labelMap3 !== map3
-    ) {
-      gl.uniform4f(u.uLabelMap, map0, map1, map2, map3);
-      held.labelMap0 = map0;
-      held.labelMap1 = map1;
-      held.labelMap2 = map2;
-      held.labelMap3 = map3;
-    }
+    state.uniform4f(u.uLabelMap, map0, map1, map2, map3);
 
     // The shader reads shapes [0, count) only, so only those are written and uploaded.
     const count = set.shapes.length;
@@ -915,28 +809,19 @@ export class GlassPass {
     }
     const bodiesChanged = held.bodyEnd !== set.bodyEnd;
     if (bodiesChanged) {
-      gl.uniform1i(u.uBodyEnd, set.bodyEnd);
+      state.uniform1i(u.uBodyEnd, set.bodyEnd);
       held.bodyEnd = set.bodyEnd;
     }
-    if (held.lensEnd !== set.lensEnd) {
-      gl.uniform1i(u.uLensEnd, set.lensEnd);
-      held.lensEnd = set.lensEnd;
-    }
+    state.uniform1i(u.uLensEnd, set.lensEnd);
     if (set.lensEnd > set.bodyEnd) {
       const lens = set.lensEnd === set.bodyEnd + 1 ? set.shapes[set.bodyEnd] : null;
       const lensKind =
         lens?.role === "slider" ? 1 : lens?.role === "thumb" ? 2 : lens?.selectionLens ? 3 : 0;
       if (lensKind === 2 || lensKind === 3)
-        gl.uniform1f(u.uLensExpansion, lens?.expansion ?? lens?.lift ?? 0);
-      if (held.lensKind !== lensKind) {
-        gl.uniform1i(u.uLensKind, lensKind);
-        held.lensKind = lensKind;
-      }
+        state.uniform1f(u.uLensExpansion, lens?.expansion ?? lens?.lift ?? 0);
+      state.uniform1i(u.uLensKind, lensKind);
     }
-    if (held.pillEnd !== count) {
-      gl.uniform1i(u.uPillEnd, count);
-      held.pillEnd = count;
-    }
+    state.uniform1i(u.uPillEnd, count);
     if (count > 0) {
       const boxesChanged = changed(held.box, box, count * 4);
       const radiiChanged = changed(held.radii, radii, count * 4);
@@ -961,43 +846,27 @@ export class GlassPass {
     }
 
     const opacity = Math.min(1, Math.max(0, d.opacity));
-    if (held.opacity !== opacity) {
-      gl.uniform1f(u.uOpacity, opacity);
-      held.opacity = opacity;
-    }
-    // Surfaces arrive as copies, so equal materials are usually different objects.
-    const last = held.material;
-    const holds =
-      last === material ||
-      (last !== null &&
-        held.materialLo === d.materialLo &&
-        held.materialHi === d.materialHi &&
-        sameMaterial(last, material));
-    if (!holds) {
-      held.material = material;
-      held.materialLo = d.materialLo;
-      held.materialHi = d.materialHi;
-      this.setLighting(u, material);
-      const shadow = material.shadow;
-      gl.uniform3f(
-        u.uParams,
-        Math.min(1, Math.max(0, material.dispersion)),
-        Math.min(1, Math.max(0, material.dim)),
-        shadow ? shadow.color[3] : 0,
-      );
-      gl.uniform2f(u.uSharp, material.sharp, material.rimSharp);
-      gl.uniform4f(u.uFace, material.lift, material.gain, material.curve, material.saturation);
-      const glassTint = material.tint;
-      if (glassTint) gl.uniform4f(u.uTint, glassTint[0], glassTint[1], glassTint[2], glassTint[3]);
-      else gl.uniform4f(u.uTint, 0, 0, 0, 0);
-      gl.uniform4f(
-        u.uShadow,
-        shadow?.x ?? 0,
-        shadow?.y ?? 0,
-        (shadow?.blur ?? 0) / 2,
-        shadow?.spread ?? 0,
-      );
-    }
+    state.uniform1f(u.uOpacity, opacity);
+    this.setLighting(u, material);
+    const shadow = material.shadow;
+    state.uniform3f(
+      u.uParams,
+      Math.min(1, Math.max(0, material.dispersion)),
+      Math.min(1, Math.max(0, material.dim)),
+      shadow ? shadow.color[3] : 0,
+    );
+    state.uniform2f(u.uSharp, material.sharp, material.rimSharp);
+    state.uniform4f(u.uFace, material.lift, material.gain, material.curve, material.saturation);
+    const glassTint = material.tint;
+    if (glassTint) state.uniform4f(u.uTint, glassTint[0], glassTint[1], glassTint[2], glassTint[3]);
+    else state.uniform4f(u.uTint, 0, 0, 0, 0);
+    state.uniform4f(
+      u.uShadow,
+      shadow?.x ?? 0,
+      shadow?.y ?? 0,
+      (shadow?.blur ?? 0) / 2,
+      shadow?.spread ?? 0,
+    );
     if (face) {
       // Partition the original scissor exactly once, including on blended targets.
       const [x0, y0, x1, y1] = d.scissor;
