@@ -1,7 +1,7 @@
 import { expect, test } from "vite-plus/test";
 import type { BoxItem } from "../src/protocol";
 import { Atlas } from "../src/render/atlas";
-import { DisplayList } from "../src/render/display-list";
+import { DisplayList, INSTANCE_FLOATS, KIND_SHADOW } from "../src/render/display-list";
 import { ItemPainter } from "../src/render/painter";
 import { recordingGl } from "./gl-stub";
 
@@ -203,4 +203,38 @@ test("single-row data textures upload only their live texel width", () => {
   const sub = recording.named("texSubImage2D");
   expect(sub).toHaveLength(1);
   expect(sub[0]?.args.slice(4, 6)).toEqual([2, 1]);
+});
+
+test("the shadow mask uses the original box and clip even with offset, spread and translucent fill", () => {
+  const recording = recordingGl();
+  const atlas = new Atlas(recording.gl);
+  const list = new DisplayList();
+  const item: BoxItem = {
+    ...box(1, 0),
+    rect: { x: 8.25, y: 1.75, width: 40.5, height: 23.5 },
+    radii: [4, 5, 6, 7],
+    shadows: [{ x: 2, y: -3, blur: 10, spread: 1, color: [0, 0, 0, 0.25] }],
+    clip: 1,
+  };
+  list.apply(
+    {
+      reset: true,
+      scrollers: [],
+      clips: [{ id: 1, parent: 0, scroller: 0, rect: item.rect, radii: item.radii }],
+      upsert: [item],
+      remove: [],
+      bitmaps: [],
+      releaseBitmaps: [],
+      backdrop: [0, 0, 0, 0],
+    },
+    atlas,
+  );
+  const { data } = list.instances(atlas);
+  // Only fully covered shadow pixels can ignore the clip. Its coverage must
+  // be measured against the same rounded box that the next instance draws.
+  expect(data.subarray(0, 8)).toEqual(data.subarray(INSTANCE_FLOATS, INSTANCE_FLOATS + 8));
+  expect(Array.from(data.subarray(12, 16))).toEqual([5, 1, 2, -3]);
+  expect(data[20]).toBe(KIND_SHADOW);
+  expect(data[21]).toBe(0);
+  expect(data[INSTANCE_FLOATS + 21]).toBe(0);
 });

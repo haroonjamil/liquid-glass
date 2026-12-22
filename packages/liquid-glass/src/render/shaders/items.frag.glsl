@@ -106,6 +106,9 @@ void main() {
       color = fill;
     }
   }
-  float clipped = vClip >= 0 ? clipCoverage(vPoint) : 1.0;
+  // Empty bitmap texels and the masked centre of an outer shadow stay zero
+  // under every clip. Avoid the chain of dependent texture reads there.
+  float clipped = 1.0;
+  if (vClip >= 0 && any(notEqual(color, vec4(0.0)))) clipped = clipCoverage(vPoint);
   outColor = color * (vOpacity * clipped);
 }
