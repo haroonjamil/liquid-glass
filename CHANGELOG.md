@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Glass that scrolls along with what is behind it is no longer redrawn, and neither are the labels
+  of glass that stays put. Resizing the viewport as a phone's toolbars fold away redraws only the
+  glass at its edge.
+- The next frame waits for the GPU to finish the last, so glass no longer trails behind the finger
+  on a GPU that can't keep up.
+- Fewer and cheaper frost and glass passes, and less page work per frame while a slider is dragged.
 - Added `weight` to `GlassSlider` and its demo to control how closely the thumb follows a drag.
 - Pressed buttons stay above their neighbors through release. Focus rings follow the glass.
   The button demo now shows how to merge nearby buttons with `GlassGroup`.
