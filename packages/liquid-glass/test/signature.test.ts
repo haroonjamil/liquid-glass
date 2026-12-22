@@ -60,6 +60,8 @@ const surface: Required<SurfaceFrame> = {
   material,
   opacity: 1,
   bleed: [20, 20, 20, 20],
+  cast: [40, 40, 40, 40],
+  was: [30, 30, 30, 30],
   labelsInGlass: true,
 };
 
@@ -107,6 +109,8 @@ test("null, missing and present values hash apart", () => {
     { ...surface, shapes: [{ ...shape, smoothing: undefined }] },
     { ...surface, shapes: [shape] },
     { ...surface, shapes: [] },
+    { ...surface, cast: undefined },
+    { ...surface, was: undefined },
   ];
   expect(new Set(variants.map(key)).size).toBe(variants.length);
 });
@@ -121,6 +125,8 @@ test("values JSON.stringify writes alike hash the same, in any key order", () =>
   const reordered: SurfaceFrame = {
     labelsInGlass: surface.labelsInGlass,
     bleed: surface.bleed,
+    cast: surface.cast,
+    was: surface.was,
     opacity: surface.opacity,
     material: surface.material,
     shapes: surface.shapes,

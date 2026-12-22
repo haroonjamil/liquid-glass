@@ -251,6 +251,14 @@ export interface SurfaceFrame {
    * page scroll further.
    */
   readonly bleed: readonly [top: number, right: number, bottom: number, left: number];
+  /**
+   * The same for the canvas under it that holds the shadow, for a surface that has one: a wide
+   * shadow is many times the glass, but so soft that a picture of a few px does. The glass's own
+   * canvas, which is drawn on every frame the page scrolls, then holds only the glass.
+   */
+  readonly cast?: readonly [top: number, right: number, bottom: number, left: number];
+  /** The same for the canvas that is being replaced (see `attach`), until it is `swapped`. */
+  readonly was?: readonly [top: number, right: number, bottom: number, left: number];
   /** Whether items owned by this surface are drawn by the worker on top of the glass. */
   readonly labelsInGlass: boolean;
 }
@@ -314,7 +322,18 @@ export type PageMessage =
       readonly telemetry: boolean;
       readonly epoch?: number;
     }
-  | { readonly type: "attach"; readonly surface: number; readonly canvas: OffscreenCanvas }
+  | {
+      readonly type: "attach";
+      readonly surface: number;
+      readonly canvas: OffscreenCanvas;
+      /**
+       * What the canvas is to show: the glass (left out), its shadow (see `SurfaceFrame.cast`), or
+       * the glass in place of the canvas it has, which is drawn along until `swapped`.
+       */
+      readonly as?: "cast" | "next";
+    }
+  /** The canvas last attached as "next" is on screen: the one it replaces is not drawn any more. */
+  | { readonly type: "swapped"; readonly surface: number }
   | { readonly type: "detach"; readonly surface: number }
   | { readonly type: "display"; readonly patch: DisplayListPatch }
   | FrameUpdate

@@ -83,6 +83,24 @@ function setup(ids: number[], ios = true) {
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     renderer.attach(id, placeholder as unknown as OffscreenCanvas);
   }
+  /** Another canvas for a surface, which says `name` when something is shown on it. */
+  const attachAs = (id: number, as: "cast" | "next", name: string) => {
+    const shown = (what: string) => presented.push(`${name} ${what}`);
+    const one = {
+      width: 1,
+      height: 1,
+      getContext: (asked: string) =>
+        asked === "2d"
+          ? {
+              globalCompositeOperation: "",
+              clearRect() {},
+              drawImage: () => shown(`copied at ${one.width}x${one.height}`),
+            }
+          : { transferFromImageBitmap: (b: { size: string }) => shown(`handed over at ${b.size}`) },
+    };
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+    renderer.attach(id, one as unknown as OffscreenCanvas, as);
+  };
   let sequence = 0;
   /** Draws a frame and says what it presented. */
   const render = (surfaces: SurfaceFrame[], hold = false, scrolled = 0) => {
@@ -102,7 +120,7 @@ function setup(ids: number[], ios = true) {
     );
     return { presented: [...presented], held: timings.held };
   };
-  return { render, renderer, presented };
+  return { render, renderer, presented, attachAs };
 }
 
 /** A page whose content ends behind the glass, so that glass moving over it changes. */
@@ -231,8 +249,7 @@ test("a frosted panel waits with changes under it that its blur hides, and no ot
     if (!held) break;
     now += held;
   }
-  // The smaller panel was drawn as large as the other: at rest it gets a canvas of its own size.
-  expect(turns).toEqual(["2", "3", "3"]);
+  expect(turns).toEqual(["2", "3"]);
   expect(render(frame({ light })).presented).toEqual([]);
   // Half the blur is 4 px: a button that moves further shows through it at once.
   now += 8;
@@ -276,4 +293,71 @@ test("a frosted panel still waits after it scrolled along with the glass under i
   now += 8;
   // The panel was drawn where it no longer is, but the button is where it was for the panel.
   expect(draw(50, 0.1)).toEqual(["1 copied"]);
+});
+
+test("a few large placeholders each get a canvas of exactly their own size while they move", () => {
+  const { render } = setup([1, 2]);
+  const bars = (light: number) => [
+    surface(1, [20, 700, 240, 60], { light }),
+    surface(2, [20, 100, 200, 80], { light }),
+  ];
+  const own = ["1 handed over at 840x300", "2 handed over at 720x360"];
+  expect(render(bars(0)).presented.sort()).toEqual(own);
+  now += 1000 / 60;
+  const moving = render(bars(0.1));
+  expect(moving.presented.sort()).toEqual(own);
+  // Nothing was scaled, so nothing is left to put right at rest.
+  expect(moving.held).toBe(0);
+});
+
+test("a shadow has a small canvas of its own, drawn only when the shadow changes", () => {
+  const { render, attachAs } = setup([1]);
+  attachAs(1, "cast", "shadow");
+  const wide = [80, 80, 80, 80] as const;
+  const bar = (light: number, width = 240): SurfaceFrame => ({
+    ...surface(1, [60, 600, width, 60], { light }),
+    cast: wide,
+    material: {
+      ...material(0),
+      shadow: { x: 0, y: 8, blur: 48, spread: 0, color: [0, 0, 0, 0.36] },
+    },
+  });
+  // (240 + 160) x (60 + 160) CSS px in pixels of a quarter of the shadow's sigma of 24: 6 px.
+  expect(render([bar(0)]).presented).toEqual([
+    "shadow copied at 67x37",
+    "1 handed over at 840x300",
+  ]);
+  now += 1000 / 60;
+  expect(render([bar(0)]).presented).toEqual([]);
+  // Another light on the glass is no other shadow.
+  const lit = bar(0.1);
+  now += 1000 / 60;
+  expect(render([lit]).presented).toContain("1 handed over at 840x300");
+  now += 1000 / 60;
+  expect(render([bar(0.1, 250)]).presented).toContain("shadow copied at 69x37");
+});
+
+test("a canvas is drawn along with the one that replaces it, until that is on screen", () => {
+  const { render, renderer, attachAs } = setup([1]);
+  const snug = [20, 20, 20, 20] as const;
+  const roomy = [60, 60, 60, 60] as const;
+  const bar = (light: number, bleed: SurfaceFrame["bleed"], was?: SurfaceFrame["bleed"]) => ({
+    ...surface(1, [60, 600, 240, 60], { light }),
+    bleed,
+    ...(was && { was }),
+  });
+  render([bar(0, snug)]);
+  attachAs(1, "next", "next");
+  for (const light of [0, 0.1]) {
+    now += 1000 / 60;
+    expect(render([bar(light, roomy, snug)]).presented.sort()).toEqual([
+      "1 handed over at 840x300",
+      "next handed over at 1080x540",
+    ]);
+  }
+  renderer.swapped(1);
+  now += 1000 / 60;
+  render([bar(0.1, roomy)]);
+  now += 1000 / 60;
+  expect(render([bar(0.2, roomy)]).presented).toEqual(["next handed over at 1080x540"]);
 });

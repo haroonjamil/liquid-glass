@@ -1,3 +1,10 @@
+float gaussianEdge(float x) {
+  float a = abs(x) * 0.70710678;
+  float t = 1.0 + a * (0.278393 + a * (0.230389 + a * (0.000972 + a * 0.078108)));
+  float e = 1.0 - 1.0 / (t * t * t * t);
+  return 0.5 * (1.0 + sign(x) * e);
+}
+
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 
 vec3 sharpAt(vec2 local) {

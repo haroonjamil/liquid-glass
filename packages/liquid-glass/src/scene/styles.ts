@@ -33,8 +33,6 @@ import { TONE_FADE_S } from "../core/tone";
  * style can show those labels again. Unlayered, an app's layered `!important` would beat them.
  */
 
-export const boostClass = "lg-boost";
-export const boostMarkClass = "lg-boost-mark";
 export const padClass = "lg-pad";
 export const padScrollerClass = "lg-pad-scroller";
 
@@ -49,9 +47,6 @@ export const freshClass = "lg-fresh";
 const css = `
 [data-lg-canvas]{position:absolute;display:block;z-index:-1;pointer-events:none;margin:0;padding:0;border:0;max-width:none;max-height:none;background:none}
 [data-lg-surface]{isolation:isolate}
-.${boostClass}{position:fixed;top:0;left:0;width:1px;height:1px;pointer-events:none}
-.${boostMarkClass}{position:absolute;top:0;left:0;width:1px;height:1px;pointer-events:none;background:color-mix(in srgb,currentColor 1%,transparent);animation:lg-rate 1s linear infinite}
-@keyframes lg-rate{to{transform:translateX(1px)}}
 .${freshClass}{position:fixed;top:0;left:0;width:1px;height:1px;pointer-events:none;animation:lg-scroll-fresh linear both;animation-timeline:scroll(root)}
 @keyframes lg-scroll-fresh{from,to{outline-color:transparent}}
 .${tripwireClass}{position:absolute;left:0;width:1px;pointer-events:none;opacity:0;contain:strict}

@@ -1,5 +1,5 @@
 import { backdropMargin, REFLECTION_REACH } from "../core/backdrop";
-import type { Material, PreparedMotion, Shape, SurfaceFrame } from "../protocol";
+import type { BoxShadow, Material, PreparedMotion, Shape, SurfaceFrame } from "../protocol";
 import type { Frost } from "./frost";
 import {
   abortProgram,
@@ -63,6 +63,11 @@ const UNIFORMS = [
   "uLight",
   "uTint",
   "uShadow",
+  "uCast",
+  "uCastBox",
+  "uCastRadii",
+  "uCastSplits",
+  "uCastSmoothing",
   "uOpacity",
   "uBar",
   "uOrigin",
@@ -311,6 +316,8 @@ export interface GlassDraw {
    * surface. Drawn into a higher surface's backdrop, it carries the surface's opacity.
    */
   readonly opacity: number;
+  /** Leave out the shadow: it is drawn on a canvas under this one (see `drawCast`). */
+  readonly cast?: boolean;
 }
 
 // Four extra scissors and a program switch only pay off for large shadow regions.
@@ -324,7 +331,7 @@ function faceScissor(d: GlassDraw): Box | null {
   if (area < MIN_SHADOW_PIXELS || !set.bodyEnd || set.lensEnd !== set.bodyEnd) return null;
   // Keep the hard-edge coverage ramp in the original shader. Its rounding
   // can differ by one byte between programs at fractional transforms.
-  if (!d.surface.material.shadow?.blur) return null;
+  if (!d.surface.material.shadow?.blur || d.cast) return null;
   let bounds = EMPTY;
   // Match groundAt's exterior bound, rounding the hairline and guard up
   // to two CSS px. With no lens there is no spread from a refracted ray.
@@ -413,7 +420,7 @@ export class GlassPass {
   private readonly tint = new Float32Array(MAX_SHAPES * 4);
   private readonly light = new Float32Array(MAX_SHAPES);
   private readonly smoothing = new Float32Array(MAX_SHAPES);
-  private readonly empty: WebGLTexture;
+  readonly empty: WebGLTexture;
   private bar: Target | null = null;
   /** Whether links run in the background (`KHR_parallel_shader_compile`) and can be watched. */
   readonly parallel: boolean;
@@ -451,7 +458,8 @@ export class GlassPass {
   }
 
   /** Queue the programs needed together before the first blocking link check. */
-  prepare(set: ShapeSet): void {
+  prepare(set: ShapeSet, cast = false): void {
+    if (cast) this.begin(GlassVariant.Shadow);
     this.begin(this.variant(set));
     if (set.shapes[set.bodyEnd]?.selectionLens) this.begin(GlassVariant.TabDispersion);
   }
@@ -533,6 +541,7 @@ export class GlassPass {
     const started = this.pending[variant];
     if (
       variant !== GlassVariant.TabDispersion &&
+      variant !== GlassVariant.Shadow &&
       general &&
       this.parallel &&
       (!started || !linkDone(this.gl, started, this.completion))
@@ -562,6 +571,16 @@ export class GlassPass {
         this.drawGlass(d);
       }
     }
+  }
+
+  /**
+   * Draw only the shadow `d.set`'s bodies cast, whole, as it lies under the glass. Under what
+   * `draw` leaves with `cast` it makes the picture `draw` gives without.
+   */
+  drawCast(d: GlassDraw): void {
+    const [x0, y0, x1, y1] = d.scissor;
+    if (x1 <= x0 || y1 <= y0) return;
+    this.drawGlass({ ...d, cast: true }, this.programFor(GlassVariant.Shadow));
   }
 
   // Resolve the spectral fringe from the already refracted image. This keeps
@@ -610,6 +629,7 @@ export class GlassPass {
       fragToLocal: [sx, sy, ox + x * sx, oy + y * sy],
       blend: false,
       opacity: 1,
+      cast: false,
     });
     const pass = this.programFor(GlassVariant.TabDispersion);
     this.bind(d, pass);
@@ -625,8 +645,27 @@ export class GlassPass {
     this.setLighting(pass.u, d.surface.material);
     state.uniform1i(pass.u.uSegment, lens.selectionLens === "segment" ? 1 : 0);
     state.uniform1f(pass.u.uLift, lift);
+    const shadow = d.cast && index > 0 ? d.surface.material.shadow : null;
+    state.uniform1f(pass.u.uCast, shadow ? shadow.color[3] * this.shape[2]! : 0);
+    if (shadow) {
+      this.setShadow(pass.u, shadow);
+      gl.uniform4fv(pass.u.uCastBox, this.box, 0, 4);
+      gl.uniform4fv(pass.u.uCastRadii, this.radii, 0, 4);
+      gl.uniform4fv(pass.u.uCastSplits, this.splits, 0, 4);
+      state.uniform1f(pass.u.uCastSmoothing, this.smoothing[0]!);
+    }
     state.uniform1f(pass.u.uOpacity, Math.min(1, Math.max(0, d.opacity)));
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  private setShadow(u: GlassProgram["u"], shadow: BoxShadow | null): void {
+    drawState(this.gl).uniform4f(
+      u.uShadow,
+      shadow?.x ?? 0,
+      shadow?.y ?? 0,
+      (shadow?.blur ?? 0) / 2,
+      shadow?.spread ?? 0,
+    );
   }
 
   private setLighting(u: GlassProgram["u"], material: Material): void {
@@ -662,7 +701,8 @@ export class GlassPass {
     state.framebuffer(d.framebuffer);
     state.viewport(0, 0, d.targetWidth, d.targetHeight);
     // The shadow pass sets a separate scissor per strip.
-    if (glass !== this.programs[GlassVariant.Shadow]) state.scissor(x0, y0, x1 - x0, y1 - y0);
+    if (d.cast || glass !== this.programs[GlassVariant.Shadow])
+      state.scissor(x0, y0, x1 - x0, y1 - y0);
     state.blend(d.blend);
     state.use(program);
 
@@ -868,13 +908,8 @@ export class GlassPass {
     const glassTint = material.tint;
     if (glassTint) state.uniform4f(u.uTint, glassTint[0], glassTint[1], glassTint[2], glassTint[3]);
     else state.uniform4f(u.uTint, 0, 0, 0, 0);
-    state.uniform4f(
-      u.uShadow,
-      shadow?.x ?? 0,
-      shadow?.y ?? 0,
-      (shadow?.blur ?? 0) / 2,
-      shadow?.spread ?? 0,
-    );
+    this.setShadow(u, shadow);
+    state.uniform1f(u.uCast, d.cast ? 1 : 0);
     if (face) {
       // Partition the original scissor exactly once, including on blended targets.
       const [x0, y0, x1, y1] = d.scissor;

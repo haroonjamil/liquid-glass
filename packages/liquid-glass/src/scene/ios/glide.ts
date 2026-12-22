@@ -1,11 +1,11 @@
 /**
  * Moves DOM content at the display's rate on iOS.
  *
- * WebKit paints a page at 60 Hz there while the glass worker presents at 120, so a style written
- * on every tick shows at half the rate of the glass beside it. The compositor does move an
- * animated transform or opacity on every display frame, but only once it has had the animation
- * for a few frames: one that is replaced on every rendering update never gets that far, and
- * shows what the page painted, late.
+ * WebKit paints a page whenever its main thread gets to it, while the glass worker presents at an
+ * even pace, so a style written on every tick shows unevenly beside the glass. The compositor
+ * does move an animated transform or opacity by itself, but only once it has had the animation for
+ * a few frames: one that is replaced on every rendering update never gets that far, and shows
+ * what the page painted, late.
  *
  * So motion is handed over whole. What moves here is driven by springs, whose future is known
  * until the next input: the caller passes the frames to come (a `GlidePlan`) with each value it
@@ -20,6 +20,8 @@
  * display's rate (rAF less than 11 ms apart), since the inline style gets there as fast.
  */
 
+import { loop } from "../pacer";
+
 export const glide = {
   /**
    * How long after its tick a value shows, ms: when the glass of that tick does, so that the two
@@ -27,8 +29,9 @@ export const glide = {
    * with `loop.afterVsyncMs`, as the glass always makes the same refresh.
    */
   latencyMs: 28,
-  /** Values further apart than this had a rest between them, not a slow move, ms. */
-  restMs: 12.5,
+  /** Values further apart than this (a tick and a half) had a rest between them, ms. */
+  restMs: 1500 / loop.iosHz,
+  /** How far apart the frames of a plan are, ms: as close as the compositor shows them. */
   tickMs: 1000 / 120,
   /** Rendering updates this close together already paint every display frame, ms. */
   fastFrameMs: 11,

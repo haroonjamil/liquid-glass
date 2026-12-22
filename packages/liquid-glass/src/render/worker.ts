@@ -428,7 +428,10 @@ function handle(message: PageMessage): void {
       start(message);
       return;
     case "attach":
-      renderer?.attach(message.surface, message.canvas);
+      renderer?.attach(message.surface, message.canvas, message.as);
+      return;
+    case "swapped":
+      renderer?.swapped(message.surface);
       return;
     case "detach":
       renderer?.detach(message.surface);

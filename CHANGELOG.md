@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Glass on iPhone and iPad keeps an even 60 Hz instead of trying for 120. In the Photos example an
+  iPhone 15 Pro showed about 25 frames of glass a second while scrolling, each some 65 ms late; now
+  it shows 55 or more, 8 ms late. The one-pixel animation that kept the display at 120 Hz is gone.
+- Canvases on iOS are up to four times smaller: a wide shadow has a small canvas of its own, and
+  the room to be pulled around in is there only while a control is pulled.
+- Glass on iOS stays as sharp while it moves as it is at rest.
 - Glass that scrolls along with what is behind it is no longer redrawn, and neither are the labels
   of glass that stays put. Resizing the viewport as a phone's toolbars fold away redraws only the
   glass at its edge.
@@ -37,7 +43,7 @@
 - Added `scene.glide()` for DOM motion between page paints, including press feedback
   and moving knobs on iOS.
 - Made motion on iPhone more even. The hidden scroll meant to keep the display at 120 Hz held up
-  the glass four times a second, so it is gone; a one-pixel animation keeps the rate by itself.
+  the glass four times a second, so it is gone.
   The worker shows every frame at the same point of the refresh cycle, and hands large panels
   over without copying them. Content that moves with the glass now moves in time with it.
 - Fixed glass on iPhone that kept its old width for more than half a second while a wide surface

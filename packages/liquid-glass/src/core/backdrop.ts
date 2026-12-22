@@ -20,3 +20,28 @@ export function backdropMargin(shape: Shape): number {
       : (0.055 + 0.046) * size * shape.lift;
   return 4 + overshoot + bend;
 }
+
+/** Three sigma plus the vertical drop in lensAt, scaled to the lens height. */
+export function lensReach(shape: {
+  readonly role: Shape["role"];
+  readonly rect: { readonly width: number; readonly height: number };
+}): number {
+  const fit = Math.min(1.5, Math.max(0.25, Math.min(shape.rect.width, shape.rect.height) / 84));
+  return (shape.role === "slider" || shape.role === "thumb" ? 46 : 33) * fit;
+}
+
+/** How far a surface's shapes, with what they cast on the glass itself, reach past its box, px. */
+export function shapesOverhang(
+  shapes: readonly Shape[],
+  size: { readonly width: number; readonly height: number },
+): { x: number; y: number } {
+  let x = 0;
+  let y = 0;
+  for (const { rect, role, lift } of shapes)
+    if (role !== "pill") {
+      const past = 3 + (role !== "body" && lift > 0 ? lensReach({ rect, role }) : 0);
+      x = Math.max(x, past - rect.x, rect.x + rect.width + past - size.width);
+      y = Math.max(y, past - rect.y, rect.y + rect.height + past - size.height);
+    }
+  return { x, y };
+}

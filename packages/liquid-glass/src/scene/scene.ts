@@ -42,12 +42,13 @@ import { capsuleRadii, fromDomRect, resolveRadii } from "../core/geometry";
 import type { RenderClient } from "../render/client";
 import { createActivity } from "./activity";
 import { isRevealStyle, panelBoxes, panelChildBox } from "./ios/panel";
-import { createBoost } from "./ios/boost";
 import { supportsIOSPacing, isAppleTouchDevice } from "./ios/detect";
 import { createDragPad } from "./ios/drag-pad";
 import type { DragPad, DragPadHandlers } from "./ios/drag-pad";
 import { createGlide, inlineGlide } from "./ios/glide";
 import type { GlidePlan, GlideStyle } from "./ios/glide";
+import { createRoomWatch, restingRoom, room } from "./ios/room";
+import type { RoomWatch } from "./ios/room";
 import { createPacer, loop } from "./pacer";
 import { rankSurfaces, transformOnlyChange } from "./stacking";
 import { freshClass, injectStyles, internalScroll } from "./styles";
@@ -267,7 +268,8 @@ type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 interface SurfaceRecord {
   readonly id: number;
   readonly element: HTMLElement;
-  readonly canvas: HTMLCanvasElement;
+  /** Where its glass is drawn. */
+  canvas: HTMLCanvasElement;
   readonly options: {
     radius: RadiusSpec | null;
     smoothing: number;
@@ -346,12 +348,32 @@ interface SurfaceRecord {
   /** How far the surface draws past its border box: shadow, overhanging shapes. */
   reach: number;
   reachY: number;
+  /** The same without the shadow, for a canvas whose shadow is on another. */
+  glassReach: number;
+  glassReachY: number;
   /** The reach per side, trimmed where it would make the page scroll further. */
   bleed: Bleed;
   /** The bleed the canvas was last placed with: its box may reach the viewport with it. */
   placedBleed: Bleed;
   /** The canvas it keeps after getting smaller, as a bleed (see `SurfaceOptions.steady`). */
   room: Bleed | null;
+  /** The canvas under it with only its shadow, on iOS (see `SurfaceFrame.cast`). */
+  cast: { readonly canvas: HTMLCanvasElement; bleed: Bleed; room: Bleed | null } | null;
+  /** Whether its canvas has its full room, and whether it needs it (see `ios/room.ts`). */
+  roomy: boolean;
+  readonly watch: RoomWatch;
+  /** The canvas that is to take the place of `canvas` once its picture is there. */
+  next: {
+    readonly canvas: HTMLCanvasElement;
+    readonly roomy: boolean;
+    bleed: Bleed;
+    box: SurfaceBox | null;
+    /** The first frame drawn for `box`. */
+    frame: number;
+    polls: number;
+    /** Animation frames its picture has been there. */
+    ready: number;
+  } | null;
   host: CanvasHost;
   /** A sibling canvas's place in the containing block it shares with the surface. */
   offset: { left: number; top: number };
@@ -374,10 +396,7 @@ interface SurfaceRecord {
       readonly pixels: { readonly width: number; readonly height: number };
       /** That frame. */
       readonly frame: number;
-      left: number;
-      top: number;
-      readonly width: number;
-      readonly height: number;
+      readonly box: SurfaceBox;
     }[];
     polls: number;
   } | null;
@@ -411,12 +430,21 @@ interface MaterialInputs {
   shadowLift: number;
 }
 
-interface CanvasPlace {
-  readonly host: CanvasHost;
+interface Box {
   readonly left: number;
   readonly top: number;
   readonly width: number;
   readonly height: number;
+}
+
+/** Where a surface's canvas is, and the one for its shadow. */
+interface SurfaceBox extends Box {
+  readonly cast: Box | null;
+}
+
+interface CanvasPlace {
+  readonly host: CanvasHost;
+  readonly box: SurfaceBox;
   readonly mirrored: ReturnType<typeof siblingStyles> | null;
 }
 
@@ -438,15 +466,78 @@ const sameMirror = (
     a.opacity === b.opacity &&
     a.visibility === b.visibility);
 
-const writeBox = (
-  canvas: HTMLCanvasElement,
-  box: { left: number; top: number; width: number; height: number },
-): void => {
+const sameBox = (a: Box | null, b: Box | null): boolean =>
+  a === b ||
+  (a !== null &&
+    b !== null &&
+    a.left === b.left &&
+    a.top === b.top &&
+    a.width === b.width &&
+    a.height === b.height);
+
+const sameBoxes = (a: SurfaceBox | null, b: SurfaceBox): boolean =>
+  a !== null && sameBox(a, b) && sameBox(a.cast, b.cast);
+
+const movedBox = <B extends Box | null>(box: B, dx: number, dy: number): B =>
+  box && { ...box, left: box.left + dx, top: box.top + dy };
+
+const movedBoxes = (box: SurfaceBox, dx: number, dy: number): SurfaceBox => ({
+  ...movedBox(box, dx, dy),
+  cast: movedBox(box.cast, dx, dy),
+});
+
+const writeBox = (canvas: HTMLCanvasElement, box: Box): void => {
   canvas.style.left = `${box.left}px`;
   canvas.style.top = `${box.top}px`;
   canvas.style.width = `${box.width}px`;
   canvas.style.height = `${box.height}px`;
 };
+
+const writeBoxes = (record: SurfaceRecord, box: SurfaceBox): void => {
+  writeBox(record.canvas, box);
+  if (record.cast && box.cast) writeBox(record.cast.canvas, box.cast);
+};
+
+const addBleed = (a: Bleed, b: Bleed): Bleed => [
+  a[0] + b[0],
+  a[1] + b[1],
+  a[2] + b[2],
+  a[3] + b[3],
+];
+
+const capBleed = (bleed: Bleed, x: number, y: number): Bleed => [
+  Math.min(bleed[0], y),
+  Math.min(bleed[1], x),
+  Math.min(bleed[2], y),
+  Math.min(bleed[3], x),
+];
+
+/** The room a canvas keeps, if it is enough. Offsets are whole px, so it can be a pixel off. */
+const enough = (room: Bleed | null, bleed: Bleed): Bleed | null =>
+  room?.every((side, i) => side >= bleed[i]! - 1) ? room : null;
+
+/** The canvas keeps its place on the page while its surface changes by `sides`. */
+const keepRoom = (record: SurfaceRecord, sides: Bleed): void => {
+  record.room = addBleed(record.room ?? record.placedBleed, sides);
+  const { cast } = record;
+  if (cast) cast.room = addBleed(cast.room ?? cast.bleed, sides);
+};
+
+const showCanvases = (record: SurfaceRecord, shown: boolean): void => {
+  const display = shown ? "" : "none";
+  record.canvas.style.display = display;
+  if (record.cast) record.cast.canvas.style.display = display;
+};
+
+const removeCanvases = (record: SurfaceRecord): void => {
+  record.canvas.remove();
+  record.cast?.canvas.remove();
+  record.next?.canvas.remove();
+  record.cast = record.next = null;
+};
+
+/** A shadow that reaches less than this past the glass, px, stays on the glass's own canvas. */
+const CAST_WORTH_PX = 16;
 
 /** Zero-size rect handed to capture for hidden surfaces so it skips them without reading DOM. */
 const HIDDEN_RECT: Rect = { x: 0, y: 0, width: 0, height: 0 };
@@ -857,9 +948,10 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
           record.enterPolls = 0;
           record.labelsFrom = 0;
           record.labelsShown = false;
-          record.placed = null;
           record.pendingGeometry = null;
-          record.canvas.style.display = "none";
+          if (record.next) takePlace(record);
+          showCanvases(record, false);
+          record.placed = null;
           record.element.removeAttribute("data-lg-entered");
           record.element.removeAttribute("data-lg-labels");
           record.element.toggleAttribute(
@@ -944,8 +1036,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     });
   };
 
-  const boost = gesture ? createBoost(doc.body) : null;
-  // Content moved by script is painted with the page, at 60 Hz there: the compositor plays it back.
+  // Content moved by script is painted with the page, unevenly there: the compositor plays it back.
   const glide =
     gesture && doc.defaultView
       ? createGlide(doc.defaultView, (element) => {
@@ -973,7 +1064,6 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
 
   const pacer = createPacer({
     gesture,
-    boost,
     telemetry,
     sample() {
       for (const read of samplers) read();
@@ -1014,6 +1104,49 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     },
   });
 
+  /** Put a surface's next canvas in the place of the one on screen. */
+  const takePlace = (record: SurfaceRecord) => {
+    const { next } = record;
+    if (!next) return;
+    next.canvas.style.opacity = "";
+    record.canvas.remove();
+    record.canvas = next.canvas;
+    record.next = null;
+    record.roomy = next.roomy;
+    record.bleed = record.placedBleed = next.bleed;
+    if (record.room) record.room = next.bleed;
+    record.pendingGeometry = null;
+    if (next.box) {
+      record.placed = { host: "child", box: next.box, mirrored: null };
+      writeBoxes(record, next.box);
+    }
+    client?.swapped(record.id);
+  };
+
+  /** Draw a surface on a new canvas as well, which is to take the place of the one it has. */
+  const startNext = (record: SurfaceRecord, roomy: boolean) => {
+    const canvas = createSurfaceCanvas(doc);
+    canvas.style.opacity = "0";
+    record.next = { canvas, roomy, bleed: record.bleed, box: null, frame: 0, polls: 0, ready: 0 };
+    client?.attach(record.id, canvas, "next");
+    writes.push(() => record.canvas.after(canvas));
+  };
+
+  const pollNext = (record: SurfaceRecord, next: NonNullable<SurfaceRecord["next"]>) => {
+    next.polls += 1;
+    if (presentedFrame >= next.frame && (next.canvas.width !== 1 || next.canvas.height !== 1))
+      next.ready += 1;
+    // One frame for the browser to have the picture of a canvas that nobody sees yet.
+    if (next.ready > 1) takePlace(record);
+    else if (next.polls > 60) {
+      // Now and then WebKit loses a canvas's first picture: try again with another.
+      next.canvas.remove();
+      record.next = null;
+      dirty = true;
+      pacer.wake();
+    }
+  };
+
   /**
    * Resized canvases take their new box on the frame their new picture shows: the placeholder's
    * size changes the moment the worker's frame at that size reaches the page, and this checks it
@@ -1040,6 +1173,10 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
         record.labelsPolls += 1;
         if (!reveal(record)) waiting = true;
       }
+      if (record.next) {
+        pollNext(record, record.next);
+        waiting ||= record.next !== null;
+      }
       const pending = record.pendingGeometry;
       if (!pending) continue;
       pending.polls += 1;
@@ -1052,7 +1189,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
           ? boxes.length - 1
           : deliveredBox(canvas, boxes, presentedFrame, window.devicePixelRatio || 1);
       if (index >= 0) {
-        writeBox(canvas, boxes[index]!);
+        writeBoxes(record, boxes[index]!.box);
         boxes.splice(0, index + 1);
         pending.polls = 0;
       }
@@ -1072,7 +1209,8 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     if (!client || !capture || moving || activity.active || !capture.settled()) return false;
     // A canvas waiting to take a new size or place still changes on screen.
     for (const record of surfaces.values())
-      if (record.pendingGeometry || (gesture && panelBoxes.has(record.element))) return false;
+      if (record.pendingGeometry || record.next || (gesture && panelBoxes.has(record.element)))
+        return false;
     // Glass off screen hears nothing until it is back, and shows nothing meanwhile.
     for (const record of surfaces.values())
       if (record.visible && !record.culled && adaptsOf(record) && record.adapt.shown === null)
@@ -1333,15 +1471,8 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     record.visible = true;
     const sizeChanged = width !== record.size.width || height !== record.size.height;
     if (sizeChanged) {
-      if (record.options.steady && record.placed) {
-        const [top, right, bottom, left] = record.room ?? record.placedBleed;
-        record.room = [
-          top,
-          right + record.size.width - width,
-          bottom + record.size.height - height,
-          left,
-        ];
-      }
+      if (record.options.steady && record.placed)
+        keepRoom(record, [0, record.size.width - width, record.size.height - height, 0]);
       record.size = { width, height };
       record.cssRadii = null;
       record.styleDirty = true;
@@ -1405,7 +1536,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
    * frames, so keep that picture where it was drawn until the new one arrives.
    */
   const holdPicture = (record: SurfaceRecord, write: (change: () => void) => void) => {
-    const { canvas, element, offset } = record;
+    const { canvas, cast, element, offset, next } = record;
     if (
       (!touchQuery.matches && !record.options.steady) ||
       record.host !== "child" ||
@@ -1416,19 +1547,21 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     const dy = element.offsetTop - offset.top;
     if (!dx && !dy) return;
     record.offset = { left: offset.left + dx, top: offset.top + dy };
-    if (record.options.steady) {
-      const [top, right, bottom, left] = record.room ?? record.placedBleed;
-      record.room = [top + dy, right - dx, bottom - dy, left + dx];
-    }
+    if (record.options.steady) keepRoom(record, [dy, -dx, -dy, dx]);
     // It no longer sits at any surface's geometry, so the next frame places it again.
-    record.placed = { ...record.placed, left: NaN };
+    record.placed = { ...record.placed, box: { ...record.placed.box, left: NaN } };
+    if (next?.box) next.box = movedBoxes(next.box, -dx, -dy);
     write(() => {
-      for (const box of record.pendingGeometry?.boxes ?? []) {
-        box.left -= dx;
-        box.top -= dy;
+      const pending = record.pendingGeometry;
+      if (pending)
+        pending.boxes = pending.boxes.map((waiting) => ({
+          ...waiting,
+          box: movedBoxes(waiting.box, -dx, -dy),
+        }));
+      for (const { style } of cast ? [canvas, cast.canvas] : [canvas]) {
+        style.left = `${parseFloat(style.left) - dx}px`;
+        style.top = `${parseFloat(style.top) - dy}px`;
       }
-      canvas.style.left = `${parseFloat(canvas.style.left) - dx}px`;
-      canvas.style.top = `${parseFloat(canvas.style.top) - dy}px`;
     });
   };
 
@@ -1531,9 +1664,12 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
         ? adaptMaterial(roomy, { luma: 0, contrast: 1, bright: 0, detail: 1 }, tone)
         : roomy;
       const shadow = materialReach(deepest, lensHeight);
+      const glass = materialReach({ ...deepest, shadow: null }, lensHeight);
+      const overhangY = Math.ceil(record.options.overhangY ?? overhang);
       record.reach = record.options.bleed ?? shadow + Math.ceil(overhang);
-      record.reachY =
-        record.options.bleed ?? shadow + Math.ceil(record.options.overhangY ?? overhang);
+      record.reachY = record.options.bleed ?? shadow + overhangY;
+      record.glassReach = glass + Math.ceil(overhang);
+      record.glassReachY = glass + overhangY;
     }
     return record.material;
   };
@@ -1623,6 +1759,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
   /** Scratch reused per frame (cleared before and after draw so DOM nodes are never retained). */
   const frameOpacities = new Map<Element, number>();
   const frameAdapted = new Set<SurfaceRecord>();
+  let roomTimer = 0;
   /** Scratch for the cull test: the larger of each side's bleed now and as last placed. */
   const cullBleed: [number, number, number, number] = [0, 0, 0, 0];
   const draw = (now: number, dt: number): boolean => {
@@ -1814,7 +1951,10 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     };
     // A page laid out anew has no use for the canvases it kept.
     if (viewport.width !== lastViewportWidth)
-      for (const record of surfaces.values()) record.room = null;
+      for (const record of surfaces.values()) {
+        record.room = null;
+        if (record.cast) record.cast.room = null;
+      }
     lastViewportWidth = viewport.width;
     lastViewportHeight = viewport.height;
     const page = doc.documentElement;
@@ -1825,12 +1965,14 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     const trimBottom = page.scrollHeight - page.clientHeight <= overhangBottom + 1;
     let reached = 0;
     let reachedBottom = 0;
+    let roomUntil = Infinity;
     for (const record of surfaces.values()) {
       // Glass another part draws for a while (a menu's button while it morphs) is hidden.
       const hidden = record.element.hasAttribute("data-lg-hidden");
       if (!record.visible || hidden) {
+        if (record.next) writes.push(() => takePlace(record));
         if ((hidden || record.host === "sibling") && record.canvas.style.display !== "none") {
-          writes.push(() => (record.canvas.style.display = "none"));
+          writes.push(() => showCanvases(record, false));
           // Shown again, the canvas is placed and shown afresh.
           record.placed = null;
         }
@@ -1852,6 +1994,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
         held &&
         record.placed &&
         !record.pendingGeometry &&
+        !record.next &&
         record.sentShapes === record.shapes &&
         !record.culled &&
         // Once sent it is on its way. Now and then WebKit loses a canvas's first picture, though:
@@ -1898,12 +2041,45 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
         if (trimBottom) bottom = Math.min(reachY, Math.max(0, Math.floor(below)));
         reachedBottom = Math.max(reachedBottom, (reachY - Math.max(0, below)) * scaleY);
       }
-      let bleed: Bleed = [reachY, right, bottom, reach];
-      if (record.room) {
-        // Offsets are whole px, so a canvas kept through a fold and back can be a pixel off.
-        if (record.room.every((side, i) => side >= bleed[i]! - 1)) bleed = record.room;
-        else record.room = null;
+      const { host, options } = record;
+      const all: Bleed = [reachY, right, bottom, reach];
+      // Popups come and go whole, and what a given bleed is for only its owner knows.
+      const split = gesture && host === "child" && !options.floating && options.bleed === null;
+      if (!split && record.next) takePlace(record);
+      if (!split && record.cast) {
+        const { canvas } = record.cast;
+        record.cast = null;
+        writes.push(() => canvas.remove());
       }
+      if (split && !record.cast && options.body && reach - record.glassReach >= CAST_WORTH_PX) {
+        const canvas = createSurfaceCanvas(doc);
+        // Under the glass, which stays the first of the surface's canvases.
+        canvas.style.zIndex = "-2";
+        record.cast = { canvas, bleed: all, room: null };
+        client.attach(record.id, canvas, "cast");
+      }
+      const { cast } = record;
+      if (cast) {
+        cast.room = enough(cast.room, all);
+        cast.bleed = cast.room ?? all;
+      }
+      const full = cast ? capBleed(all, record.glassReach, record.glassReachY) : all;
+      const rest = restingRoom(options.lensHeight);
+      const snug = split ? capBleed(full, rest.x, rest.y) : full;
+      const roomy =
+        snug.every((side, i) => full[i]! - side < room.worthPx) ||
+        record.watch.wants(
+          shapesOf(record),
+          record.size,
+          cast ? 0 : reach - record.glassReach,
+          rest,
+          now,
+        );
+      // Nothing is on screen yet: it starts with the canvas it needs.
+      if (record.enterFrom === 0) record.roomy = roomy;
+      const own = record.roomy ? full : snug;
+      record.room = enough(record.room, own);
+      const bleed = record.room ?? own;
       const was = record.bleed;
       if (bleed.some((side, i) => side !== was[i])) record.bleed = bleed;
       // Off screen, child canvases keep their last picture and box while sibling canvases hide so
@@ -1911,12 +2087,14 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       // where the surface is; enter and label handoff wait until it first reaches the viewport. A
       // canvas still taking a new box counts as on screen.
       const canvasBleed = record.placedBleed;
-      cullBleed[0] = Math.max(record.bleed[0], canvasBleed[0]);
-      cullBleed[1] = Math.max(record.bleed[1], canvasBleed[1]);
-      cullBleed[2] = Math.max(record.bleed[2], canvasBleed[2]);
-      cullBleed[3] = Math.max(record.bleed[3], canvasBleed[3]);
+      const outer = cast?.bleed ?? canvasBleed;
+      cullBleed[0] = Math.max(record.bleed[0], canvasBleed[0], outer[0]);
+      cullBleed[1] = Math.max(record.bleed[1], canvasBleed[1], outer[1]);
+      cullBleed[2] = Math.max(record.bleed[2], canvasBleed[2], outer[2]);
+      cullBleed[3] = Math.max(record.bleed[3], canvasBleed[3], outer[3]);
       record.culled =
         record.pendingGeometry === null &&
+        record.next === null &&
         !reachesViewport(
           record.screen,
           record.size,
@@ -1929,7 +2107,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
         // A sibling canvas copies its surface's transform explicitly; hiding it while culled
         // prevents a jumped off-screen surface from leaving stale glass behind at its old box.
         if (record.host === "sibling" && record.canvas.style.display !== "none") {
-          writes.push(() => (record.canvas.style.display = "none"));
+          writes.push(() => showCanvases(record, false));
           record.placed = null;
         }
         offscreen.push({ id: record.id, screen: record.screen, size: record.size });
@@ -1947,13 +2125,38 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       }
       if (Number.isNaN(record.opacity)) record.opacity = opacityProduct(record.element, opacities);
       record.placedBleed = record.bleed;
+      if (
+        roomy !== record.roomy &&
+        !record.next &&
+        record.enterFrom === -1 &&
+        record.placed &&
+        !record.pendingGeometry
+      )
+        startNext(record, roomy);
+      const { next } = record;
+      if (next) {
+        const nextOwn = next.roomy ? full : snug;
+        next.bleed = record.room
+          ? addBleed(record.room, [
+              nextOwn[0] - own[0],
+              nextOwn[1] - own[1],
+              nextOwn[2] - own[2],
+              nextOwn[3] - own[3],
+            ])
+          : nextOwn;
+      }
+      if (roomy && record.watch.until > now) roomUntil = Math.min(roomUntil, record.watch.until);
+      // It could not start on another canvas yet.
+      else if (roomy !== record.roomy && !next) roomUntil = Math.min(roomUntil, now + 100);
       const update: Mutable<SurfaceUpdate> = {
         id: record.id,
         rank: record.rank,
         screen: record.screen,
         size: record.size,
         opacity: record.opacity,
-        bleed: record.bleed,
+        bleed: next ? next.bleed : record.bleed,
+        ...(next && { was: record.bleed }),
+        ...(cast && { cast: cast.bleed }),
         labelsInGlass,
       };
       // Only what changed crosses to the worker, which keeps the rest.
@@ -1962,36 +2165,43 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       if (surfaceMaterial !== record.sentMaterial)
         update.material = record.sentMaterial = surfaceMaterial;
       frames.push(update);
-      const { canvas, element, host } = record;
-      const geometry = canvasGeometry(
-        record.size,
-        record.border,
-        record.bleed,
-        host,
-        record.offset,
-      );
+      const { canvas, element } = record;
+      const boxFor = (around: Bleed) =>
+        canvasGeometry(record.size, record.border, around, host, record.offset);
+      const castBox = cast && boxFor(cast.bleed);
+      const box: SurfaceBox = { ...boxFor(record.bleed), cast: castBox };
+      if (next) {
+        const nextBox: SurfaceBox = { ...boxFor(next.bleed), cast: castBox };
+        if (!sameBoxes(next.box, nextBox)) {
+          next.box = nextBox;
+          next.frame = sequence + 1;
+          next.polls = next.ready = 0;
+          writes.push(() => writeBox(next.canvas, nextBox));
+        }
+        geometryPoll ||= requestAnimationFrame(pollGeometry);
+      }
       const mirrored = record.style ? siblingStyles(record.style, record.size, record.bleed) : null;
       const last = record.placed;
-      const sized =
-        last === null ||
-        last.left !== geometry.left ||
-        last.top !== geometry.top ||
-        last.width !== geometry.width ||
-        last.height !== geometry.height;
+      const sized = last === null || !sameBoxes(last.box, box);
       const misplaced =
         host === "child"
           ? canvas.parentNode !== element || element.firstChild !== canvas
           : canvas.nextSibling !== element;
+      if (cast && castBox && cast.canvas.parentNode !== element)
+        writes.push(() => {
+          writeBox(cast.canvas, castBox);
+          record.canvas.after(cast.canvas);
+        });
       if (sized || last.host !== host || !sameMirror(last.mirrored, mirrored) || misplaced) {
         const placed = last !== null && !misplaced && canvas.style.display !== "none";
-        record.placed = { host, ...geometry, mirrored };
+        record.placed = { host, box, mirrored };
         writes.push(() => {
           if (misplaced) {
             placeCanvas(canvas, element, host);
             if (host === "child") resetSiblingStyles(canvas);
           }
           if (mirrored) Object.assign(canvas.style, mirrored);
-          canvas.style.display = "";
+          showCanvases(record, true);
           // A canvas already showing a frame keeps its box until the frame for the new box is
           // presented; a new or re-shown one takes it at once.
           if (placed && sized) {
@@ -1999,23 +2209,28 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
             const pending = (record.pendingGeometry ??= { boxes: [], polls: 0 });
             if (pending.boxes.length >= 12) pending.boxes.shift();
             pending.boxes.push({
-              ...geometry,
+              box,
               frame: sequence,
               pixels: {
-                width: Math.min(8192, Math.max(1, Math.ceil(geometry.width * dpr))),
-                height: Math.min(8192, Math.max(1, Math.ceil(geometry.height * dpr))),
+                width: Math.min(8192, Math.max(1, Math.ceil(box.width * dpr))),
+                height: Math.min(8192, Math.max(1, Math.ceil(box.height * dpr))),
               },
             });
             if (!geometryPoll) geometryPoll = requestAnimationFrame(pollGeometry);
           } else {
             record.pendingGeometry = null;
-            writeBox(canvas, geometry);
+            writeBoxes(record, box);
           }
         });
       }
     }
     overhang = reached;
     overhangBottom = reachedBottom;
+    // Glass that lies still again gives its room back, in a frame of its own.
+    window.clearTimeout(roomTimer);
+    roomTimer = Number.isFinite(roomUntil)
+      ? window.setTimeout(() => scene.requestFrame(), Math.max(1, roomUntil - now + 1))
+      : 0;
 
     sequence += 1;
     client.frame({
@@ -2042,7 +2257,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
   // ------------------------------------------------------------------------------------------
 
   const fallback = (record: SurfaceRecord) => {
-    record.canvas.remove();
+    removeCanvases(record);
     record.element.removeAttribute("data-lg-entered");
     record.element.removeAttribute("data-lg-labels");
     // Surfaces that only show extra shapes (a thumb's lens) have nothing to fall back to.
@@ -2088,7 +2303,8 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       !positionedInline.has(element.style.position) &&
       getComputedStyle(element).position === "static";
     const priorIsolation = element.style.isolation;
-    const canvas = createSurfaceCanvas(element);
+    const canvas = createSurfaceCanvas(doc);
+    element.prepend(canvas);
     if (madeRelative) element.style.position = "relative";
     if (!priorIsolation) element.style.isolation = "isolate";
     element.setAttribute("data-lg-surface", "");
@@ -2196,7 +2412,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
         record.computedStyle = null;
         resizes?.unobserve(element);
         if (!error && !destroyed) client?.detach(id);
-        canvas.remove();
+        removeCanvases(record);
         if (!priorIsolation) element.style.isolation = "";
         if (madeRelative) element.style.position = "";
         for (const name of [
@@ -2286,9 +2502,15 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       tintCache: { raw: null, dynamic: false, rgba: null, tone: null, frame: -1 },
       reach: 0,
       reachY: 0,
+      glassReach: 0,
+      glassReachY: 0,
       bleed: [0, 0, 0, 0],
       placedBleed: [0, 0, 0, 0],
       room: null,
+      cast: null,
+      roomy: true,
+      watch: createRoomWatch(),
+      next: null,
       host: "child",
       offset: { left: 0, top: 0 },
       style: null,
@@ -2440,6 +2662,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     destroy() {
       if (destroyed) return;
       destroyed = true;
+      window.clearTimeout(roomTimer);
       cancelGeometryPoll();
       releaseDrawn();
       // Removing the current entry while iterating a Map is safe.
@@ -2455,7 +2678,6 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       activity.destroy();
       abort.abort();
       colorScheme.removeEventListener?.("change", onScheme);
-      boost?.remove();
       fresh?.remove();
       glide.destroy();
       animations.clear();

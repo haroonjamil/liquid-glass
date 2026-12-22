@@ -19,6 +19,13 @@ uniform bool uSegment;
 uniform float uLift;
 uniform float uOpacity;
 uniform float uPixel;
+// The shadow the bar casts, and its body, when that has a canvas of its own: alpha (0: it hasn't)
+uniform float uCast;
+uniform vec4 uShadow;
+uniform vec4 uCastBox;
+uniform vec4 uCastRadii;
+uniform vec4 uCastSplits;
+uniform float uCastSmoothing;
 out vec4 outColor;
 
 #include "corners.glsl"
@@ -85,6 +92,14 @@ void main() {
     }
     float edge = thumbHairline(p, n, -depth) * (1.0 - face) * uLift;
     base = mix(base, vec4(0.0, 0.0, 0.0, 1.0), edge);
+  }
+  // As in glass.frag: rays through the lens saw the shadow, but it is drawn on another canvas.
+  if (uCast > 0.0 && base.a < 1.0) {
+    vec2 unused;
+    Corner body = cornerOf(p - uShadow.xy, uCastBox, uCastRadii, uCastSplits, uCastSmoothing);
+    float d = cornerDistance(body, 0.0, unused) - uShadow.w;
+    float shade = uShadow.z > 0.0 ? 1.0 - gaussianEdge(d / uShadow.z) : coverage(d);
+    base.a = max(0.0, 1.0 - (1.0 - base.a) / max(1.0 - uCast * shade, 1e-3));
   }
   outColor = base * uOpacity;
 }

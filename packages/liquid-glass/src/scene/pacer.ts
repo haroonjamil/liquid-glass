@@ -3,30 +3,34 @@
  *
  * Everywhere but iOS it is plain requestAnimationFrame: one tick per display frame.
  *
- * On iOS (where `GestureEvent` exists) rAF is held to 60 Hz while the display runs at 120, and
- * the worker's placeholder canvases can present at 120 (`desynchronized`). So the loop runs on
- * MessageChannel + setTimeout instead, phase-locked to an empty rAF loop: rAF timestamps give
- * the display's vsync phase, and ticks are scheduled on a grid of two samples per 120 Hz frame
- * (every 4.17 ms) from 1 ms before it. The first sample of each frame draws and the second only
- * reads input. The worker holds each frame until a set time after vsync, so frames reach the
- * compositor at an even pace whatever they took to draw. Motion is computed for
- * the frame's place on the grid instead of the moment its timer fired, so frames an even 8.33 ms
- * apart on screen also hold positions an even 8.33 ms apart. At most two frames are in flight
- * (posted − presented), so the worker never queues stale frames. The boost that keeps ProMotion at
- * 120 Hz runs as long as the empty rAF loop does.
+ * On iOS (where `GestureEvent` exists) every other display frame at most is glass, 60 a second. A
+ * phone can draw it at 120, but not for long: once warm, or with a page of content that moves
+ * under the glass, frames start to miss their refresh, and glass that shows 40 to 100 times a
+ * second by turns looks worse than an even 60. An iPhone 15 Pro (iOS 27) holds 60.
+ *
+ * There the loop runs on MessageChannel + setTimeout, phase-locked to an empty rAF loop: rAF
+ * timestamps give the display's vsync phase, and ticks are scheduled on a grid of two samples per
+ * frame (every 8.33 ms) from 1 ms before it. The first sample of each frame draws and the second
+ * only reads input. The worker holds each frame until a set time after vsync, so frames reach the
+ * compositor at an even pace whatever they took to draw. Motion is computed for the frame's place
+ * on the grid instead of the moment its timer fired, so frames an even 16.7 ms apart on screen
+ * also hold positions an even 16.7 ms apart. At most two frames are in flight (posted − presented),
+ * so the worker never queues stale frames.
  *
  * With nothing moving for 400 ms the loop parks: no timers, no rAF. It wakes on any request,
- * and an IntersectionObserver tripwire wakes it as soon as the page scrolls. The boost is held
- * for another second after parking, so a quick follow-up gesture starts at 120 Hz.
+ * and an IntersectionObserver tripwire wakes it as soon as the page scrolls. The empty rAF loop is
+ * held for another second after parking, so a quick follow-up gesture knows the phase.
  */
 
 import { TelemetryCounter, frameGapMs } from "./telemetry";
 import type { Telemetry } from "./telemetry";
-import type { Boost } from "./ios/boost";
 import { createTripwire } from "./tripwire";
 
 export const loop = {
-  displayHz: 120,
+  /** The fastest the loop draws, and what it draws at on iOS. */
+  maxHz: 120,
+  iosHz: 60,
+  /** On iOS: how often input is read per frame drawn. */
   samplesPerFrame: 2,
   /**
    * When frames are drawn, ms after vsync, and how long after that the worker shows them, if they
@@ -39,21 +43,24 @@ export const loop = {
   showAfterMs: 3,
   /** Timers can fire a little early, and iOS rounds `performance.now()` to 1 ms. */
   slackMs: 1.5,
-  /** The boost keeps going this long after the loop parks. */
+  /** On iOS, the rAF loop that says where vsync is runs on this long after the loop parks. */
   holdMs: 1000,
   parkAfterMs: 400,
   framesInFlight: 2,
   /** Keep real time at 30 Hz and across missed frames. Bound long stalls
    * to the 100 ms window used by the substepped motion machines. */
-  stepCapFrames: 12,
+  stepCapMs: 100,
 } as const;
 
-/** 1000 / 120 − (1000 / 120 / 2) / 2 = 6.25 ms. */
-export const minFrameMs = 1000 / loop.displayHz - 1000 / loop.displayHz / loop.samplesPerFrame / 2;
+/** Draws at least three quarters of a frame apart are a frame apart, give or take a late timer. */
+const minGapMs = (hz: number) => (1000 / hz) * 0.75;
 
-const frameMs = 1000 / loop.displayHz;
+/** 6.25 ms. */
+export const minFrameMs = minGapMs(loop.maxHz);
 
-/** Time between samples on the iOS grid: 4.17 ms. */
+const frameMs = 1000 / loop.iosHz;
+
+/** Time between samples on the iOS grid: 8.33 ms. */
 const sampleMs = frameMs / loop.samplesPerFrame;
 
 /**
@@ -91,9 +98,8 @@ export function createFrameClock() {
 }
 
 export interface PacerOptions {
-  /** Use the phase-locked timer loop and the boost on iOS WebKit. */
+  /** Use the phase-locked timer loop, at `loop.iosHz`: on iOS WebKit. */
   readonly gesture: boolean;
-  readonly boost: Boost | null;
   readonly telemetry: Telemetry;
   /** Read inputs for this tick (controllers). Runs every tick, drawn or not. */
   sample(now: number): void;
@@ -116,14 +122,15 @@ export interface Pacer {
   wake(): void;
   /** Draw now, without waiting for the next frame: the first frame of a scene that just started. */
   drawNow(): void;
-  /** Keep the boost running regardless of motion (a finger is down). */
+  /** Keep the clock in step with the display regardless of motion (a finger is down). */
   pin(pinned: boolean): void;
   readonly running: boolean;
   destroy(): void;
 }
 
 export function createPacer(options: PacerOptions): Pacer {
-  const { gesture, boost, telemetry } = options;
+  const { gesture, telemetry } = options;
+  const minFrame = gesture ? minGapMs(loop.iosHz) : minFrameMs;
   const channel = gesture ? new MessageChannel() : null;
   let destroyed = false;
   let running = false;
@@ -142,12 +149,12 @@ export function createPacer(options: PacerOptions): Pacer {
   let lastPollAt = -Infinity;
   let wanted = false;
   let woken = false;
-  // The empty rAF loop on iOS, which says where vsync is. The boost runs along with it.
+  // The empty rAF loop on iOS, which says where vsync is.
   const vsync = { active: false, pinned: false, frame: 0, hold: 0 };
   const clock = createFrameClock();
 
   // ------------------------------------------------------------------------------------------
-  // Boost and vsync (iOS)
+  // Vsync (iOS)
   // ------------------------------------------------------------------------------------------
 
   const onVsync = (at: number) => {
@@ -158,7 +165,6 @@ export function createPacer(options: PacerOptions): Pacer {
   const stopVsync = () => {
     window.clearTimeout(vsync.hold);
     cancelAnimationFrame(vsync.frame);
-    boost?.rest();
     vsync.active = false;
   };
   const startVsync = () => {
@@ -166,7 +172,6 @@ export function createPacer(options: PacerOptions): Pacer {
     window.clearTimeout(vsync.hold);
     if (vsync.active) return;
     vsync.active = true;
-    boost?.start();
     vsync.frame = requestAnimationFrame(onVsync);
   };
   const holdVsync = () => {
@@ -194,21 +199,16 @@ export function createPacer(options: PacerOptions): Pacer {
     if (destroyed || !running) return;
     // On rAF, use the frame's own timestamp: callbacks can run a couple of ms late after other
     // work, and measured by the clock a late tick followed by an on-time one would look closer
-    // than 6.25 ms and skip a frame. The timestamps are a whole display frame apart, as are the
+    // than `minFrame` and skip a frame. The timestamps are a whole display frame apart, as are the
     // frame times of the iOS grid.
     const now = vsyncAt ?? (gesture ? clock.frameAt(performance.now()) : performance.now());
     options.sample(now);
     if (!immediate) {
-      if (wanted && now - lastDrawAt < minFrameMs && now - lastStepAt < minFrameMs) {
+      if (wanted && now - lastDrawAt < minFrame && now - lastStepAt < minFrame) {
         schedule();
         return;
       }
-      if (
-        !wanted &&
-        !woken &&
-        now - lastPollAt < minFrameMs &&
-        now - activeAt <= loop.parkAfterMs
-      ) {
+      if (!wanted && !woken && now - lastPollAt < minFrame && now - activeAt <= loop.parkAfterMs) {
         lastStepAt = Math.max(lastStepAt, now);
         schedule();
         return;
@@ -217,10 +217,10 @@ export function createPacer(options: PacerOptions): Pacer {
     woken = false;
     lastPollAt = now;
     const { draw: wants, awake } = options.wants(now);
-    const dt = Math.min(Math.max(0, now - lastStepAt) / 1000, loop.stepCapFrames / loop.displayHz);
+    const dt = Math.min(Math.max(0, now - lastStepAt), loop.stepCapMs) / 1000;
     if (
       wants &&
-      (immediate || now - lastDrawAt >= minFrameMs) &&
+      (immediate || now - lastDrawAt >= minFrame) &&
       options.inFlight() < loop.framesInFlight
     ) {
       lastStepAt = Math.max(lastStepAt, now);
@@ -233,7 +233,7 @@ export function createPacer(options: PacerOptions): Pacer {
           telemetry.tick(TelemetryCounter.gap, now - previous);
       }
       activeAt = now;
-    } else if (wants && now - lastStepAt >= minFrameMs) {
+    } else if (wants && now - lastStepAt >= minFrame) {
       // The worker is behind, or still compiling its first frame: motion keeps time, and the next
       // posted frame shows where it got to instead of motion freezing until the worker catches up.
       lastStepAt = now;

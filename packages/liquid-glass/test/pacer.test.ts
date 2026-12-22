@@ -36,7 +36,6 @@ test("iOS draws immediately after late messages without replaying missed slots",
   const draws: number[] = [];
   const pacer = createPacer({
     gesture: true,
-    boost: null,
     telemetry: createTelemetry({ enabled: false }),
     sample() {},
     wants: () => ({ draw: true, awake: true }),
@@ -55,13 +54,14 @@ test("iOS draws immediately after late messages without replaying missed slots",
     queue.shift()!();
   };
   deliver(0);
-  deliver(9);
-  deliver(9);
-  deliver(53);
-  // One frame per message however late it is, each at its own place on the 120 Hz grid.
-  const grid = draws.map((at) => (at - loop.afterVsyncMs) / (1000 / 120));
-  const due = (at: number) => Math.floor((at - loop.afterVsyncMs + loop.slackMs) / (1000 / 120));
-  expect(grid.map((frame) => Math.round(frame))).toEqual([0, 9, 18, 71].map(due));
+  deliver(18);
+  deliver(18);
+  deliver(106);
+  // One frame per message however late it is, each at its own place on the 60 Hz grid.
+  const grid = draws.map((at) => (at - loop.afterVsyncMs) / (1000 / loop.iosHz));
+  const due = (at: number) =>
+    Math.floor((at - loop.afterVsyncMs + loop.slackMs) / (1000 / loop.iosHz));
+  expect(grid.map((frame) => Math.round(frame))).toEqual([0, 18, 36, 142].map(due));
   for (const frame of grid) expect(frame).toBeCloseTo(Math.round(frame), 6);
   deliver(0);
   expect(queue).toHaveLength(0);
@@ -72,11 +72,10 @@ test("iOS draws immediately after late messages without replaying missed slots",
 
 test("timers that fire early, late or on a rounded clock all draw the frame that is due", () => {
   const clock = createFrameClock();
-  const frame = 1000 / 120;
+  const frame = 1000 / loop.iosHz;
   const vsync = 5.2;
   // rAF at 60 Hz, its timestamps rounded to 1 ms and now and then late.
-  for (let i = 0; i < 40; i += 1)
-    clock.see(Math.round(vsync + i * 2 * frame + (i % 7 === 0 ? 1 : 0)));
+  for (let i = 0; i < 40; i += 1) clock.see(Math.round(vsync + i * frame + (i % 7 === 0 ? 1 : 0)));
   const due = vsync + 100 * frame + loop.afterVsyncMs;
   const at = clock.frameAt(due);
   expect(Math.abs(at - due)).toBeLessThan(0.6);
@@ -122,7 +121,6 @@ test("motion keeps time while the worker is behind, and the owed frame draws onc
   let stepped = 0;
   const pacer = createPacer({
     gesture: false,
-    boost: null,
     telemetry: createTelemetry({ enabled: false }),
     sample() {},
     wants: () => ({ draw: owed, awake: owed }),
@@ -156,7 +154,6 @@ test("drawNow posts immediately even within minFrameMs of the previous draw", ()
   let owed = true;
   const pacer = createPacer({
     gesture: false,
-    boost: null,
     telemetry: createTelemetry({ enabled: false }),
     sample() {},
     wants: () => ({ draw: owed, awake: owed }),
@@ -185,7 +182,6 @@ test("high-Hz display skips sub-minFrameMs wants() polls while active", () => {
   let drawn = 0;
   const pacer = createPacer({
     gesture: false,
-    boost: null,
     telemetry: createTelemetry({ enabled: false }),
     sample() {
       samples++;
@@ -221,7 +217,6 @@ test("high-Hz display skips sub-minFrameMs idle wants() polls, wakes immediately
   let parked = 0;
   const pacer = createPacer({
     gesture: false,
-    boost: null,
     telemetry: createTelemetry({ enabled: false }),
     sample() {},
     wants() {
@@ -272,7 +267,6 @@ test("30 Hz and missed frames advance by elapsed time without integrating a long
     let elapsed = 0;
     const pacer = createPacer({
       gesture: false,
-      boost: null,
       telemetry: createTelemetry({ enabled: false }),
       sample() {},
       wants: () => ({ draw: true, awake: true }),

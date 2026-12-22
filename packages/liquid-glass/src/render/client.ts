@@ -109,7 +109,10 @@ export function warmRenderWorker(): void {
 }
 
 export interface RenderClient {
-  attach(surface: number, canvas: HTMLCanvasElement): void;
+  /** `as`: see the `attach` message. */
+  attach(surface: number, canvas: HTMLCanvasElement, as?: "cast" | "next"): void;
+  /** The canvas last attached as "next" is on screen in place of the one before it. */
+  swapped(surface: number): void;
   detach(surface: number): void;
   display(patch: DisplayListPatch, transfer: Transferable[]): void;
   frame(frame: Omit<FrameUpdate, "type">): void;
@@ -274,7 +277,7 @@ export function createRenderClient(options: {
   }
 
   return {
-    attach(surface, canvas) {
+    attach(surface, canvas, as) {
       if (!worker || failed) return;
       let offscreen: OffscreenCanvas;
       try {
@@ -283,7 +286,10 @@ export function createRenderClient(options: {
         fail(error instanceof Error ? error.message : String(error));
         return;
       }
-      post({ type: "attach", surface, canvas: offscreen }, [offscreen]);
+      post({ type: "attach", surface, canvas: offscreen, ...(as && { as }) }, [offscreen]);
+    },
+    swapped(surface) {
+      post({ type: "swapped", surface });
     },
     detach(surface) {
       post({ type: "detach", surface });

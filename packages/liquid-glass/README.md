@@ -1,8 +1,8 @@
 # @moerat/liquid-glass
 
 Liquid Glass for the web: refraction, frost, rim light and springy motion, drawn by one WebGL2
-renderer in a worker. It runs in Chromium, Electron, WebKit and Gecko and targets up to
-120 Hz on ProMotion devices in iOS Safari.
+renderer in a worker. It runs in Chromium, Electron, WebKit and Gecko at up to 120 Hz, and at an
+even 60 Hz in iOS Safari.
 
 The browser never composites the glass: no `backdrop-filter`, no SVG filters. The page captures
 its own DOM into a display list, the worker repaints it on the GPU and draws every glass surface
@@ -365,19 +365,22 @@ Chromium of the same age. It needs WebGL2 in workers, `OffscreenCanvas` and
 `transferControlToOffscreen()`. Where those are missing, or the GPU context fails, surfaces fall
 back to a translucent CSS background (`data-lg-fallback`) and `scene.error` says why.
 
-### High refresh rates on iOS
+### Even motion on iOS
 
 On iPhones and iPads with WebKit gesture support, the scene uses the techniques described
 in [Rida F'kih's Safari article](https://rida.dev/blog/bypassing-ios-safari-60-fps-limit).
-Safari can limit page paints to 60 Hz even on a 120 Hz display.
+The article uses them to reach 120 Hz; the scene uses them to never miss a frame at 60. An iPhone
+can draw glass at 120 Hz for a moment, but not while a page scrolls under it, and frames that
+come at 40 to 120 Hz by turns look worse than an even 60.
 
 - **Rendering.** A MessageChannel and timer loop follows the phase of `requestAnimationFrame`.
   The worker draws into transferred OffscreenCanvas placeholders that can present between page
   paints. It draws each frame at once and shows it at a set point of the refresh cycle, so every
   frame stays on screen equally long. Switch and slider lenses travel inside a stationary canvas.
-  A one-pixel CSS animation has ProMotion refresh at 120 Hz during motion and stops after the
-  scene rests. The article adds a hidden scroll, which the scene leaves out: it isn't needed for
-  the rate and makes frames reach the screen unevenly.
+  The article's tricks to keep the display at 120 Hz are left out: they don't help here.
+- **Canvases.** What a frame costs a phone goes by the size of its canvases, empty or not. So a
+  wide shadow lies on a small canvas of its own under the glass, and the glass's canvas has room
+  for a press and no more. A control that is pulled further gets a roomier one for as long.
 - **Touch.** Tabs, segments, switches, sliders, page controls and the color wheel use native
   scroll positions sampled twice per target frame. Pressable buttons also listen for passive
   touch moves so normal clicks and page scrolling still work. Mouse and pen keep pointer events.

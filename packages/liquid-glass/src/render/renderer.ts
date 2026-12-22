@@ -1,3 +1,4 @@
+import { lensReach } from "../core/backdrop";
 import type {
   BackdropReading,
   BoxShadow,
@@ -116,6 +117,11 @@ const HIDDEN_ALONE_MS = 50;
  * than they are get one of their own size (see `handOver`).
  */
 const SETTLE_MS = 300;
+/**
+ * Up to this many device px in all, each of a frame's handovers gets a canvas of its own size,
+ * which costs an iPhone 15 Pro 2 ms each. Past it, as in a panel that opens, they share one.
+ */
+const EXACT_AREA = 1_200_000;
 /** As many handovers in one frame are worth resizing the GL canvas for (see `tighten`). */
 const TIGHTEN_FROM = 3;
 /** The blur hides glass under it that moved less than this many sigma. */
@@ -135,7 +141,8 @@ export interface Timings {
   held: number;
 }
 
-interface Slot {
+/** A canvas on the page that this worker draws. */
+interface Placeholder {
   readonly canvas: OffscreenCanvas;
   /** What presents it, picked when it is first drawn: glass is copied into `context`, or ... */
   context: OffscreenCanvasRenderingContext2D | null;
@@ -143,6 +150,21 @@ interface Slot {
   direct: ImageBitmapRenderingContext | null;
   /** Whether it shows a picture larger than itself (see `handOver`). */
   stretched: boolean;
+  /** Last `globalCompositeOperation` written to `context`, reset when the canvas resizes. */
+  compositeOp: "copy" | "source-over";
+}
+
+/** The canvas a surface's shadow is drawn on, and what it shows (NaN: nothing). */
+interface Cast extends Placeholder {
+  lo: number;
+  hi: number;
+}
+
+interface Slot extends Placeholder {
+  /** The canvas for its shadow, for a surface with one (see `SurfaceFrame.cast`). */
+  cast: Cast | null;
+  /** The canvas this one replaces, still on screen (see `SurfaceFrame.was`). */
+  old: Placeholder | null;
   /** Hash of the inputs of what the placeholder shows (NaN: nothing); equal inputs skip drawing. */
   signatureLo: number;
   signatureHi: number;
@@ -159,8 +181,6 @@ interface Slot {
   labelSignature: string;
   /** What the placeholder shows, in parts, so a frame redraws only the part that changed. */
   shown: Shown | null;
-  /** Last `globalCompositeOperation` written to `context`, reset when the canvas resizes. */
-  compositeOp: "copy" | "source-over";
 }
 
 /**
@@ -181,7 +201,7 @@ interface Shown {
 
 /** A region of the GL canvas (x, y, size) to copy into a placeholder at (dx, dy). */
 interface Copy {
-  readonly slot: Slot;
+  readonly slot: Placeholder;
   readonly x: number;
   readonly y: number;
   readonly width: number;
@@ -204,6 +224,8 @@ interface Job {
   readonly plan: Plan;
   /** Drawn over the whole GL canvas, whatever its size, instead of px for px at (x, y). */
   readonly fill: boolean;
+  /** Drawn a second time this frame, for the canvas that is being replaced. */
+  readonly again?: boolean;
   readonly x: number;
   readonly y: number;
   readonly region: Box;
@@ -266,8 +288,10 @@ interface Plan {
   readonly reach: Box;
   /** Screen CSS px the surface's canvas covers. */
   readonly footprint: Box;
+  /** The same with the canvas of its shadow, where it has one. */
+  readonly shows: Box;
   /**
-   * The part of `footprint` that glass over this one can see it in: its shapes with what they
+   * The part of `shows` that glass over this one can see it in: its shapes with what they
    * cast, and what lies on it. A canvas also has room for what may come (a press that stretches a
    * button, the deepest shadow it can take), often many times what it shows. Counting that as
    * drawn would stack glass that is nowhere near it on top of it, with a backdrop of its own.
@@ -362,6 +386,8 @@ export class Renderer {
   private recentNext = 0;
   /** When a frame last drew anything. */
   private drewAt = -Infinity;
+  /** Whether this motion's handovers share one canvas size (see `EXACT_AREA`). */
+  private sharing = false;
   private readonly maxTexture: number;
   private readonly maxCanvas: number;
   /** Scratch reused by every frame (one frame renders at a time). */
@@ -437,13 +463,19 @@ export class Renderer {
     return this.gpu?.glass.parallel ?? false;
   }
 
-  attach(id: number, canvas: OffscreenCanvas): void {
-    this.detach(id);
+  attach(id: number, canvas: OffscreenCanvas, as?: "cast" | "next"): void {
+    const has = this.slots.get(id);
+    if (as === "cast") {
+      if (has) has.cast = { ...placeholderOf(canvas), lo: NaN, hi: NaN };
+      return;
+    }
+    const next = as === "next" && has !== undefined;
+    if (!next) this.detach(id);
     const slot: Slot = {
-      canvas,
-      context: null,
-      direct: null,
-      stretched: false,
+      ...placeholderOf(canvas),
+      cast: next ? has.cast : null,
+      // Of a canvas replaced before it was ever on screen, the one it was to replace still is.
+      old: next ? (has.old ?? has) : null,
       signatureLo: NaN,
       signatureHi: NaN,
       stillLo: NaN,
@@ -452,14 +484,19 @@ export class Renderer {
       seenFrame: NaN,
       seenAt: -Infinity,
       under: new Map(),
-      labels: null,
-      labelSignature: "",
+      labels: next ? has.labels : null,
+      labelSignature: next ? has.labelSignature : "",
       shown: null,
-      compositeOp: "source-over",
     };
     // A canvas keeps the kind of context it first gets: on iOS that waits for its size.
     if (!this.desynchronized) this.open(slot, 0);
     this.slots.set(id, slot);
+  }
+
+  /** The canvas last attached to `id` is on screen: forget the one it replaces. */
+  swapped(id: number): void {
+    const slot = this.slots.get(id);
+    if (slot) slot.old = null;
   }
 
   /**
@@ -471,7 +508,7 @@ export class Renderer {
    * createImageBitmap is slower everywhere; drawing the GL canvas itself into each placeholder
    * resolves it once per surface. On iOS large ones are worth the resize (see `DIRECT_AREA`).
    */
-  private open(slot: Slot, area: number): void {
+  private open(slot: Placeholder, area: number): void {
     if (slot.context || slot.direct) return;
     const { canvas } = slot;
     const direct = () => (slot.direct = canvas.getContext("bitmaprenderer", { alpha: true }));
@@ -686,7 +723,7 @@ export class Renderer {
       if (!slot) continue;
       const facts = this.factsFor(surface);
       const plan = planSurface(surface, facts, this.list.ownerSpan(surface.id), view, dpr);
-      if (isEmpty(plan.footprint) && isEmpty(plan.paint)) continue;
+      if (isEmpty(plan.shows) && isEmpty(plan.paint)) continue;
       planned.add(surface.id);
       // What was never drawn is drawn at once: it may show any moment.
       if (isHidden(plan) && !Number.isNaN(slot.signatureLo)) {
@@ -917,6 +954,7 @@ export class Renderer {
         packed.push(plan);
       }
     }
+    this.drawCasts(gpu, plans, viewport);
     timings.surfaces = drawn.length;
     if (frame.trace) timings.redrawn = drawn.map((plan) => plan.surface.id);
     // Nothing on screen changed: no GL work, no snapshot of the GL canvas, no placeholder commits.
@@ -957,7 +995,9 @@ export class Renderer {
       }
       wanted[index] = region;
     }
-    if (!settling) this.fit(drawn, now - this.drewAt < SETTLE_MS);
+    const moving = now - this.drewAt < SETTLE_MS;
+    if (!moving) this.sharing = false;
+    if (!settling) this.fit(drawn, moving);
     // Glass nobody sees takes its turn at rest too: that is no reason to keep the others waiting.
     if (!drawn.every(isHidden)) this.drewAt = now;
     // Let drivers compile the visible variants together, overlapping backdrop preparation.
@@ -1002,7 +1042,7 @@ export class Renderer {
     // by surface (frost, canvas, measure, frost, canvas, measure) paid for the canvas each time.
     const jobs = this.jobs;
     jobs.length = 0;
-    const alone: { readonly job: Job; readonly slot: Slot }[] = [];
+    const alone: { readonly job: Job; readonly slot: Placeholder }[] = [];
     this.textureOrder.clear();
 
     // Levels above the highest dirty surface are not needed this frame.
@@ -1081,6 +1121,14 @@ export class Renderer {
           for (const lower of plans)
             if (isUnder(lower, plan)) slot.under.set(lower.surface.id, shapesFrom(plan, lower));
         }
+        if (slot.old && plan.surface.was) {
+          const twin = withBleed(plan, plan.surface.was);
+          const all: Box = [0, 0, twin.width, twin.height];
+          alone.push({
+            job: { ...job, plan: twin, fill: true, again: true, x: 0, y: 0, region: all },
+            slot: slot.old,
+          });
+        }
         if (direct) alone.push({ job, slot });
         else {
           jobs.push(job);
@@ -1111,8 +1159,11 @@ export class Renderer {
     alone.sort((a, b) => area(b) - area(a));
     // Resizing the canvas waits for what was just drawn into it, so the least goes first.
     if (settling) alone.reverse();
+    // Not on some frames of a motion and then on others: each change of size costs both ways.
+    this.sharing ||= alone.reduce((sum, each) => sum + area(each), 0) > EXACT_AREA;
+    const exact = settling || !this.sharing;
     alone.forEach(({ job, slot }, index) => {
-      if (settling) this.resize(job.plan.width, job.plan.height);
+      if (exact) this.resize(job.plan.width, job.plan.height);
       else this.tighten(alone.slice(index).map((next) => next.job.plan));
       timings.copy += this.handOver(gpu, job, slot, viewport);
     });
@@ -1300,6 +1351,7 @@ export class Renderer {
     // they use only its kind, appearance and shadow; the rest (frost, tone, dim, which adapting
     // changes) shows inside the shapes, like the backdrop.
     hash.pair(material.wholeLo, material.wholeHi);
+    hash.flag(surface.cast !== undefined);
     hash.flag(surface.labelsInGlass);
     if (surface.labelsInGlass) {
       hash.exact(this.list.ownerVersion(surface.id));
@@ -1646,7 +1698,8 @@ export class Renderer {
     sorted.sort(byDrawState);
     for (const job of sorted) this.drawPlaceholder(gpu, job, viewport);
     sorted.length = 0;
-    for (const { plan, backdrop } of jobs) this.measure(gpu, plan, backdrop, viewport);
+    for (const { plan, backdrop, again } of jobs)
+      if (!again) this.measure(gpu, plan, backdrop, viewport);
   }
 
   private measure(
@@ -1754,7 +1807,97 @@ export class Renderer {
       labels,
       blend: false,
       opacity: 1,
+      cast: surface.cast !== undefined,
     });
+  }
+
+  /**
+   * Draw the shadows that have a canvas of their own (see `SurfaceFrame.cast`) and look different
+   * from what is on it, which is only while the glass itself moves or changes shape. CSS scales
+   * the picture up to the canvas's box: a pixel is a quarter of the shadow's sigma, too small to
+   * tell from the shadow itself (a tenth of a step of the 8 bits a pixel holds).
+   */
+  private drawCasts(
+    gpu: Gpu,
+    plans: readonly Plan[],
+    viewport: { readonly width: number; readonly height: number },
+  ): void {
+    const due: { cast: Cast; plan: Plan; width: number; height: number }[] = [];
+    for (const plan of plans) {
+      const { cast: bleed, size, material } = plan.surface;
+      const cast = this.slots.get(plan.surface.id)?.cast;
+      if (!cast || !bleed) continue;
+      const { shadow } = material;
+      const { bodyEnd } = plan.set;
+      hash.begin();
+      hash.numbers(bleed);
+      hash.exact(size.width);
+      hash.exact(size.height);
+      hash.exact(plan.dpr);
+      hash.exact(bodyEnd);
+      for (let i = 0; i < bodyEnd * 2; i += 1) hash.exact(plan.facts.shapes.hashes[i]!);
+      hash.flag(shadow !== null);
+      if (shadow) {
+        hash.exact(shadow.x);
+        hash.exact(shadow.y);
+        hash.exact(shadow.blur);
+        hash.exact(shadow.spread);
+        hash.exact(shadow.color[3]);
+      }
+      hash.finish();
+      if (cast.lo === hash.lo && cast.hi === hash.hi) continue;
+      cast.lo = hash.lo;
+      cast.hi = hash.hi;
+      const px = Math.max(1 / plan.dpr, (shadow?.blur ?? 0) / 2 / 4);
+      const [top, right, bottom, left] = bleed;
+      const width = Math.max(1, Math.ceil((size.width + left + right) / px));
+      const height = Math.max(1, Math.ceil((size.height + top + bottom) / px));
+      due.push({ cast, plan, width, height });
+    }
+    if (!due.length) return;
+    const gl = this.gl;
+    // They are small: side by side they fit any canvas there already is, or nearly.
+    const across = due.reduce((sum, { width }) => sum + width, 0);
+    const down = due.reduce((most, { height }) => Math.max(most, height), 0);
+    if (across > this.canvas.width || down > this.canvas.height)
+      this.resize(Math.max(across, this.canvas.width), Math.max(down, this.canvas.height));
+    const state = drawState(gl);
+    state.framebuffer(null);
+    state.viewport(0, 0, this.canvas.width, this.canvas.height);
+    state.unclip();
+    state.clear(0, 0, 0, 0);
+    const copies: Copy[] = [];
+    let x = 0;
+    for (const { cast, plan, width, height } of due) {
+      this.open(cast, 0);
+      const { surface, set } = plan;
+      const [top, right, bottom, left] = surface.cast!;
+      const sx = (surface.size.width + left + right) / width;
+      const sy = (surface.size.height + top + bottom) / height;
+      const canvasHeight = this.canvas.height;
+      if (surface.material.shadow && set.bodyEnd)
+        gpu.glass.drawCast({
+          surface,
+          set: { ...set, shapes: set.shapes.slice(0, set.bodyEnd), lensEnd: set.bodyEnd },
+          framebuffer: null,
+          targetWidth: this.canvas.width,
+          targetHeight: canvasHeight,
+          scissor: [x, canvasHeight - height, x + width, canvasHeight],
+          fragToLocal: [sx, -sy, -x * sx - left, canvasHeight * sy - top],
+          pixel: Math.max(sx, sy),
+          backdrop: gpu.glass.empty,
+          viewport,
+          frost: null,
+          labels: null,
+          blend: false,
+          opacity: 1,
+        });
+      const at = { x, y: 0, width, height, dx: 0, dy: 0 };
+      copies.push({ slot: cast, ...at, canvasWidth: width, canvasHeight: height });
+      x += width;
+    }
+    state.unclip();
+    this.take(copies);
   }
 
   /**
@@ -1805,7 +1948,13 @@ export class Renderer {
     let widest = 0;
     let highest = 0;
     for (const plan of drawn) {
-      if (!this.slots.get(plan.surface.id)?.direct) continue;
+      const slot = this.slots.get(plan.surface.id);
+      if (slot?.old && plan.surface.was) {
+        const { width: w, height: h } = withBleed(plan, plan.surface.was);
+        widest = Math.max(widest, w);
+        highest = Math.max(highest, h);
+      }
+      if (!slot?.direct) continue;
       widest = Math.max(widest, plan.width);
       highest = Math.max(highest, plan.height);
     }
@@ -1837,7 +1986,7 @@ export class Renderer {
   private handOver(
     gpu: Gpu,
     job: Job,
-    slot: Slot,
+    slot: Placeholder,
     viewport: { readonly width: number; readonly height: number },
   ): number {
     const { width, height } = this.canvas;
@@ -1998,18 +2147,16 @@ function planSurface(
   const paint = sigma > 0 ? intersect(expand(read, frostReach), view) : read;
   const reach = sigma > 0 ? expand(reads, frostReach) : reads;
   const [top, right, bottom, left] = surface.bleed;
-  const footprint = intersect(
-    toScreen(surface, scale, [
-      -left,
-      -top,
-      surface.size.width + right,
-      surface.size.height + bottom,
-    ]),
-    view,
-  );
-  const limit = 8192;
+  const around = ([t, r, b, l]: SurfaceFrame["bleed"]) =>
+    intersect(
+      toScreen(surface, scale, [-l, -t, surface.size.width + r, surface.size.height + b]),
+      view,
+    );
+  const footprint = around(surface.bleed);
+  const shows = surface.cast ? union(footprint, around(surface.cast)) : footprint;
   return {
-    ink: span ? intersect(toScreen(surface, scale, union(facts.draw, span)), footprint) : footprint,
+    ink: span ? intersect(toScreen(surface, scale, union(facts.draw, span)), shows) : shows,
+    shows,
     surface,
     facts,
     set: facts.shapes.set,
@@ -2020,8 +2167,8 @@ function planSurface(
     footprint,
     sigma,
     gamma,
-    width: Math.min(limit, Math.max(1, Math.ceil((surface.size.width + left + right) * dpr))),
-    height: Math.min(limit, Math.max(1, Math.ceil((surface.size.height + top + bottom) * dpr))),
+    width: placeholderSize(surface.size.width + left + right, dpr),
+    height: placeholderSize(surface.size.height + top + bottom, dpr),
     dpr,
     level: 0,
     selfLo: 0,
@@ -2174,6 +2321,30 @@ function shapeFacts(surface: SurfaceFrame): ShapeFacts {
   };
 }
 
+const placeholderOf = (canvas: OffscreenCanvas): Placeholder => ({
+  canvas,
+  context: null,
+  direct: null,
+  stretched: false,
+  compositeOp: "source-over",
+});
+
+/** Device px along one side of a placeholder `length` CSS px long. */
+const placeholderSize = (length: number, dpr: number): number =>
+  Math.min(8192, Math.max(1, Math.ceil(length * dpr)));
+
+/** `plan` for a canvas with another margin around the surface. */
+function withBleed(plan: Plan, bleed: SurfaceFrame["bleed"]): Plan {
+  const { size } = plan.surface;
+  const [top, right, bottom, left] = bleed;
+  return {
+    ...plan,
+    surface: { ...plan.surface, bleed },
+    width: placeholderSize(size.width + left + right, plan.dpr),
+    height: placeholderSize(size.height + top + bottom, plan.dpr),
+  };
+}
+
 /** The placeholder shows nothing known: its next draw is whole. */
 function forget(slot: Slot): void {
   slot.signatureLo = NaN;
@@ -2181,16 +2352,11 @@ function forget(slot: Slot): void {
   slot.stillLo = NaN;
   slot.stillHi = NaN;
   slot.shown = null;
+  if (slot.cast) slot.cast.lo = slot.cast.hi = NaN;
 }
 
 function rectBox(rect: { x: number; y: number; width: number; height: number }): Box {
   return fromRect(rect.x, rect.y, rect.width, rect.height);
-}
-
-/** Three sigma plus the vertical drop in lensAt, scaled to the lens height. */
-function lensReach(shape: Shape): number {
-  const fit = Math.min(1.5, Math.max(0.25, Math.min(shape.rect.width, shape.rect.height) / 84));
-  return (shape.role === "slider" || shape.role === "thumb" ? 46 : 33) * fit;
 }
 
 /**
@@ -2435,6 +2601,10 @@ function hashLook(
   h.pair(materialLo, materialHi);
   h.json(surface.opacity);
   h.numbers(surface.bleed);
+  for (const bleed of [surface.cast, surface.was]) {
+    h.flag(bleed !== undefined);
+    if (bleed) h.numbers(bleed);
+  }
   h.flag(surface.labelsInGlass);
 }
 

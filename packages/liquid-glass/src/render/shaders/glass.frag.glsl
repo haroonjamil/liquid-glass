@@ -103,6 +103,9 @@ uniform vec2 uLight;
 uniform vec4 uTint;
 // x, y, sigma, spread
 uniform vec4 uShadow;
+// 1: the shadow has a canvas of its own under this one (see `SurfaceFrame.cast`). The glass is drawn
+// without it, and the shadow without the glass.
+uniform float uCast;
 uniform float uOpacity;
 
 struct Field {
@@ -215,13 +218,6 @@ float groupDistance(int from, int to, vec2 p) {
   return a;
 }
 #endif
-
-float gaussianEdge(float x) {
-  float a = abs(x) * 0.70710678;
-  float t = 1.0 + a * (0.278393 + a * (0.230389 + a * (0.000972 + a * 0.078108)));
-  float e = 1.0 - 1.0 / (t * t * t * t);
-  return 0.5 * (1.0 + sign(x) * e);
-}
 
 #include "lighting.glsl"
 
@@ -461,6 +457,11 @@ float shadowAt(vec2 p) {
   float castDistance = groupDistance(0, uBodyEnd, p - uShadow.xy) - uShadow.w;
 #endif
   return uShadow.z > 0.0 ? 1.0 - gaussianEdge(castDistance / uShadow.z) : coverage(castDistance);
+}
+
+// The alpha of the shadow as it lies under the glass, were it whole.
+float castAt(vec2 p) {
+  return uParams.z > 0.0 ? uParams.z * shadowAt(p) * uShape[0].z : 0.0;
 }
 
 // Deep, opaque interiors have no pull, lighting, hairline or shadow. Labels
@@ -888,6 +889,7 @@ void main() {
   // rounding on Metal, enough to flip an alpha byte at fractional scales.
   bool outside = any(greaterThan(abs(p - uBox[0].xy), uBox[0].zw));
   float dark = outside && uParams.z > 0.0 ? uParams.z * shadowAt(p) : 0.0;
+  if (uCast > 0.5) dark = castAt(p);
   vec4 color = vec4(0.0, 0.0, 0.0, dark);
 #elif defined(GLASS_COMPACT_BAR)
   // Keep a single ground evaluation and label read, even at the tab bevel.
@@ -940,6 +942,12 @@ void main() {
   vec4 color = composeWithLens(p);
 #else
   vec4 color = groundAt(p, true, 0.0, 0.0);
+#endif
+#if !defined(GLASS_SHADOW) && !defined(GLASS_SLIDER) && !defined(GLASS_SWITCH)
+  // The shadow only fills what the face and the outline leave open, as if it lay behind them.
+  // So it can be taken out of the whole again, also after a lens has refracted it.
+  if (uCast > 0.5 && color.a < 1.0)
+    color.a = max(0.0, 1.0 - (1.0 - color.a) / max(1.0 - castAt(p), 1e-3));
 #endif
   outColor = color * uOpacity;
 }

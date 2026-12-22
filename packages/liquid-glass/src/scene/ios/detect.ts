@@ -1,8 +1,8 @@
 /**
- * The only feature detection in the library, and only for the iOS 120 Hz techniques.
+ * The only feature detection in the library, and only for how motion is paced and drawn on iOS.
  *
  * Desktop WebKit can expose GestureEvent for trackpad gestures. Only run the timer,
- * scroll boost and controllers on Apple touch devices, including desktop-mode iPads.
+ * and controllers on Apple touch devices, including desktop-mode iPads.
  */
 
 export const supportsIOSPacing = (): boolean =>

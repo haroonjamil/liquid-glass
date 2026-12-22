@@ -112,9 +112,9 @@ export function opacityProduct(
   return product;
 }
 
-/** The placeholder canvas a surface is drawn into: first child, behind the surface's content. */
-export function createSurfaceCanvas(element: HTMLElement): HTMLCanvasElement {
-  const canvas = element.ownerDocument.createElement("canvas");
+/** The placeholder canvas a surface is drawn into, not in the page yet. */
+export function createSurfaceCanvas(doc: Document): HTMLCanvasElement {
+  const canvas = doc.createElement("canvas");
   // Avoid a default 300×150 box before placement. The first worker copy resizes
   // this placeholder, which lets the page tell when that copy has reached it.
   canvas.width = canvas.height = 1;
@@ -122,7 +122,6 @@ export function createSurfaceCanvas(element: HTMLElement): HTMLCanvasElement {
   canvas.setAttribute("aria-hidden", "true");
   canvas.setAttribute("data-lg-ignore", "");
   canvas.tabIndex = -1;
-  element.prepend(canvas);
   return canvas;
 }
 
