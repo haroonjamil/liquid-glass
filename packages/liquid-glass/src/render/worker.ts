@@ -80,6 +80,8 @@ const reported = new Set<string>();
 const counters = new Map<string, { count: number; ms: number }>();
 let telemetryTimer: ReturnType<typeof setTimeout> | undefined;
 
+/** How often to look whether the GPU has finished the last frame, while one waits for it. */
+const BACKLOG_POLL_MS = 1;
 /** How often to look for finished backdrop readbacks while any are pending. */
 const READBACK_POLL_MS = 4;
 /** A reading is sent again only once it moves this much (0..1), so a still page stays quiet. */
@@ -266,9 +268,18 @@ function schedule(): void {
 }
 
 function draw(): void {
+  if (!latest) return;
+  if (renderer && !renderer.lost && renderer.unfinished > 0) {
+    // The GPU is behind: this frame waits for it, and gives way to any newer one meanwhile. One
+    // frame at a time costs hardly any throughput and is what keeps glass with the finger.
+    timer = setTimeout(() => {
+      timer = undefined;
+      draw();
+    }, BACKLOG_POLL_MS);
+    return;
+  }
   const frame = latest;
   latest = null;
-  if (!frame) return;
   const started = performance.now();
   lastDraw = started;
   let timings: Timings | null = null;

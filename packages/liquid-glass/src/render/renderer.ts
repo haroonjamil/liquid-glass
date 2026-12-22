@@ -10,6 +10,7 @@ import type {
   SurfaceFrame,
 } from "../protocol";
 import { Atlas } from "./atlas";
+import { Backlog } from "./backlog";
 import { DisplayList, surfaceScale } from "./display-list";
 import { FrostCache, frostReach, type Frost } from "./frost";
 import {
@@ -248,6 +249,7 @@ interface Gpu {
   readonly frost: FrostCache;
   readonly glass: GlassPass;
   readonly meter: BackdropMeter;
+  readonly backlog: Backlog;
 }
 
 /** The programs a renderer starts with, linking (see `Renderer.start`). */
@@ -477,6 +479,11 @@ export class Renderer {
     const gpu = this.gpu;
     if (!gpu || this.gl.isContextLost()) return [];
     return gpu.meter.collect();
+  }
+
+  /** Frames drawn that the GPU has not finished (see `Backlog`). Never waits. */
+  get unfinished(): number {
+    return this.gpu?.backlog.count(performance.now()) ?? 0;
   }
 
   get lost(): boolean {
@@ -876,6 +883,7 @@ export class Renderer {
     timings.copy += this.copy(copies);
     gpu.meter.flush();
     gl.disable(gl.SCISSOR_TEST);
+    gpu.backlog.add(performance.now());
     this.sweep(gpu);
     return timings;
   }
@@ -908,6 +916,7 @@ export class Renderer {
       this.gpu.painter.reset();
       this.gpu.frost.reset();
       this.gpu.meter.reset();
+      this.gpu.backlog.clear();
     }
   }
 
@@ -918,6 +927,7 @@ export class Renderer {
       this.gpu.frost.dispose();
       this.gpu.glass.dispose();
       this.gpu.meter.dispose();
+      this.gpu.backlog.clear();
     }
     if (this.starting) {
       const { item, frost, glass, measure } = this.starting;
@@ -1640,7 +1650,7 @@ function finishGpu(gl: GL, starting: Starting): Gpu {
     frostCache = new FrostCache(gl, frost);
     glassPass = new GlassPass(gl, glass);
     const meter = new BackdropMeter(gl, measure);
-    return { painter, frost: frostCache, glass: glassPass, meter };
+    return { painter, frost: frostCache, glass: glassPass, meter, backlog: new Backlog(gl) };
   } catch (error) {
     if (painter) painter.dispose();
     else abortProgram(gl, item);
