@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { GlassButton, useActionPress } from "./button";
 import type { GlassButtonProps } from "./button";
 import { chain, useControllable, useMergedRef } from "./hooks";
-import { GlassMenu, GlassMenuSeparator, MenuPopup, useMenu } from "./menu";
+import { GlassMenu, GlassMenuSeparator, MenuPopup, useMenu, useMenuFaceHost } from "./menu";
 import type { GlassMenuPopupProps } from "./menu";
 
 /**
@@ -166,6 +166,7 @@ export function GlassSelectTrigger({
   ...props
 }: GlassSelectTriggerProps) {
   const menu = useMenu("GlassSelectTrigger");
+  const faceHost = useMenuFaceHost();
   const select = useSelect("GlassSelectTrigger");
   const mergedRef = useMergedRef<HTMLButtonElement>(
     menu.trigger as React.RefObject<HTMLButtonElement | null>,
@@ -217,7 +218,7 @@ export function GlassSelectTrigger({
       data-invalid={isInvalid ? "" : undefined}
       data-disabled={isDisabled ? "" : undefined}
       data-lg-menu-open={menu.open ? "" : undefined}
-      data-lg-face-proxied={menu.faceHost ? "" : undefined}
+      data-lg-face-proxied={faceHost ? "" : undefined}
       data-placeholder={empty ? "" : undefined}
       onClick={chain((event: MouseEvent<HTMLButtonElement>) => {
         if (isDisabled || event.defaultPrevented) return;
@@ -233,7 +234,7 @@ export function GlassSelectTrigger({
       }, onKeyDown)}
     >
       {face}
-      {menu.faceHost && createPortal(face, menu.faceHost)}
+      {faceHost && createPortal(face, faceHost)}
     </GlassButton>
   );
 }

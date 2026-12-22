@@ -94,12 +94,14 @@ interface MenuContext {
    */
   readonly point: Point | null;
   readonly focusOnOpen: React.RefObject<FocusOnOpen | null>;
-  /** Proxy element inside the open/closing popup where the trigger's face animates above the glass canvas. */
-  readonly faceHost: HTMLDivElement | null;
+  /** Register the proxy element inside the open/closing popup where the trigger's face animates. */
   readonly setFaceHost: (node: HTMLDivElement | null) => void;
 }
 
 const Context = createContext<MenuContext | null>(null);
+/** Separate from `MenuContext` so mounting the proxy div only re-renders the trigger, not every item. */
+const FaceHostContext = createContext<HTMLDivElement | null>(null);
+export const useMenuFaceHost = () => useContext(FaceHostContext);
 
 /** Inside a popup: which of its submenus is open (only one at a time). */
 const SubHost = createContext<{
@@ -167,12 +169,15 @@ export function GlassMenu({
       trigger,
       point,
       focusOnOpen,
-      faceHost,
       setFaceHost,
     }),
-    [open, setOpen, id, point, faceHost],
+    [open, setOpen, id, point],
   );
-  return <Context value={context}>{children}</Context>;
+  return (
+    <Context value={context}>
+      <FaceHostContext value={faceHost}>{children}</FaceHostContext>
+    </Context>
+  );
 }
 
 /**
@@ -201,6 +206,7 @@ export function GlassMenuTrigger({
   ...props
 }: GlassMenuTriggerProps) {
   const menu = useMenu("GlassMenuTrigger");
+  const faceHost = useMenuFaceHost();
   const mergedRef = useMergedRef<HTMLButtonElement>(
     menu.trigger as React.RefObject<HTMLButtonElement | null>,
     ref,
@@ -238,10 +244,10 @@ export function GlassMenuTrigger({
       {...own}
       ref={mergedRef}
       specular={false}
-      data-lg-face-proxied={menu.faceHost ? "" : undefined}
+      data-lg-face-proxied={faceHost ? "" : undefined}
     >
       {face}
-      {menu.faceHost && createPortal(face, menu.faceHost)}
+      {faceHost && createPortal(face, faceHost)}
     </GlassButton>
   );
 }
@@ -1650,7 +1656,6 @@ export function GlassMenuSubmenu({
       trigger,
       point: null,
       focusOnOpen,
-      faceHost: null,
       setFaceHost: () => {},
     }),
     [
@@ -1667,7 +1672,9 @@ export function GlassMenuSubmenu({
   );
   return (
     <div data-lg-menu-submenu="" {...props}>
-      <Context value={context}>{children}</Context>
+      <Context value={context}>
+        <FaceHostContext value={null}>{children}</FaceHostContext>
+      </Context>
     </div>
   );
 }

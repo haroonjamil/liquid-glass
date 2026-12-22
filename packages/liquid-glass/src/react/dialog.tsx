@@ -177,12 +177,13 @@ interface DialogContext {
   readonly registerTitle: () => () => void;
   readonly registerDescription: () => () => void;
   readonly trigger: React.RefObject<HTMLElement | null>;
-  /** A replacing popover carries the button face on top of the moving glass. */
-  readonly faceHost: HTMLDivElement | null;
+  /** Register the replacing popover's proxy element so the trigger can portal its face into it. */
   readonly setFaceHost: (host: HTMLDivElement | null) => void;
 }
 
 const Context = createContext<DialogContext | null>(null);
+/** Separate from `DialogContext` so mounting the proxy div only re-renders the trigger. */
+const FaceHostContext = createContext<HTMLDivElement | null>(null);
 export const useDialog = (part: string) => {
   const context = useContext(Context);
   if (!context) throw new Error(`${part} must be inside a GlassDialog.`);
@@ -245,7 +246,6 @@ export function GlassDialog({
       registerTitle,
       registerDescription,
       trigger,
-      faceHost,
       setFaceHost,
     }),
     [
@@ -258,11 +258,14 @@ export function GlassDialog({
       descCount,
       registerTitle,
       registerDescription,
-      faceHost,
     ],
   );
 
-  return <Context value={context}>{children}</Context>;
+  return (
+    <Context value={context}>
+      <FaceHostContext value={faceHost}>{children}</FaceHostContext>
+    </Context>
+  );
 }
 
 export interface GlassDialogTriggerProps extends Omit<GlassButtonProps, "specular"> {
@@ -273,6 +276,7 @@ export interface GlassDialogTriggerProps extends Omit<GlassButtonProps, "specula
 /** The button that opens the dialog, or any element passed via `render`. */
 export function GlassDialogTrigger({ render, ref, onClick, ...props }: GlassDialogTriggerProps) {
   const dialog = useDialog("GlassDialogTrigger");
+  const faceHost = useContext(FaceHostContext);
   const mergedRef = useMergedRef<HTMLButtonElement>(
     dialog.trigger as React.RefObject<HTMLButtonElement | null>,
     ref,
@@ -301,10 +305,10 @@ export function GlassDialogTrigger({ render, ref, onClick, ...props }: GlassDial
       {...own}
       ref={mergedRef}
       specular={false}
-      data-lg-face-proxied={dialog.faceHost ? "" : undefined}
+      data-lg-face-proxied={faceHost ? "" : undefined}
     >
       {props.children}
-      {dialog.faceHost && createPortal(props.children, dialog.faceHost)}
+      {faceHost && createPortal(props.children, faceHost)}
     </GlassButton>
   );
 }

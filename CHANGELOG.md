@@ -7,7 +7,9 @@
   glass at its edge.
 - The next frame waits for the GPU to finish the last, so glass no longer trails behind the finger
   on a GPU that can't keep up.
-- Fewer and cheaper frost and glass passes, and less page work per frame while a slider is dragged.
+- Fewer and cheaper frost and glass passes, above all for menus and popovers while they open, and
+  less page work per frame while a slider is dragged.
+- Opening a menu, select or popover no longer renders its items twice.
 - Added `weight` to `GlassSlider` and its demo to control how closely the thumb follows a drag.
 - Pressed buttons stay above their neighbors through release. Focus rings follow the glass.
   The button demo now shows how to merge nearby buttons with `GlassGroup`.
