@@ -154,7 +154,7 @@ test("once nothing moves, glass nobody sees is still brought up to date", () => 
   now += 16;
   const { held } = frame(5, surfaces);
   expect(held).toBeGreaterThan(0);
-  now += held;
+  now += held!;
   expect(frame(5, surfaces).drawn).toEqual([2]);
   now += 500;
   expect(frame(5, surfaces).drawn).toEqual([]);
