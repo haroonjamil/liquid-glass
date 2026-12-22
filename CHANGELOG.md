@@ -39,6 +39,9 @@
   scale changes.
 - A checked item in `GlassMenuActions` sits on a tile, as on iOS, instead of having a checkmark.
 - `GlassSearchField` no longer draws a focus ring by default. `focusRing` turns it on.
+- Added an Examples tab to the site, built from these components: the iOS Photos app, the lock
+  screen gallery and editor, a music player with recordings that are free to use, and the iOS
+  Music app.
 
 ## 0.1.0
 

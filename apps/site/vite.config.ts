@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite-plus";
 import type { Plugin } from "vite";
-import { COMPONENT_IDS } from "./src/site";
+import { COMPONENT_IDS, EXAMPLE_IDS } from "./src/site";
 
 const library = (path: string) =>
   fileURLToPath(new URL(`../../packages/liquid-glass/${path}`, import.meta.url));
@@ -59,6 +59,8 @@ function emitRoutePages(): Plugin {
   const routes = [
     "polarity",
     ...[...COMPONENT_IDS].map((id) => (id === "overview" ? "liquid-glass" : `liquid-glass/${id}`)),
+    "liquid-glass/examples",
+    ...[...EXAMPLE_IDS].map((id) => `liquid-glass/examples/${id}`),
   ];
   return {
     name: "route-pages",

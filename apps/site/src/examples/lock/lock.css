@@ -1,0 +1,556 @@
+/* The wallpaper gallery and lock screen. */
+.lk {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  color-scheme: dark;
+  background: #000;
+  color: #fff;
+  --lg-button-padding: 0px;
+}
+
+.lk-stage,
+.lk-track {
+  position: absolute;
+  inset: 0;
+  outline: none;
+}
+
+.lk-stage {
+  touch-action: none;
+  cursor: grab;
+}
+
+.lk-stage:active {
+  cursor: grabbing;
+}
+
+.lk[data-mode="lock"] .lk-stage,
+.lk[data-mode="edit"] .lk-stage {
+  cursor: default;
+}
+
+.lk-stage:focus-visible .lk-card:not([aria-hidden="true"]) {
+  outline: 3px solid #fff;
+  outline-offset: 5px;
+}
+
+.lk-card {
+  position: absolute;
+  top: 0;
+  left: 0;
+  --corner: 55px;
+  overflow: hidden;
+  background: #111;
+  text-shadow: 0 0 14px rgb(0 0 0 / 0.16);
+}
+
+.lk-card::after {
+  content: "";
+  position: absolute;
+  --corner: 55px;
+  --t: 2.4px;
+  inset: 0;
+  background: rgb(120 120 128 / 0.42);
+  transition: opacity 200ms ease;
+}
+
+.lk:not([data-mode="gallery"]) .lk-card::after {
+  opacity: 0;
+}
+
+/* An even line of width --t along the inside of a smooth corner: the same curve twice. */
+.lk-card::after,
+.lk-frame-clock::before {
+  clip-path: shape(
+    evenodd from calc(1.8125 * var(--corner)) 0,
+    hline to calc(100% - 1.8125 * var(--corner)),
+    curve to calc(100% - 0.4043 * var(--corner)) calc(0.1968 * var(--corner)) with
+      calc(100% - 1.0506 * var(--corner)) 0 / calc(100% - 0.6697 * var(--corner)) 0,
+    arc to calc(100% - 0.1968 * var(--corner)) calc(0.4043 * var(--corner)) of var(--corner) cw,
+    curve to 100% calc(1.8125 * var(--corner)) with 100% calc(0.6697 * var(--corner)) / 100%
+      calc(1.0506 * var(--corner)),
+    vline to calc(100% - 1.8125 * var(--corner)),
+    curve to calc(100% - 0.1968 * var(--corner)) calc(100% - 0.4043 * var(--corner)) with 100%
+      calc(100% - 1.0506 * var(--corner)) / 100% calc(100% - 0.6697 * var(--corner)),
+    arc to calc(100% - 0.4043 * var(--corner)) calc(100% - 0.1968 * var(--corner)) of var(--corner)
+      cw,
+    curve to calc(100% - 1.8125 * var(--corner)) 100% with calc(100% - 0.6697 * var(--corner))
+      100% / calc(100% - 1.0506 * var(--corner)) 100%,
+    hline to calc(1.8125 * var(--corner)),
+    curve to calc(0.4043 * var(--corner)) calc(100% - 0.1968 * var(--corner)) with
+      calc(1.0506 * var(--corner)) 100% / calc(0.6697 * var(--corner)) 100%,
+    arc to calc(0.1968 * var(--corner)) calc(100% - 0.4043 * var(--corner)) of var(--corner) cw,
+    curve to 0 calc(100% - 1.8125 * var(--corner)) with 0 calc(100% - 0.6697 * var(--corner)) / 0
+      calc(100% - 1.0506 * var(--corner)),
+    vline to calc(1.8125 * var(--corner)),
+    curve to calc(0.1968 * var(--corner)) calc(0.4043 * var(--corner)) with 0
+      calc(1.0506 * var(--corner)) / 0 calc(0.6697 * var(--corner)),
+    arc to calc(0.4043 * var(--corner)) calc(0.1968 * var(--corner)) of var(--corner) cw,
+    curve to calc(1.8125 * var(--corner)) 0 with calc(0.6697 * var(--corner)) 0 /
+      calc(1.0506 * var(--corner)) 0,
+    close,
+    move to calc(var(--t) + 1.8125 * (var(--corner) - var(--t))) var(--t),
+    hline to calc(100% - var(--t) - 1.8125 * (var(--corner) - var(--t))),
+    curve to calc(100% - var(--t) - 0.4043 * (var(--corner) - var(--t)))
+      calc(var(--t) + 0.1968 * (var(--corner) - var(--t))) with
+      calc(100% - var(--t) - 1.0506 * (var(--corner) - var(--t))) var(--t) /
+      calc(100% - var(--t) - 0.6697 * (var(--corner) - var(--t))) var(--t),
+    arc to calc(100% - var(--t) - 0.1968 * (var(--corner) - var(--t)))
+      calc(var(--t) + 0.4043 * (var(--corner) - var(--t))) of calc(var(--corner) - var(--t)) cw,
+    curve to calc(100% - var(--t)) calc(var(--t) + 1.8125 * (var(--corner) - var(--t))) with
+      calc(100% - var(--t)) calc(var(--t) + 0.6697 * (var(--corner) - var(--t))) /
+      calc(100% - var(--t)) calc(var(--t) + 1.0506 * (var(--corner) - var(--t))),
+    vline to calc(100% - var(--t) - 1.8125 * (var(--corner) - var(--t))),
+    curve to calc(100% - var(--t) - 0.1968 * (var(--corner) - var(--t)))
+      calc(100% - var(--t) - 0.4043 * (var(--corner) - var(--t))) with calc(100% - var(--t))
+      calc(100% - var(--t) - 1.0506 * (var(--corner) - var(--t))) / calc(100% - var(--t))
+      calc(100% - var(--t) - 0.6697 * (var(--corner) - var(--t))),
+    arc to calc(100% - var(--t) - 0.4043 * (var(--corner) - var(--t)))
+      calc(100% - var(--t) - 0.1968 * (var(--corner) - var(--t))) of calc(var(--corner) - var(--t))
+      cw,
+    curve to calc(100% - var(--t) - 1.8125 * (var(--corner) - var(--t))) calc(100% - var(--t)) with
+      calc(100% - var(--t) - 0.6697 * (var(--corner) - var(--t))) calc(100% - var(--t)) /
+      calc(100% - var(--t) - 1.0506 * (var(--corner) - var(--t))) calc(100% - var(--t)),
+    hline to calc(var(--t) + 1.8125 * (var(--corner) - var(--t))),
+    curve to calc(var(--t) + 0.4043 * (var(--corner) - var(--t)))
+      calc(100% - var(--t) - 0.1968 * (var(--corner) - var(--t))) with
+      calc(var(--t) + 1.0506 * (var(--corner) - var(--t))) calc(100% - var(--t)) /
+      calc(var(--t) + 0.6697 * (var(--corner) - var(--t))) calc(100% - var(--t)),
+    arc to calc(var(--t) + 0.1968 * (var(--corner) - var(--t)))
+      calc(100% - var(--t) - 0.4043 * (var(--corner) - var(--t))) of calc(var(--corner) - var(--t))
+      cw,
+    curve to var(--t) calc(100% - var(--t) - 1.8125 * (var(--corner) - var(--t))) with var(--t)
+      calc(100% - var(--t) - 0.6697 * (var(--corner) - var(--t))) / var(--t)
+      calc(100% - var(--t) - 1.0506 * (var(--corner) - var(--t))),
+    vline to calc(var(--t) + 1.8125 * (var(--corner) - var(--t))),
+    curve to calc(var(--t) + 0.1968 * (var(--corner) - var(--t)))
+      calc(var(--t) + 0.4043 * (var(--corner) - var(--t))) with var(--t)
+      calc(var(--t) + 1.0506 * (var(--corner) - var(--t))) / var(--t)
+      calc(var(--t) + 0.6697 * (var(--corner) - var(--t))),
+    arc to calc(var(--t) + 0.4043 * (var(--corner) - var(--t)))
+      calc(var(--t) + 0.1968 * (var(--corner) - var(--t))) of calc(var(--corner) - var(--t)) cw,
+    curve to calc(var(--t) + 1.8125 * (var(--corner) - var(--t))) var(--t) with
+      calc(var(--t) + 0.6697 * (var(--corner) - var(--t))) var(--t) /
+      calc(var(--t) + 1.0506 * (var(--corner) - var(--t))) var(--t),
+    close
+  );
+}
+
+/* Filling a real screen, which has corners of its own. */
+.phone[data-full] .lk-card {
+  transition: --corner 260ms ease;
+}
+
+.phone[data-full] .lk:not([data-mode="gallery"]) .lk-card {
+  --corner: 0px;
+}
+
+.lk-paper {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+
+.lk-date {
+  position: absolute;
+  top: 80px;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font-size: 22px;
+  line-height: 28px;
+  font-weight: 600;
+  color: rgb(255 255 255 / 0.84);
+}
+
+.lk-clock {
+  position: absolute;
+  top: 0;
+  left: 0;
+  filter: drop-shadow(0 1px 5px rgb(0 0 0 / 0.14));
+}
+
+.lk-widgets {
+  position: absolute;
+  left: 32px;
+  right: 32px;
+  bottom: 124px;
+  display: flex;
+  justify-content: space-between;
+  font-size: 16px;
+  line-height: 20px;
+  text-shadow: 0 0 10px rgb(0 0 0 / 0.4);
+}
+
+.lk-widgets > div {
+  display: grid;
+  justify-items: start;
+  align-content: start;
+}
+
+.lk-widgets b {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  font-weight: 600;
+}
+
+.lk-widgets span {
+  opacity: 0.9;
+}
+
+.lk-widgets .lk-dim {
+  opacity: 0.6;
+}
+
+.lk-next {
+  width: 146px;
+}
+
+.lk-widgets .lk-next-pill {
+  width: 100%;
+  height: 26px;
+  margin-top: 3px;
+  border: 1px solid rgb(255 255 255 / 0.5);
+  border-radius: 13px;
+  text-align: center;
+  font-size: 13px;
+  line-height: 24px;
+}
+
+.lk-focus {
+  position: absolute !important;
+  bottom: 52px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 132px;
+  height: 48px;
+  margin-left: -66px;
+  border-radius: 24px;
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.lk-focus-still {
+  background: rgb(40 40 60 / 0.4);
+}
+
+/* The gallery's own controls */
+.lk-gallery,
+.lk-corners,
+.lk-editor,
+.lk-status {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 220ms ease;
+}
+
+.lk[data-mode="gallery"] .lk-gallery,
+:is(.lk-corners, .lk-editor, .lk-status)[data-shown] {
+  opacity: 1;
+}
+
+.lk-gallery > *,
+.lk-corners > *,
+.lk-editor > * {
+  pointer-events: auto;
+}
+
+@keyframes lk-name {
+  from {
+    opacity: 0;
+    filter: blur(4px);
+  }
+}
+
+.lk .lk-name {
+  position: absolute;
+  top: 9.4%;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 600;
+  text-transform: uppercase;
+  pointer-events: none;
+  animation: lk-name 260ms ease;
+  transition: opacity 160ms ease;
+}
+
+/* A lifted card passes over it. */
+.lk .lk-name[data-covered] {
+  opacity: 0;
+}
+
+.lk-dots {
+  position: absolute;
+  bottom: 97px;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: center;
+  height: 22px;
+  pointer-events: none;
+}
+
+.lk-dots button {
+  position: relative;
+  width: 19px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.lk-dots button::after {
+  content: "";
+  position: absolute;
+  inset: 6.5px 5px;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.42);
+  transition:
+    background-color 200ms ease,
+    transform 240ms var(--ease-out);
+}
+
+.lk-dots button[aria-current]::after {
+  background: #fff;
+}
+
+.lk-dots button[data-far="1"]::after {
+  transform: scale(0.7);
+}
+
+.lk-dots button[data-far="2"]::after {
+  transform: scale(0.42);
+}
+
+.lk-dots button[data-far="3"] {
+  display: none;
+}
+
+.lk-dots button:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: -2px;
+  border-radius: 6px;
+}
+
+.lk-actions {
+  position: absolute;
+  bottom: 33px;
+  left: 50%;
+  display: flex;
+  gap: 18px;
+  /* Customize sits in the middle, with the round button to its right. */
+  transform: translateX(-91px);
+}
+
+.lk .lk-customize {
+  width: 182px;
+  height: 55px;
+  font-size: 19px;
+  font-weight: 600;
+}
+
+.lk .lk-add {
+  width: 55px;
+  height: 55px;
+}
+
+.lk-swatch {
+  width: 24px;
+  --corner: 6.6px;
+  height: 24px;
+  object-fit: cover;
+}
+
+.lk .lk-trash {
+  position: absolute;
+  bottom: 146px;
+  left: 50%;
+  width: 60px;
+  height: 60px;
+  margin-left: -30px;
+  opacity: 0;
+  transform: scale(0.5);
+  transition:
+    opacity 160ms ease,
+    transform var(--move-t) var(--move);
+}
+
+.lk .lk-trash[data-shown] {
+  opacity: 1;
+  transform: none;
+}
+
+/* The full lock screen */
+.lk-corners > button {
+  position: absolute;
+  bottom: 48px;
+  width: 52px;
+  height: 52px;
+}
+
+.lk-corners > button:first-child {
+  left: 46px;
+}
+
+.lk-corners > button:last-child {
+  right: 46px;
+}
+
+.lk-lock {
+  position: absolute;
+  top: 52px;
+  left: 50%;
+  margin-left: -10.5px;
+}
+
+/* The editor */
+.lk-frame {
+  position: absolute;
+  border: 1.5px solid rgb(255 255 255 / 0.62);
+  border-radius: 12px;
+  transform: scale(1.05);
+  transition: transform var(--move-t) var(--move);
+}
+
+.lk-editor > .lk-frame {
+  pointer-events: none;
+}
+
+.lk-editor[data-shown] .lk-frame {
+  transform: none;
+}
+
+.lk .lk-frame-clock {
+  border-color: transparent;
+}
+
+/* Its grip reaches outside, so the line has a box of its own. */
+.lk-frame-clock::before {
+  --corner: 18px;
+  --t: 1.5px;
+  content: "";
+  position: absolute;
+  inset: -1.5px;
+  background: rgb(255 255 255 / 0.62);
+}
+
+.lk-grip {
+  position: absolute;
+  right: -12px;
+  bottom: -12px;
+  width: 44px;
+  height: 44px;
+  margin: -10px;
+  border-radius: 50%;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: ns-resize;
+}
+
+.lk-grip::after {
+  content: "";
+  position: absolute;
+  right: 15px;
+  bottom: 15px;
+  width: 24px;
+  height: 24px;
+  border: solid #fff;
+  border-width: 0 5px 5px 0;
+  border-radius: 0 0 19px;
+  filter: drop-shadow(0 0 3px rgb(0 0 0 / 0.3));
+}
+
+.lk-grip:focus-visible {
+  outline: 2px solid #fff;
+}
+
+.lk-editor-top {
+  position: absolute;
+  /* Below the way back, where that takes the status bar's place. */
+  top: 28px;
+  left: 16px;
+  right: 16px;
+  display: flex;
+  justify-content: space-between;
+  pointer-events: none !important;
+}
+
+.lk-editor-top > * {
+  width: 44px;
+  height: 44px;
+  pointer-events: auto;
+}
+
+.lk-panel {
+  position: absolute !important;
+  inset: auto 10px 12px;
+  display: grid;
+  gap: 14px;
+  padding: 20px;
+  transform: translateY(60px);
+  transition: transform var(--move-t) var(--move);
+  --lg-segment-height: 34px;
+}
+
+.lk-editor[data-shown] .lk-panel {
+  transform: none;
+}
+
+.lk-panel [data-lg-segmented] {
+  --lg-segment-selected-color: #fff;
+}
+
+.lk-weight {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 16px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.lk-colors {
+  display: flex;
+  justify-content: space-between;
+  transition: opacity 200ms ease;
+}
+
+.lk-colors[data-off] {
+  opacity: 0.55;
+}
+
+.lk-colors button {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.3);
+  cursor: pointer;
+  transition: transform 160ms var(--ease-out);
+}
+
+.lk-colors button:active {
+  transform: scale(0.9);
+}
+
+.lk-colors button[aria-pressed="true"] {
+  outline: 2.5px solid #fff;
+  outline-offset: 2.5px;
+}

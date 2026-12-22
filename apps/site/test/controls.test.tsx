@@ -184,7 +184,7 @@ test("the slider preview and example keep drag weight independent of step", () =
 });
 
 test("arrow keys still navigate the library rail without a hover timer", () => {
-  mount(<LibraryRail current="button" onNavigate={() => {}} />);
+  mount(<LibraryRail current={{ kind: "liquid-glass", id: "button" }} onNavigate={() => {}} />);
   const links = document.querySelectorAll<HTMLAnchorElement>(".lib-rail-list a");
   links[0].focus();
   key("ArrowDown");

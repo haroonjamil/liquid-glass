@@ -1,0 +1,1730 @@
+/* The Examples pages: a phone or a window, and the apps in it. Everything inside the phone is
+   laid out in iOS points and scaled as a whole. */
+
+/* The page around the example */
+.lib-main-slot:has(.ex-main) {
+  min-width: 0;
+}
+
+.ex-layout {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  margin-top: var(--s-2);
+}
+
+.ex-stage {
+  min-width: 0;
+  display: grid;
+  justify-items: center;
+}
+
+.ex-side h2 {
+  color: var(--dim);
+  margin: var(--s-2) 0 var(--s-1);
+}
+
+.ex-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.ex-full {
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--wash);
+  color: var(--ink);
+  cursor: pointer;
+  transition: transform var(--t-press) var(--ease-out);
+}
+
+.ex-full:active {
+  transform: scale(0.97);
+}
+
+.ex-full:focus-visible,
+.ex-uses a:focus-visible,
+.rail-tabs a:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: var(--radius-pill);
+}
+
+.ex-tries {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+}
+
+.ex-tries dd {
+  margin: 0;
+  color: var(--dim);
+  text-wrap: pretty;
+}
+
+.ex-uses {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ex-uses a {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  color: var(--dim);
+  text-decoration: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ex-uses a:hover {
+    color: var(--ink);
+  }
+}
+
+@media (min-width: 1240px) {
+  .site:has(.ex-main[data-frame="phone"]) {
+    --col: 680px;
+  }
+
+  [data-frame="phone"] .ex-layout {
+    display: grid;
+    grid-template: "phone controls" auto "phone side" 1fr / minmax(0, 1fr) 216px;
+    gap: 0 44px;
+    align-items: start;
+  }
+
+  .ex-stage {
+    grid-area: phone;
+    justify-items: start;
+  }
+
+  .ex-controls {
+    grid-area: controls;
+  }
+
+  .ex-side {
+    grid-area: side;
+  }
+}
+
+@media (width < 1240px) {
+  .ex-side {
+    max-width: 440px;
+  }
+}
+
+.site:has(.ex-main[data-frame="pane"]) {
+  --col: 980px;
+}
+
+@media (min-width: 900px) {
+  [data-frame="pane"] .ex-side {
+    display: grid;
+    grid-template-columns: 1fr 216px;
+    gap: 44px;
+    max-width: none;
+  }
+
+  [data-frame="pane"] .ex-tries {
+    grid-template-columns: 1fr 1fr;
+    gap: 16px 32px;
+  }
+}
+
+/* Corners. An iPhone's corners are not circles: the straight edge starts to bend at 1.8 times the
+   radius. This is the curve the glass is drawn with, so the two match. Safari has no
+   `corner-shape`, so it is a clip; the plain radius below it is what the glass sees behind it. */
+@property --corner {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+.phone-screen,
+.phone::before,
+.pane-screen,
+.pane::before,
+.mu-cover,
+.am-cover,
+.am-card,
+.ph .ph-period,
+.ph .ph-tile,
+.ph .ph-recents button,
+.ph .ph-keys,
+.ph .ph-key,
+.lk-card,
+.lk-swatch {
+  /* How tall the shape is: more than the element when its lower corners stay square. */
+  --h: 100%;
+  border-radius: var(--corner);
+  clip-path: shape(
+    from calc(1.8125 * var(--corner)) 0,
+    hline to calc(100% - 1.8125 * var(--corner)),
+    curve to calc(100% - 0.4043 * var(--corner)) calc(0.1968 * var(--corner)) with
+      calc(100% - 1.0506 * var(--corner)) 0 / calc(100% - 0.6697 * var(--corner)) 0,
+    arc to calc(100% - 0.1968 * var(--corner)) calc(0.4043 * var(--corner)) of var(--corner) cw,
+    curve to 100% calc(1.8125 * var(--corner)) with 100% calc(0.6697 * var(--corner)) / 100%
+      calc(1.0506 * var(--corner)),
+    vline to calc(var(--h) - 1.8125 * var(--corner)),
+    curve to calc(100% - 0.1968 * var(--corner)) calc(var(--h) - 0.4043 * var(--corner)) with 100%
+      calc(var(--h) - 1.0506 * var(--corner)) / 100% calc(var(--h) - 0.6697 * var(--corner)),
+    arc to calc(100% - 0.4043 * var(--corner)) calc(var(--h) - 0.1968 * var(--corner)) of
+      var(--corner) cw,
+    curve to calc(100% - 1.8125 * var(--corner)) var(--h) with calc(100% - 0.6697 * var(--corner))
+      var(--h) / calc(100% - 1.0506 * var(--corner)) var(--h),
+    hline to calc(1.8125 * var(--corner)),
+    curve to calc(0.4043 * var(--corner)) calc(var(--h) - 0.1968 * var(--corner)) with
+      calc(1.0506 * var(--corner)) var(--h) / calc(0.6697 * var(--corner)) var(--h),
+    arc to calc(0.1968 * var(--corner)) calc(var(--h) - 0.4043 * var(--corner)) of var(--corner) cw,
+    curve to 0 calc(var(--h) - 1.8125 * var(--corner)) with 0
+      calc(var(--h) - 0.6697 * var(--corner)) / 0 calc(var(--h) - 1.0506 * var(--corner)),
+    vline to calc(1.8125 * var(--corner)),
+    curve to calc(0.1968 * var(--corner)) calc(0.4043 * var(--corner)) with 0
+      calc(1.0506 * var(--corner)) / 0 calc(0.6697 * var(--corner)),
+    arc to calc(0.4043 * var(--corner)) calc(0.1968 * var(--corner)) of var(--corner) cw,
+    curve to calc(1.8125 * var(--corner)) 0 with calc(0.6697 * var(--corner)) 0 /
+      calc(1.0506 * var(--corner)) 0,
+    close
+  );
+}
+
+/* The phone: its screen and nothing around it. */
+.phone-slot {
+  position: relative;
+}
+
+.phone {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: 55px;
+  transform-origin: 0 0;
+  box-shadow:
+    0 28px 60px -18px rgb(0 0 0 / 0.4),
+    0 10px 24px -10px rgb(0 0 0 / 0.24);
+}
+
+/* A hairline, so a black screen has an edge on a dark page. */
+.phone::before {
+  --corner: 56px;
+  content: "";
+  position: absolute;
+  inset: -1px;
+  background: color-mix(in srgb, var(--ink) 20%, var(--paper));
+}
+
+.phone-screen,
+.pane-screen {
+  /* The space above the first line, and how far floating bars stay off the bottom. */
+  --sb: 26px;
+  --hb: 22px;
+  position: relative;
+  overflow: clip;
+  background: #000;
+  color: #fff;
+  --app-font: -apple-system, BlinkMacSystemFont, "Inter Variable", system-ui, sans-serif;
+  /* What the system font does by itself: large type sits closer. */
+  --tight: normal;
+  font-family: var(--app-font);
+  font-size: 17px;
+  line-height: 22px;
+  font-weight: 400;
+  letter-spacing: normal;
+  -webkit-user-select: none;
+  user-select: none;
+  /* Menus and sheets are placed, and kept, inside the screen. */
+  contain: layout;
+  isolation: isolate;
+}
+
+/* Only Apple's own devices have its font. Everywhere else it is Inter, set to the same width. */
+.ex-main[data-font="inter"] :is(.phone-screen, .pane-screen) {
+  --app-font: "Inter Variable", system-ui, sans-serif;
+  --tight: -0.022em;
+  letter-spacing: -0.012em;
+}
+
+.phone-screen {
+  --corner: 55px;
+  width: 393px;
+  height: 852px;
+}
+
+/* The window. */
+.pane {
+  position: relative;
+  width: 100%;
+  height: clamp(580px, 100svh - 250px, 700px);
+  border-radius: 26px;
+  box-shadow:
+    0 28px 60px -22px rgb(0 0 0 / 0.32),
+    0 10px 24px -12px rgb(0 0 0 / 0.2);
+}
+
+/* The site's dock is at the bottom of a narrower window. */
+@media (width < 1080px) {
+  .pane:not([data-full]) {
+    height: clamp(420px, 100svh - 300px, 700px);
+  }
+}
+
+.pane::before {
+  --corner: 27px;
+  content: "";
+  position: absolute;
+  inset: -1px;
+  background: color-mix(in srgb, var(--ink) 16%, var(--paper));
+}
+
+.pane-screen {
+  --corner: 26px;
+  height: 100%;
+}
+
+:is(.phone-screen, .pane-screen) :is(h2, h3, p) {
+  margin: 0;
+  font-size: inherit;
+  letter-spacing: inherit;
+}
+
+:is(.phone-screen, .pane-screen) :where(button, input) {
+  font-family: inherit;
+}
+
+.phone[data-full],
+.pane[data-full] {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  height: auto;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.phone[data-full]::before,
+.pane[data-full]::before {
+  display: none;
+}
+
+.phone[data-full] .phone-screen,
+.pane[data-full] .pane-screen {
+  --corner: 0px;
+  width: 100%;
+  height: 100%;
+  clip-path: none;
+}
+
+/* A phone's browser colors its bars after the page behind a full-screen app. */
+:root:has([data-full] [data-look="light"]) {
+  --app-bg: #fff;
+}
+
+:root:has(:is(.phone, .pane)[data-full]),
+:root:has(:is(.phone, .pane)[data-full]) body {
+  background: var(--app-bg, #000);
+}
+
+.phone-loading {
+  position: absolute;
+  inset: 0;
+  background: #000;
+}
+
+.phone-exit {
+  position: absolute;
+  top: 2px;
+  left: 10px;
+  z-index: 60;
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  background: none;
+  color: var(--exit, #fff);
+  font-size: 13px;
+  font-weight: 600;
+  text-shadow: 0 0 6px rgb(0 0 0 / 0.5);
+  cursor: pointer;
+}
+
+.phone-exit span {
+  font-size: 10px;
+}
+
+/* Menus, as the Photos app sets them. The system font brings its own spacing. */
+.phone-screen [data-lg-menu-popup] {
+  --lg-menu-font: 400 19px/25px var(--app-font);
+  --lg-menu-padding: 10px;
+  --lg-menu-row: 46px;
+  --lg-menu-row-radius: 14px;
+  letter-spacing: inherit;
+}
+
+.phone-screen [data-lg-menu-item] {
+  gap: 13px;
+  padding: 4px 12px 4px 35px;
+}
+
+.phone-screen [data-lg-menu-icon] {
+  width: 27px;
+  height: 27px;
+}
+
+.phone-screen [data-lg-menu-check] {
+  inset-inline-start: 10px;
+  width: 18px;
+  height: 18px;
+}
+
+.phone-screen [data-lg-menu-chevron] {
+  width: 18px;
+  height: 18px;
+}
+
+.phone-screen [data-lg-menu-label] {
+  white-space: normal;
+}
+
+.phone-screen [data-lg-menu-heading] {
+  padding: 5px 35px 4px;
+  font-size: 15.5px;
+  line-height: 20px;
+  opacity: 0.5;
+}
+
+.phone-screen [data-lg-menu-separator] {
+  margin: 10px 14px;
+}
+
+/* Without a mark to show, the marks' column goes. */
+.phone-screen
+  [data-lg-menu-content]:not(:has(> [aria-checked="true"]))
+  > :is([data-lg-menu-item], [data-lg-menu-heading]),
+.phone-screen [data-lg-menu-item][data-lg-menu-back] {
+  padding-inline-start: 19px;
+}
+
+.phone-screen [data-lg-menu-item][data-lg-menu-back] {
+  font-weight: 600;
+  min-height: 46px;
+}
+
+.phone-screen [data-lg-menu-actions] {
+  gap: 4px;
+}
+
+.phone-screen [data-lg-menu-actions] > [data-lg-menu-item] {
+  gap: 2px;
+  min-height: 65px;
+  padding: 0;
+  border-radius: 24px;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 510;
+}
+
+.phone-screen [data-lg-menu-actions] [data-lg-menu-icon] {
+  width: 27px;
+  height: 27px;
+}
+
+/* Photos */
+.ph {
+  --bg: #000;
+  --fg: #fff;
+  --fg-2: rgb(235 235 245 / 0.6);
+  --fg-3: rgb(235 235 245 / 0.32);
+  --fill: rgb(118 118 128 / 0.24);
+  --tile: #2c2c2e;
+  --blue: #0a84ff;
+  --shade: 0 0 0;
+  position: absolute;
+  inset: 0;
+  /* Not even a focused field may scroll the screen itself. */
+  overflow: clip;
+  background: var(--bg);
+  color: var(--fg);
+  --lg-tab-selected-color: #0a91ff;
+  color-scheme: dark;
+  --lg-button-padding: 0px;
+}
+
+.ph[data-look="light"] {
+  color-scheme: light;
+  --bg: #fff;
+  --fg: #000;
+  --fg-2: rgb(60 60 67 / 0.6);
+  --fg-3: rgb(60 60 67 / 0.36);
+  --fill: rgb(118 118 128 / 0.12);
+  --tile: #e5e5ea;
+  --blue: #007aff;
+  --shade: 255 255 255;
+  --lg-tab-selected-color: #0088ff;
+}
+
+.ph button {
+  -webkit-tap-highlight-color: transparent;
+}
+
+.ph :is(.ph-cell, .ph-period, .ph-tile, .ph-chip, .ph-recents button) {
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: none;
+  cursor: pointer;
+}
+
+.ph h2:not([data-lg-dialog-title]) {
+  font-size: 34px;
+  line-height: 41px;
+  font-weight: 700;
+  letter-spacing: var(--tight);
+}
+
+.ph h3 {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 22px;
+  line-height: 28px;
+  font-weight: 700;
+}
+
+.ph h3 svg {
+  color: var(--fg-2);
+}
+
+.ph-stack {
+  position: absolute;
+  inset: 0;
+  transition: transform var(--soft-t) var(--soft);
+}
+
+.ph-stack[data-pushed] {
+  transform: translateX(-30%);
+}
+
+.ph-page {
+  position: absolute;
+  inset: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 180ms ease,
+    visibility 0s 180ms;
+}
+
+.ph-page::-webkit-scrollbar,
+.ph-shelf::-webkit-scrollbar,
+.ph-search-page::-webkit-scrollbar,
+.ph-album-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.ph-page[data-shown] {
+  opacity: 1;
+  visibility: visible;
+  transition-delay: 0s;
+}
+
+.ph-library {
+  position: relative;
+  min-height: 100%;
+  padding: calc(var(--sb) + 74px) 0 calc(var(--hb) + 72px);
+}
+
+.ph-library[data-selecting] {
+  touch-action: pan-y;
+}
+
+.ph-grid {
+  position: relative;
+  display: grid;
+  gap: 1.67px;
+}
+
+.ph-grid[data-columns="9"] {
+  gap: 1px;
+}
+
+.ph-grid[data-columns="9"] .ph-cell {
+  border-radius: 1.5px;
+}
+
+.ph .ph-cell {
+  position: relative;
+  display: block;
+  aspect-ratio: 1;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: 3px;
+  background-color: var(--tile);
+}
+
+.ph-cell img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 260ms var(--ease-out);
+}
+
+.ph-grid[data-whole] .ph-cell {
+  background-color: transparent;
+}
+
+.ph-grid[data-whole] img {
+  object-fit: contain;
+}
+
+.ph-cell[data-open] {
+  opacity: 0;
+}
+
+.ph-cell[data-chosen]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: rgb(var(--shade) / 0.36);
+}
+
+.ph-time {
+  position: absolute;
+  right: 5px;
+  bottom: 3px;
+  color: #fff;
+  font-size: 12.5px;
+  line-height: 16px;
+  font-weight: 600;
+  text-shadow: 0 0 4px rgb(0 0 0 / 0.6);
+}
+
+.ph-heart {
+  position: absolute;
+  bottom: 4px;
+  left: 5px;
+  display: flex;
+  color: #fff;
+  filter: drop-shadow(0 0 2px rgb(0 0 0 / 0.5));
+}
+
+@keyframes ph-check {
+  from {
+    transform: scale(0.4);
+    opacity: 0;
+  }
+}
+
+.ph-check {
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 1.5px solid #fff;
+  border-radius: 50%;
+  background: var(--blue);
+  color: #fff;
+  animation: ph-check var(--move-t) var(--move);
+}
+
+.ph-empty {
+  position: absolute;
+  inset: 46% 0 auto;
+  text-align: center;
+  color: var(--fg-2);
+}
+
+.ph-ghost {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+/* A blur that grows toward one edge: see ProgressiveBlur.tsx. */
+.pb {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+/* Hidden for good once it has faded: a blur nobody sees is still worked out. */
+.pb > i {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 200ms ease,
+    visibility 0s 200ms;
+}
+
+.pb[data-shown] > i {
+  opacity: 1;
+  visibility: visible;
+  transition-delay: 0s;
+}
+
+/* Photos blur and darken as they pass under the title. */
+.ph-edge {
+  inset: 0 0 auto;
+  height: calc(var(--sb) + 104px);
+}
+
+/* Under a page that brings its own title along, only the status bar needs it. */
+.ph-edge-short {
+  height: calc(var(--sb) + 16px);
+}
+
+.ph-head {
+  position: absolute;
+  top: calc(var(--sb) + 4px);
+  left: 16px;
+  right: 16px;
+  display: flex;
+  justify-content: space-between;
+  pointer-events: none;
+  transition: opacity 180ms ease;
+}
+
+.ph-head[data-hidden] {
+  opacity: 0;
+}
+
+.ph-head > .ph-actions {
+  pointer-events: auto;
+}
+
+.ph-title {
+  padding-top: 1px;
+}
+
+.ph-title p {
+  margin-top: -2px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* Select melts into the filter button beside it, and the two come apart as a wider capsule
+   and a round one. */
+.ph-actions {
+  display: flex;
+  gap: 12px;
+  height: 44px;
+}
+
+.ph-actions > * {
+  flex: none;
+}
+
+@keyframes ph-melt {
+  30% {
+    column-gap: 0;
+  }
+}
+
+.ph-actions[data-selecting] {
+  animation: ph-melt 420ms ease-in-out;
+}
+
+.ph .ph-filter {
+  position: relative;
+  justify-content: flex-start;
+  width: 44px;
+  height: 44px;
+  padding: 0 10px;
+  transition: width var(--move-t) var(--move);
+}
+
+[data-selecting] > .ph-filter {
+  width: 100px !important;
+}
+
+.ph-filter-more {
+  flex: none;
+  display: flex;
+  margin-left: 22px;
+  opacity: 0;
+  filter: blur(4px);
+  transition:
+    opacity 160ms ease,
+    filter 200ms ease;
+}
+
+[data-selecting] .ph-filter-more {
+  opacity: 0.4;
+  filter: none;
+}
+
+.ph .ph-select {
+  position: relative;
+  width: 88px;
+  height: 44px;
+  transition: width var(--move-t) var(--move);
+}
+
+[data-selecting] > .ph-select {
+  width: 44px !important;
+}
+
+/* Two labels on one spot. In flow: a pressed button moves its content as one piece. */
+.ph-swaps {
+  display: grid;
+  grid-template-columns: 0;
+  place-items: center;
+  white-space: nowrap;
+}
+
+.ph-swap {
+  grid-area: 1 / 1;
+  display: grid;
+  opacity: 0;
+  filter: blur(5px);
+  transition:
+    opacity 180ms ease,
+    filter 220ms ease;
+}
+
+.ph-swap[data-shown] {
+  opacity: 1;
+  filter: none;
+}
+
+/* Years and months */
+@keyframes ph-periods {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+.ph-periods {
+  display: grid;
+  gap: 12px;
+  padding: calc(var(--sb) + 84px) 12px calc(var(--hb) + 84px);
+  animation: ph-periods 320ms var(--ease-out);
+}
+
+.ph .ph-period {
+  --corner: 22px;
+  position: relative;
+  height: 236px;
+  overflow: hidden;
+  background: var(--tile);
+}
+
+.ph-periods[data-by="years"] .ph-period {
+  height: 300px;
+}
+
+.ph-period img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.ph-period span {
+  position: absolute;
+  top: 14px;
+  left: 16px;
+  color: #fff;
+  font-size: 26px;
+  line-height: 32px;
+  font-weight: 700;
+  text-shadow: 0 1px 12px rgb(0 0 0 / 0.45);
+}
+
+/* The bars at the bottom */
+.ph-dock {
+  position: absolute;
+  inset: auto 0 var(--hb);
+  height: 62px;
+  pointer-events: none;
+  transition:
+    opacity 200ms ease,
+    transform var(--soft-t) var(--soft);
+}
+
+.ph-dock[data-hidden] {
+  opacity: 0;
+}
+
+.ph-dock > * {
+  position: absolute;
+  transition:
+    opacity 180ms ease,
+    transform var(--move-t) var(--move);
+}
+
+.ph-dock > :not([inert]) > *,
+.ph-dock > .ph-selection:not([inert]) > * {
+  pointer-events: auto;
+}
+
+/* Folding, the bar shrinks around its circle, as the search button does. */
+.ph-tabs {
+  left: 21px;
+  bottom: 0;
+  width: 191px;
+  transform-origin: 31px 31px;
+  --lg-tab-width: 87.5px;
+}
+
+.ph-tabs[data-compact],
+.ph-find[data-compact] {
+  transform: scale(0.774);
+}
+
+.ph-tabs[data-hidden],
+.ph-find[data-hidden] {
+  opacity: 0;
+}
+
+.ph-find {
+  right: 21px;
+  bottom: 0;
+}
+
+/* While the search field is out, the button is in it. It is back at once when the field is. */
+.ph-find[data-grown] {
+  visibility: hidden;
+}
+
+/* The bar waits for the field to be nearly home. */
+.ph-dock[data-searching]:not([data-hidden]) {
+  transition-delay: 160ms;
+}
+
+.ph-find button {
+  width: 62px;
+  height: 62px;
+}
+
+.ph-scopes {
+  bottom: 7px;
+  left: 50%;
+  width: 213px;
+  margin-left: -106.5px;
+  opacity: 0;
+  transform: translateY(44px);
+  --lg-segment-height: 44px;
+  --lg-segmented-padding: 2px;
+}
+
+.ph-scopes > * {
+  width: 100%;
+  --_lg-selection: var(--fg);
+}
+
+.ph-scopes [data-lg-segment] {
+  --lg-segment-selected-color: currentColor;
+  color: inherit !important;
+}
+
+.ph-scopes[data-shown] {
+  opacity: 1;
+  transform: none;
+  transition-delay: 70ms;
+}
+
+.ph-scopes:not([data-shown]) {
+  transition-duration: 120ms, var(--move-t);
+}
+
+.ph-selection {
+  bottom: 7px;
+  left: 28px;
+  right: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  opacity: 0;
+}
+
+.ph-selection[data-shown] {
+  opacity: 1;
+  transition-delay: 60ms;
+}
+
+.ph .ph-round {
+  width: 48px;
+  height: 48px;
+}
+
+.ph .ph-round44 {
+  width: 44px;
+  height: 44px;
+}
+
+.ph-count {
+  height: 48px;
+  padding: 0 17px;
+  border-radius: 24px;
+  line-height: 48px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ph-notice {
+  position: absolute;
+  bottom: calc(var(--hb) + 74px);
+  left: 50%;
+  z-index: 5;
+  height: 44px;
+  padding: 0 18px;
+  border-radius: 22px;
+  line-height: 44px;
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+  translate: -50% 0;
+}
+
+/* Collections */
+.ph-collections {
+  padding: calc(var(--sb) + 4px) 0 calc(var(--hb) + 84px);
+}
+
+.ph-collections-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 44px;
+  padding: 0 16px;
+  margin-bottom: 20px;
+}
+
+.ph-collections-head h2 {
+  margin-right: auto;
+}
+
+.ph-avatar {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.ph-section {
+  padding-bottom: 16px;
+}
+
+.ph-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 36px;
+  padding: 0 24px;
+}
+
+.ph .ph-chip {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 15px;
+  background: var(--fill);
+  color: var(--blue);
+}
+
+.ph .ph-chip-text {
+  width: auto;
+  padding: 0 13px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.ph-chip svg {
+  transition: transform var(--soft-t) var(--soft);
+}
+
+.ph-section:not([data-open]) .ph-chip svg {
+  transform: rotate(-90deg);
+}
+
+.ph-shelf-clip {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition:
+    grid-template-rows var(--soft-t) var(--soft),
+    opacity 200ms ease;
+}
+
+.ph-section:not([data-open]) .ph-shelf-clip {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+
+.ph-shelf {
+  display: flex;
+  gap: 12px;
+  min-height: 0;
+  padding: 0 24px;
+  overflow: auto hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  scroll-snap-type: x proximity;
+  scroll-padding: 0 24px;
+}
+
+.ph .ph-tile {
+  --corner: 17px;
+  position: relative;
+  flex: none;
+  width: 107px;
+  height: 107px;
+  margin-top: 8px;
+  overflow: hidden;
+  background: var(--tile);
+  scroll-snap-align: start;
+  text-align: left;
+}
+
+.ph-shelf[data-size="large"] .ph-tile {
+  --corner: 32px;
+  width: 225px;
+  height: 225px;
+}
+
+.ph-tile img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.ph-tile-name {
+  position: absolute;
+  inset: auto 0 0;
+  padding: 26px 10px 8px;
+  background: linear-gradient(transparent, rgb(0 0 0 / 0.5));
+  color: #fff;
+  font-size: 15px;
+  line-height: 18px;
+  font-weight: 600;
+}
+
+[data-size="large"] .ph-tile-name {
+  padding: 40px 18px 18px;
+  font-size: 24px;
+  line-height: 28px;
+  font-weight: 700;
+}
+
+.ph-tile-name small {
+  display: block;
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.ph-tile-mark {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: flex;
+  color: #fff;
+}
+
+/* An album, pushed in from the right */
+.ph-album {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: var(--bg);
+  transform: translateX(100%);
+  transition: transform var(--soft-t) var(--soft);
+  box-shadow: 0 0 40px rgb(0 0 0 / 0.3);
+}
+
+.ph-album[data-shown] {
+  transform: none;
+}
+
+.ph-album-scroll {
+  position: absolute;
+  inset: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+
+.ph-album-cover {
+  position: relative;
+  height: 330px;
+  margin-bottom: 1.5px;
+}
+
+.ph-album-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.ph-album-cover .pb {
+  top: auto;
+  height: 150px;
+}
+
+.ph-album-cover h2 {
+  position: absolute;
+  inset: auto 0 0;
+  padding: 0 16px 12px;
+  color: #fff;
+}
+
+.ph-album-cover small {
+  display: block;
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 600;
+}
+
+.ph .ph-album-back {
+  position: absolute;
+  top: calc(var(--sb) + 4px);
+  left: 16px;
+}
+
+/* Search */
+.ph-search {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+}
+
+.ph-search-page {
+  position: absolute;
+  inset: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  padding: calc(var(--sb) + 6px) 0 120px;
+  background: var(--bg);
+  opacity: 0;
+  transition: opacity 200ms ease;
+}
+
+.ph-search[data-shown] .ph-search-page {
+  opacity: 1;
+}
+
+.ph-search h2 {
+  padding: 0 16px;
+  margin-bottom: 16px;
+}
+
+.ph-search .ph-section-head {
+  padding: 0 18px;
+  margin-bottom: 8px;
+}
+
+.ph-results h3 {
+  padding: 0 18px;
+  margin-bottom: 12px;
+}
+
+.ph-recents {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  padding: 0 18px;
+}
+
+.ph .ph-recents button {
+  --corner: 18px;
+  position: relative;
+  aspect-ratio: 1;
+  background: var(--tile);
+  color: var(--fg-2);
+}
+
+.ph-recents span {
+  position: absolute;
+  inset: auto 12px 12px;
+  color: var(--fg);
+  font-size: 16px;
+  text-align: left;
+}
+
+/* Closed, the field is the round search button; it grows leftward out of it. */
+.ph-search-bar {
+  position: absolute;
+  inset: auto 8px var(--hb);
+  container-type: inline-size;
+  height: 62px;
+  transition: transform var(--move-t) var(--move);
+}
+
+.ph-search[data-shown] .ph-search-bar {
+  transform: translateY(4px);
+}
+
+.ph-search[data-typing] .ph-search-bar {
+  transform: translateY(calc(var(--hb) - 301px));
+}
+
+.ph-field {
+  position: absolute;
+  top: 0;
+  right: 13px;
+  width: 62px;
+  height: 62px;
+  overflow: hidden;
+  border-radius: 31px;
+  transition:
+    width var(--move-t) var(--move),
+    height var(--move-t) var(--move),
+    top var(--move-t) var(--move),
+    right var(--move-t) var(--move);
+}
+
+/* As the field grows, what is in it follows two frames behind, as the glass does. */
+.ph-field-in {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 62px;
+  height: 62px;
+  padding: 0 17px;
+  transition:
+    width var(--move-t) var(--move),
+    height var(--move-t) var(--move),
+    padding var(--move-t) var(--move);
+}
+
+.ph-search[data-compact] .ph-field {
+  top: 7px;
+  right: 20px;
+  width: 48px;
+  height: 48px;
+}
+
+.ph-search[data-compact] .ph-field-in {
+  width: 48px;
+  height: 48px;
+  padding: 0 10px;
+}
+
+.ph-search[data-shown] .ph-field {
+  top: 7px;
+  right: 56px;
+  width: calc(100% - 56px);
+  height: 48px;
+}
+
+.ph-search[data-shown] .ph-field-in {
+  width: calc(100cqw - 56px);
+  height: 48px;
+  gap: 7px;
+  padding: 0 5px;
+  transition-delay: 30ms;
+}
+
+.ph-field svg {
+  flex: none;
+  transition:
+    scale var(--move-t) var(--move),
+    opacity 120ms ease;
+}
+
+.ph-search:not([data-shown]) .ph-field svg:last-child {
+  opacity: 0;
+}
+
+.ph-search[data-shown] .ph-field svg:first-child {
+  scale: 0.85;
+}
+
+.ph-search[data-compact]:not([data-shown]) .ph-field svg:first-child {
+  scale: 0.774;
+}
+
+.ph-field input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: inherit;
+  caret-color: var(--blue);
+  font-size: 19px;
+  opacity: 0;
+  transition: opacity 160ms ease 80ms;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.ph-field input::placeholder {
+  color: var(--fg-3);
+}
+
+.ph-search[data-shown] .ph-field input {
+  opacity: 1;
+}
+
+.ph-search-bar > .ph-round {
+  position: absolute;
+  top: 7px;
+  right: 0;
+  opacity: 0;
+  transition: opacity 180ms ease;
+}
+
+.ph-search[data-shown] .ph-search-bar > .ph-round {
+  opacity: 1;
+}
+
+/* The keyboard */
+.ph-kb {
+  --key: #3b3b3b;
+  --key-down: #5b5b5d;
+  --balloon: #6a6a6c;
+  position: absolute;
+  inset: auto 0 0;
+  height: 301px;
+  color: #fff;
+  transform: translateY(102%);
+  transition: transform var(--soft-t) var(--soft);
+  touch-action: none;
+  cursor: default;
+}
+
+.ph[data-look="light"] .ph-kb {
+  --key: #fff;
+  --key-down: #c3c5cb;
+  --balloon: #fff;
+  color: #000;
+}
+
+.ph-search[data-typing] .ph-kb {
+  transform: none;
+}
+
+.ph .ph-keys {
+  --corner: 27px;
+  --h: calc(100% + 60px);
+  position: absolute;
+  inset: 0;
+  display: grid;
+  align-content: start;
+  gap: 11.3px;
+  padding: 25px 6.5px 0;
+  /* Light catches its upper edge. */
+  background: linear-gradient(#444, #383838 0.7px, #212121 1.3px, #1d1d1d 9px);
+}
+
+.ph[data-look="light"] .ph-keys {
+  background: linear-gradient(#fff, #f3f3f5 0.35px, #e2e3e7 1px, #dcdde2 9px);
+}
+
+.ph-keys div {
+  display: flex;
+  flex: 1;
+  justify-content: center;
+  gap: 6.4px;
+  height: 42.7px;
+}
+
+.ph .ph-key {
+  --corner: 8.6px;
+  flex: 1;
+  display: grid;
+  place-items: center;
+  background: var(--key);
+  font-size: 17.7px;
+}
+
+.ph .ph-key[data-down] {
+  background: var(--key-down);
+}
+
+.ph-key b {
+  font-size: 22px;
+  font-weight: 400;
+  translate: 0 -1.3px;
+}
+
+/* The keyboard's own cut of the font is a little narrower. */
+.ex-main:not([data-font="inter"]) .ph-key b {
+  scale: 0.94 1;
+}
+
+.ph-kb[data-case="lower"] .ph-key b {
+  font-size: 24.5px;
+  translate: 0 -2.6px;
+}
+
+.ph-keys > div:nth-child(2) {
+  padding: 0 19.3px;
+}
+
+.ph-keys [data-row="third"] {
+  gap: 14.6px;
+}
+
+.ph .ph-key[data-kind="wide"] {
+  flex: 0 0 43.5px;
+}
+
+.ph .ph-key[data-kind="side"] {
+  flex: 0 0 41.8px;
+}
+
+.ph .ph-key[data-kind="space"] {
+  position: relative;
+}
+
+.ph-key small {
+  position: absolute;
+  right: 5px;
+  bottom: 4px;
+  color: #777;
+  font-size: 12.5px;
+  line-height: 13px;
+  scale: 0.62 1;
+  transform-origin: 100% 50%;
+}
+
+.ph .ph-key[data-kind="go"] {
+  flex: 0 0 90.4px;
+  background: #006fff;
+  color: #fff;
+}
+
+.ph-key[data-kind="go"] svg {
+  translate: 0 -1.3px;
+}
+
+.ph .ph-key[data-kind="go"][data-down] {
+  background: #0058d0;
+}
+
+.ph-keys .ph-keys-foot {
+  justify-content: space-between;
+  padding: 3px 19px 0;
+}
+
+.ph-balloon {
+  position: absolute;
+  filter: drop-shadow(0 1px 5px rgb(0 0 0 / 0.32));
+  pointer-events: none;
+}
+
+.ph-balloon svg {
+  display: block;
+  fill: var(--balloon);
+}
+
+.ph-balloon b {
+  position: absolute;
+  height: 48px;
+  font-size: 34px;
+  line-height: 48px;
+  font-weight: 400;
+  text-align: center;
+}
+
+/* The open photo */
+.ph-viewer {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  color: #fff;
+}
+
+.ph-viewer-back {
+  position: absolute;
+  inset: 0;
+  background: #000;
+  opacity: 0;
+}
+
+.ph-viewer-touch {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  touch-action: none;
+}
+
+.ph-viewer-track {
+  position: absolute;
+  inset: 0;
+}
+
+.ph-viewer-hero,
+.ph-viewer-near {
+  position: absolute;
+  overflow: hidden;
+}
+
+.ph-viewer-near,
+.ph-viewer-picture {
+  background: center / cover;
+}
+
+.ph-viewer-picture {
+  height: 100%;
+}
+
+.ph-viewer-hero {
+  top: 0;
+  left: 0;
+}
+
+.ph-viewer-hero img,
+.ph-viewer-near img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.ph-viewer-top,
+.ph-viewer-bottom,
+.ph-viewer-info {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 200ms ease;
+}
+
+.ph-viewer[data-chrome] :is(.ph-viewer-top, .ph-viewer-bottom, .ph-viewer-info) {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.ph-viewer-top {
+  top: calc(var(--sb) + 4px);
+  display: flex;
+  justify-content: center;
+}
+
+.ph-viewer-top > button {
+  position: absolute;
+  left: 0;
+}
+
+.ph-viewer-date {
+  display: grid;
+  align-content: center;
+  height: 44px;
+  padding: 0 20px;
+  border-radius: 22px;
+  text-align: center;
+  font-size: 13px;
+  line-height: 16px;
+}
+
+.ph-viewer-date b {
+  font-size: 15px;
+  line-height: 18px;
+  font-weight: 600;
+}
+
+.ph-viewer-bottom {
+  bottom: var(--hb);
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+}
+
+.ph-viewer-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 0 12px;
+}
+
+.ph .ph-viewer-bar {
+  height: 48px;
+  padding: 0 4px;
+}
+
+.ph .ph-viewer-bar > button {
+  width: 50px;
+  height: 40px;
+  background: none;
+}
+
+.ph .ph-viewer-bar svg {
+  width: 25px;
+  height: 25px;
+}
+
+.ph-pop {
+  display: flex;
+  animation: ph-check var(--move-t) var(--move);
+}
+
+.ph-strip {
+  position: relative;
+  width: calc(100% + 32px);
+  height: 40px;
+  overflow: hidden;
+  touch-action: none;
+  cursor: ew-resize;
+}
+
+.ph-strip span {
+  position: absolute;
+  top: 1px;
+  left: calc(50% - 11.5px);
+  width: 23px;
+  height: 36px;
+  border-radius: 2px;
+  background: center / cover;
+  transition: transform 160ms var(--ease-out);
+}
+
+.ph-strip span[data-current] {
+  left: calc(50% - 22px);
+  width: 44px;
+  border-radius: 4px;
+}
+
+.ph-viewer-info {
+  bottom: calc(var(--hb) + 116px);
+  display: grid;
+  gap: 2px;
+  padding: 16px 20px;
+  border-radius: 26px;
+  font-size: 15px;
+  line-height: 20px;
+}
+
+.ph-viewer-info b {
+  font-size: 17px;
+  line-height: 24px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ph :is(*, *::before, *::after),
+  .mu :is(*, *::before, *::after),
+  .lk :is(*, *::before, *::after) {
+    animation-duration: 1ms !important;
+    transition-duration: 1ms !important;
+    transition-delay: 0s !important;
+  }
+}
