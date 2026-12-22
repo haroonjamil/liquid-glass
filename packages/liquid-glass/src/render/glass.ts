@@ -40,6 +40,7 @@ const UNIFORMS = [
   "uLabelMap",
   "uSelectionColor",
   "uBodyEnd",
+  "uInterior",
   "uLensEnd",
   "uLensKind",
   "uLensExpansion",
@@ -815,6 +816,42 @@ export class GlassPass {
     }
   }
 
+  /**
+   * Find an inset where one opaque body must win the entire smooth-min fold.
+   * For a shape of depth at most D, its distance is >= -D. cornerOf splits
+   * each axis between two corners, so the farthest either side can reach is
+   * the half extent plus the larger absolute split on that axis.
+   */
+  private setInterior(location: WebGLUniformLocation, count: number): void {
+    let candidate = 0;
+    let deepest = 0;
+    let prior = 0;
+    let inset = 0;
+    for (let i = 0; i < count; i += 1) {
+      const o = 4 * i;
+      const depth = Math.min(
+        this.box[o + 2]! + Math.max(Math.abs(this.splits[o + 2]!), Math.abs(this.splits[o + 3]!)),
+        this.box[o + 3]! + Math.max(Math.abs(this.splits[o]!), Math.abs(this.splits[o + 1]!)),
+      );
+      const k = this.shape[o + 3]!;
+      if (depth > deepest) {
+        candidate = i;
+        deepest = depth;
+        // A distance below -prior - k replaces every earlier body (share 0).
+        inset = prior + k;
+      } else {
+        // Below -depth - k the candidate survives this later fold (share 1).
+        inset = Math.max(inset, depth + k);
+      }
+      // The next candidate must beat the whole prefix, including all its
+      // merges. A smooth-min can lower the smaller distance by at most k/4.
+      prior = Math.max(prior, depth) + k / 4;
+    }
+    const o = candidate * 4;
+    const r = Math.max(this.radii[o]!, this.radii[o + 1]!, this.radii[o + 2]!, this.radii[o + 3]!);
+    this.gl.uniform2f(location, candidate, Math.max(inset, r));
+  }
+
   private drawGlass(d: GlassDraw): void {
     const gl = this.gl;
     const { surface, set } = d;
@@ -919,7 +956,8 @@ export class GlassPass {
       this.light[i] = Math.min(1, Math.max(0, shape.light));
       this.smoothing[i] = Math.min(1, Math.max(0, shape.smoothing ?? 1));
     }
-    if (held.bodyEnd !== set.bodyEnd) {
+    const bodiesChanged = held.bodyEnd !== set.bodyEnd;
+    if (bodiesChanged) {
       gl.uniform1i(u.uBodyEnd, set.bodyEnd);
       held.bodyEnd = set.bodyEnd;
     }
@@ -943,11 +981,21 @@ export class GlassPass {
       held.pillEnd = count;
     }
     if (count > 0) {
-      if (changed(held.box, box, count * 4)) gl.uniform4fv(u.uBox, box, 0, count * 4);
-      if (changed(held.radii, radii, count * 4)) gl.uniform4fv(u.uRadii, radii, 0, count * 4);
-      if (changed(held.splits, splits, count * 4)) gl.uniform4fv(u.uSplits, splits, 0, count * 4);
-      if (changed(held.shape, shapeData, count * 4))
-        gl.uniform4fv(u.uShape, shapeData, 0, count * 4);
+      const boxesChanged = changed(held.box, box, count * 4);
+      const radiiChanged = changed(held.radii, radii, count * 4);
+      const splitsChanged = changed(held.splits, splits, count * 4);
+      const shapesChanged = changed(held.shape, shapeData, count * 4);
+      if (boxesChanged) gl.uniform4fv(u.uBox, box, 0, count * 4);
+      if (radiiChanged) gl.uniform4fv(u.uRadii, radii, 0, count * 4);
+      if (splitsChanged) gl.uniform4fv(u.uSplits, splits, 0, count * 4);
+      if (shapesChanged) gl.uniform4fv(u.uShape, shapeData, 0, count * 4);
+      if (
+        u.uInterior &&
+        (set.bodyEnd > 1 ||
+          (set.bodyEnd === 1 && glass === this.programs[GlassVariant.Extended])) &&
+        (bodiesChanged || boxesChanged || radiiChanged || splitsChanged || shapesChanged)
+      )
+        this.setInterior(u.uInterior, set.bodyEnd);
       if (changed(held.tint, tint, count * 4)) gl.uniform4fv(u.uShapeTint, tint, 0, count * 4);
       if (changed(held.light, this.light, count))
         gl.uniform1fv(u.uShapeLight, this.light, 0, count);

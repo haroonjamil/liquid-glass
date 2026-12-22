@@ -58,6 +58,10 @@ uniform vec4 uLabelMap;
 
 const int MAX_SHAPES = 8;
 uniform int uBodyEnd;
+#if defined(GLASS_MULTI) || defined(GLASS_EXTENDED)
+// Dominant body index and the inset past every merge and corner (GlassPass.setInterior).
+uniform vec2 uInterior;
+#endif
 uniform int uLensEnd;
 uniform int uLensKind; // 0 other lens, 1 slider, 2 switch, 3 tab
 uniform float uLensExpansion;
@@ -408,28 +412,37 @@ vec4 groundAt(vec2 p, bool includeLabels, float spread, float tabLift) {
   float dark = 0.0;
   // A lone body's distance is never less than how far the point is outside its box.
   vec2 outBox = abs(p - uBox[0].xy) - uBox[0].zw;
-#if defined(GLASS_SINGLE) || defined(GLASS_PILLS)
-  // Deep inside an opaque lone body (clear of all corner transitions, rim pull, shade depth, and
-  // AA ramp): distance is strictly <= -safeD, so cover = 1, hairline = 0, shadow is occluded,
-  // rimPull = 0, and finish is identity. Skip SDF, normal, rimPull, hairline, and finish.
-  vec2 inBox = -outBox;
+#if defined(GLASS_SINGLE) || defined(GLASS_PILLS) || defined(GLASS_MULTI) || defined(GLASS_EXTENDED)
   float safeD = max(max(SHADE_DEPTH, uOptics.y), 0.8 * uPixel) + 0.0625;
-  if (uShape[0].z >= 1.0 && min(inBox.x, inBox.y) > safeD) {
-    float rMax = max(max(uRadii[0].x, uRadii[0].y), max(uRadii[0].z, uRadii[0].w));
-    float reach = rMax * (1.0 + SQUIRCLE);
-    if ((inBox.x > rMax && inBox.y > rMax) || inBox.x > reach || inBox.y > reach) {
-      vec2 at = uBox[0].xy + (p - uBox[0].xy) / max(uShape[0].y, 1e-3);
-      body = behindAt(at);
-      if (uFrosted == 1) {
-        float share = sharpShare(0.0, uShapeLight[0], tabLift);
-        if (share > 1e-3) body = mix(body, sharpAt(at), share);
-      }
-      body = face(body * (1.0 - uParams.y));
-      if (uTint.a > 0.0) body = tinted(body, uTint);
-      if (uShapeTint[0].a > 0.0) body = tinted(body, uShapeTint[0]);
-      body += (1.0 - body) * pressLight(uShapeLight[0], tabLift);
-      cover = 1.0;
+#if defined(GLASS_MULTI) || defined(GLASS_EXTENDED)
+  // Past all corner radii both components of c.q are negative, so d = c.edge.
+  // Leave the entire AA footprint clear, including the spread of a refracted ray.
+  int core = int(uInterior.x);
+  vec2 inBox = uBox[core].zw - abs(p - uBox[core].xy);
+  float inset = max(uInterior.y, 0.8 * uPixel + spread) + 0.0625;
+  bool inside = uShape[core].z >= 1.0 && min(inBox.x, inBox.y) > max(safeD, inset);
+#else
+  const int core = 0;
+  vec2 inBox = -outBox;
+  float rMax = max(max(uRadii[0].x, uRadii[0].y), max(uRadii[0].z, uRadii[0].w));
+  float reach = rMax * (1.0 + SQUIRCLE);
+  bool inside = uShape[0].z >= 1.0 && min(inBox.x, inBox.y) > safeD &&
+    ((inBox.x > rMax && inBox.y > rMax) || inBox.x > reach || inBox.y > reach);
+#endif
+  // No pull, lighting, hairline or shadow at this depth. Labels and pills
+  // are still composited below, at the same local sample position.
+  if (inside) {
+    vec2 at = uBox[core].xy + (p - uBox[core].xy) / max(uShape[core].y, 1e-3);
+    body = behindAt(at);
+    if (uFrosted == 1) {
+      float share = sharpShare(0.0, uShapeLight[core], tabLift);
+      if (share > 1e-3) body = mix(body, sharpAt(at), share);
     }
+    body = face(body * (1.0 - uParams.y));
+    if (uTint.a > 0.0) body = tinted(body, uTint);
+    if (uShapeTint[core].a > 0.0) body = tinted(body, uShapeTint[core]);
+    body += (1.0 - body) * pressLight(uShapeLight[core], tabLift);
+    cover = 1.0;
   }
 #endif
   if (cover <= 0.0) {

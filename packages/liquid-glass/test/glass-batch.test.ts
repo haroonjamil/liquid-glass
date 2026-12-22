@@ -627,3 +627,33 @@ test("pill bounds follow fractional moves and the antialiasing width follows the
   frame(14, 0.5);
   frame(14.125, 1 / 3);
 });
+
+test("the interior inset beats the merged prefix and each later body at its own merge radius", () => {
+  const recording = recordingGl();
+  const glass = new GlassPass(recording.gl);
+  const body = (size: number, merge: number): Shape => ({
+    ...shape(0),
+    rect: { x: 0, y: 0, width: size, height: size },
+    merge,
+  });
+  const inset = (shapes: Shape[]) => {
+    recording.calls.length = 0;
+    glass.draw(draw(shapes, {}));
+    return recording
+      .named("uniform2f")
+      .find((call) => recording.uniformName(call.args[0]) === "uInterior")
+      ?.args.slice(1);
+  };
+  const panel = body(240, 32);
+  // Two 40px bodies at k=16 can reach depth 24. At k=32 the new
+  // panel must clear 24+32, even with no later competitors.
+  const prefix = [body(40, 16), body(40, 32), panel];
+  expect(inset(prefix)).toEqual([2, 56]);
+  expect(inset([...prefix, body(80, 24)])).toEqual([2, 64]);
+  expect(inset([...prefix, body(80, 24)])).toBeUndefined();
+  // Asymmetric splits can make one corner own more than half of each axis.
+  const uneven = { ...body(80, 24), radii: [30, 10, 10, 10] as const };
+  expect(inset([panel, uneven])).toEqual([0, 84]);
+  // The chosen body's own largest corner also limits its interior.
+  expect(inset([{ ...panel, radii: [90, 90, 90, 90] }, uneven])).toEqual([0, 90]);
+});
