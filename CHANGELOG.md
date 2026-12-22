@@ -7,6 +7,10 @@
   glass at its edge.
 - The next frame waits for the GPU to finish the last, so glass no longer trails behind the finger
   on a GPU that can't keep up.
+- Pages full of pictures scroll far more smoothly under glass: only the pictures the glass can see
+  are drawn, from several atlas pages at once, and WebGL state that did not change is no longer
+  sent again. Scrolling the Photos example takes about a tenth of the WebGL calls per frame.
+- Wholly transparent glass, waiting to be faded in, no longer costs as much as glass that shows.
 - Fewer and cheaper frost and glass passes, above all for menus and popovers while they open, and
   less page work per frame while a slider is dragged.
 - Opening a menu, select or popover no longer renders its items twice.

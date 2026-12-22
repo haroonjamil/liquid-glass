@@ -949,7 +949,8 @@ export class Renderer {
       wanted[index] = region;
     }
     if (!settling) this.fit(drawn, now - this.drewAt < SETTLE_MS);
-    this.drewAt = now;
+    // Glass nobody sees takes its turn at rest too: that is no reason to keep the others waiting.
+    if (!drawn.every(isHidden)) this.drewAt = now;
     // Let drivers compile the visible variants together, overlapping backdrop preparation.
     for (const plan of drawn) if (plan.set.shapes.length) gpu.glass.prepare(plan.set);
     gpu.painter.sync(this.list, this.atlas, this.list.clipVersion);
