@@ -200,6 +200,7 @@ export class FrostCache {
     entry.usedAt = this.frame;
     if (changed) entry.valid = [];
     entry.signature = source.signature;
+    const pending: Box[] = [];
     for (const box of need) {
       if (isEmpty(box)) continue;
       const cells = toCells(box, cell, entry);
@@ -211,13 +212,19 @@ export class FrostCache {
       // A new signature discards all speculative work. Resume prefetching on a miss
       // against a still backdrop, when nearby cells can actually be reused.
       const wanted = changed ? read : toCells(expand(box, MARGIN), cell, entry);
-      this.fill(
-        entry,
-        source,
-        intersect(wanted, safeCells(entry, source, box, viewport)),
-        viewport,
-      );
+      const safe = intersect(wanted, safeCells(entry, source, box, viewport));
+      if (isEmpty(safe)) continue;
+      let pieces = uncovered(entry.valid, safe);
+      if (entry.valid.length + pieces.length > MAX_VALID_BOXES) {
+        entry.valid = [];
+        pieces = [safe];
+      }
+      for (const piece of pieces) {
+        pending.push(piece);
+        entry.valid = joinExact(entry.valid, piece);
+      }
     }
+    if (pending.length) this.compute(entry, source, pending, viewport);
     return entry.frost;
   }
 
@@ -240,43 +247,22 @@ export class FrostCache {
   }
 
   /**
-   * Blur what `need` and the margin around it ask that the entry doesn't hold yet: only the
-   * strips glass moved into, not the whole box again.
+   * Finish each target for the entire region before switching framebuffers. The two
+   * scratch textures have no readers outside this batch, and overlapping kernels
+   * need exactly the same intermediate texels wherever they meet.
    */
-  private fill(
-    entry: Entry,
-    source: FrostSource,
-    wanted: Box,
-    viewport: { width: number; height: number },
-  ): void {
-    if (isEmpty(wanted)) return;
-    let pieces = uncovered(entry.valid, wanted);
-    if (!pieces.length) return;
-    if (entry.valid.length + pieces.length > MAX_VALID_BOXES) {
-      entry.valid = [];
-      pieces = [wanted];
-    }
-    for (const piece of pieces) {
-      this.compute(entry, source, piece, viewport);
-      entry.valid = joinExact(entry.valid, piece);
-    }
-  }
-
-  /** Blur the cells of `cells` (already inside the entry) into `entry.blurred`. */
   private compute(
     entry: Entry,
     source: FrostSource,
-    cells: Box,
+    cells: Region,
     viewport: { width: number; height: number },
   ): void {
     const gl = this.gl;
     const scratch = this.scratchFor(entry.width, entry.height);
     const c = entry.cell;
-    const all: Box = [0, 0, entry.width, entry.height];
-    const t = entry.taps;
-    // Each blur pass reads `taps` cells to either side, so earlier passes cover more.
-    const downCells = intersect([cells[0] - t, cells[1] - t, cells[2] + t, cells[3] + t], all);
-    const acrossCells = intersect([cells[0], cells[1] - t, cells[2], cells[3] + t], all);
+    const bounds: Box = [0, 0, entry.width, entry.height];
+    const down = kernelRegion(cells, entry.taps, entry.taps, bounds);
+    const across = kernelRegion(cells, 0, entry.taps, bounds);
 
     gl.disable(gl.BLEND);
     gl.enable(gl.SCISSOR_TEST);
@@ -284,7 +270,6 @@ export class FrostCache {
 
     gl.useProgram(this.down);
     gl.bindFramebuffer(gl.FRAMEBUFFER, scratch.down.framebuffer);
-    scissor(gl, downCells);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, source.target.texture);
     gl.uniform2f(this.uDown.uSourceSize, source.target.width, source.target.height);
@@ -293,23 +278,21 @@ export class FrostCache {
     // Enough bilinear samples to touch every source texel of a cell, at most 8 × 8.
     gl.uniform1i(this.uDown.uTaps, Math.min(8, Math.max(1, Math.ceil(texelsPerCell / 2))));
     gl.uniform1f(this.uDown.uGamma, entry.gamma);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    drawRegion(gl, down);
 
     gl.useProgram(this.blur);
     gl.uniform1i(this.uBlur.uTaps, entry.taps);
     gl.uniform1fv(this.uBlur.uWeights, entry.weights);
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, scratch.across.framebuffer);
-    scissor(gl, acrossCells);
     gl.bindTexture(gl.TEXTURE_2D, scratch.down.texture);
     gl.uniform2i(this.uBlur.uAxis, 1, 0);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    drawRegion(gl, across);
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, entry.blurred.framebuffer);
-    scissor(gl, cells);
     gl.bindTexture(gl.TEXTURE_2D, scratch.across.texture);
     gl.uniform2i(this.uBlur.uAxis, 0, 1);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    drawRegion(gl, cells);
   }
 
   private scratchFor(width: number, height: number): Scratch {
@@ -424,6 +407,22 @@ function subtract(box: Box, cut: Box, out: Box[]): void {
   if (cut[2] < x1) out.push([cut[2], top, x1, bottom]);
 }
 
-function scissor(gl: GL, box: Box): void {
-  gl.scissor(box[0], box[1], Math.max(0, box[2] - box[0]), Math.max(0, box[3] - box[1]));
+/** Include every tap this pass feeds, sharing the overlap of neighbouring strips. */
+function kernelRegion(cells: Region, x: number, y: number, bounds: Box): Region {
+  let region: Box[] = [];
+  for (const [left, top, right, bottom] of cells) {
+    const box = intersect([left - x, top - y, right + x, bottom + y], bounds);
+    // Bound the cost of subtracting strips on very fragmented pages. Computing a
+    // scratch texel twice is harmless, since all the inputs are identical.
+    if (!region.length || region.length >= MAX_VALID_BOXES) region.push(box);
+    else for (const piece of uncovered(region, box)) region = joinExact(region, piece);
+  }
+  return region;
+}
+
+function drawRegion(gl: GL, region: Region): void {
+  for (const [left, top, right, bottom] of region) {
+    gl.scissor(left, top, right - left, bottom - top);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
 }

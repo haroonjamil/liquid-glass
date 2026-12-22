@@ -77,7 +77,9 @@ test("glass far apart shares one frost texture, blurred only around each", () =>
   const first = cache.ensure("page", source("a"), 8, 1.4, [near, far], VIEW);
   // One frost texture, plus the downsample and across scratch.
   expect(recording.named("createTexture")).toHaveLength(3);
-  const blurred = passes().filter((_, index) => index % 3 === 2);
+  const drawn = passes();
+  expect(drawn).toHaveLength(6);
+  const blurred = drawn.slice(-2);
   expect(blurred).toEqual([
     [11, 11, 72, 56],
     [167, 120, 72, 57],
@@ -86,6 +88,27 @@ test("glass far apart shares one frost texture, blurred only around each", () =>
   const again = cache.ensure("page", source("a"), 8, 1.4, [far], VIEW);
   expect(again.texture).toBe(first.texture);
   expect(passes()).toHaveLength(0);
+});
+
+test("frost batches by target and downsamples overlapping kernels once without filling gaps", () => {
+  const { recording, cache, source, passes } = setup();
+  const left: Box = [100, 100, 200, 150];
+  const right: Box = [220, 100, 320, 150];
+  cache.ensure("page", source("a"), 8, 1.4, [left], VIEW);
+  passes();
+  cache.ensure("page", source("b"), 8, 1.4, [left, right], VIEW);
+  expect(recording.named("bindFramebuffer")).toHaveLength(3);
+  expect(recording.named("uniform1fv")).toHaveLength(1);
+  expect(passes()).toEqual([
+    [23, 23, 85, 32],
+    [30, 23, 34, 32],
+    [67, 23, 34, 32],
+    [30, 30, 34, 18],
+    [67, 30, 34, 18],
+  ]);
+  // Only the downsample bridged the gap. It still needs both blur passes.
+  cache.ensure("page", source("b"), 8, 1.4, [[206, 110, 211, 121]], VIEW);
+  expect(passes().length).toBeGreaterThan(0);
 });
 
 test("frosts of one size share their scratch targets; only the blurred texture is their own", () => {
