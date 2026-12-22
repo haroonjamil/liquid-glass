@@ -1,5 +1,5 @@
 import { expect, test } from "vite-plus/test";
-import type { BoxItem } from "../src/protocol";
+import type { BoxItem, BitmapItem } from "../src/protocol";
 import { Atlas } from "../src/render/atlas";
 import { DisplayList, INSTANCE_FLOATS, KIND_SHADOW } from "../src/render/display-list";
 import { ItemPainter } from "../src/render/painter";
@@ -239,4 +239,63 @@ test("the shadow mask uses the original box and clip even with offset, spread an
   expect(data[20]).toBe(KIND_SHADOW);
   expect(data[21]).toBe(0);
   expect(data[INSTANCE_FLOATS + 21]).toBe(0);
+});
+
+test("overlapping bitmaps alternate pages in paint order in a single draw per set of pages", () => {
+  const recording = recordingGl();
+  const atlas = new Atlas(recording.gl);
+  const list = new DisplayList();
+  // Each image occupies a page of its own. The fifth needs another set of samplers.
+  const bitmaps = [0, 1, 2, 3, 4].map((id) => ({
+    id,
+    image: { width: 4096, height: 4096, close() {} },
+    snapshot: false,
+  }));
+  const order = [0, 1, 0, 2, 3, 4, 0];
+  const upsert = order.map((bitmap, key) => ({
+    ...box(key, 0),
+    kind: "bitmap" as const,
+    bitmap,
+    source: { x: 0, y: 0, width: 20, height: 20 },
+  }));
+  const painter = new ItemPainter(recording.gl);
+  const apply = (items: BitmapItem[], reset = false) => {
+    list.apply(
+      {
+        reset,
+        scrollers: [],
+        clips: [],
+        upsert: items,
+        remove: [],
+        bitmaps: reset ? bitmaps : [],
+        releaseBitmaps: [],
+        backdrop: [0, 0, 0, 0],
+      },
+      atlas,
+    );
+    painter.sync(list, atlas, list.clipVersion);
+  };
+  apply(upsert, true);
+  const { data, groups } = list.instances(atlas);
+  expect(groups.get(0)?.runs).toEqual([
+    { start: 0, count: 5, page: 0 },
+    { start: 5, count: 1, page: 4 },
+    { start: 6, count: 1, page: 0 },
+  ]);
+  expect(order.map((_, i) => data[i * INSTANCE_FLOATS + 14])).toEqual([0, 1, 0, 2, 3, 0, 0]);
+  painter.setFrame(new Float32Array(4), 1, () => new Float32Array(8));
+  const counts = () => {
+    recording.calls.length = 0;
+    painter.paint(
+      0,
+      { framebuffer: {}, width: 100, height: 100 },
+      { space: 0, localOrigin: [0, 0], scale: 1, region: [0, 0, 100, 100] },
+      atlas,
+    );
+    return recording.named("drawArraysInstanced").map((call) => call.args[3]);
+  };
+  expect(counts()).toEqual([5, 1, 1]);
+  // The fifth page moving out of the paint lets the surrounding draws join.
+  apply([{ ...upsert[5], rect: { x: 500, y: 0, width: 1, height: 1 } }]);
+  expect(counts()).toEqual([7]);
 });

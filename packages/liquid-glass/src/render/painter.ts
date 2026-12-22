@@ -4,6 +4,7 @@ import {
   KIND_BITMAP,
   KIND_BOX,
   KIND_SHADOW,
+  PAGES_PER_DRAW,
   type DisplayList,
   type Group,
   type Run,
@@ -117,7 +118,7 @@ export function visibleRuns(
         top + data[o + 3]! + 2 * grow <= y0
       )
         continue;
-      // Only bitmaps read the page; anything else goes along with whichever is bound.
+      // Only bitmaps select pages. Other items can use any set of bindings.
       const needs = kind === KIND_BITMAP ? run.page : -1;
       if (start >= 0 && needs >= 0 && page >= 0 && needs !== page) {
         out.push({ start, count: end - start, page });
@@ -185,7 +186,10 @@ export class ItemPainter {
     gl.uniform1i(this.u.uScroll, UNIT_SCROLL);
     gl.uniform1i(this.u.uOwners, UNIT_OWNERS);
     gl.uniform1i(this.u.uClips, UNIT_CLIPS);
-    gl.uniform1i(this.u.uPage, UNIT_PAGE);
+    gl.uniform1iv(
+      this.u.uPage,
+      Int32Array.from({ length: PAGES_PER_DRAW }, (_, i) => UNIT_PAGE + i),
+    );
     // Empty tables still need storage so texelFetch has something to read.
     this.scroll.upload(new Float32Array(4), 1);
     this.scrollOnly.upload(new Float32Array(4), 1);
@@ -287,12 +291,7 @@ export class ItemPainter {
     if (!runs.length) return;
     if (!this.beginPaint(owner !== 0, target, options)) return;
     const gl = this.gl;
-    for (const run of runs) {
-      const page = (run.page >= 0 ? atlas.texture(run.page) : null) ?? this.empty;
-      drawState(gl).texture(UNIT_PAGE, page);
-      gl.bindVertexArray(this.vaoFor(run.start));
-      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, run.count);
-    }
+    for (const run of runs) this.drawRun(run, atlas);
     gl.bindVertexArray(null);
   }
 
@@ -309,14 +308,20 @@ export class ItemPainter {
     for (let index = 0; index < owners.length; index += 1) {
       const group = this.groups.get(owners[index]!);
       if (!group || group.count === 0) continue;
-      for (const run of group.runs) {
-        const page = (run.page >= 0 ? atlas.texture(run.page) : null) ?? this.empty;
-        drawState(gl).texture(UNIT_PAGE, page);
-        gl.bindVertexArray(this.vaoFor(run.start));
-        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, run.count);
-      }
+      for (const run of group.runs) this.drawRun(run, atlas);
     }
     gl.bindVertexArray(null);
+  }
+
+  private drawRun(run: Run, atlas: Atlas): void {
+    const gl = this.gl;
+    const state = drawState(gl);
+    // Keep every sampler complete, even when the last group has fewer pages.
+    const first = Math.max(0, run.page);
+    for (let i = 0; i < PAGES_PER_DRAW; i += 1)
+      state.texture(UNIT_PAGE + i, atlas.texture(first + i) ?? this.empty);
+    gl.bindVertexArray(this.vaoFor(run.start));
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, run.count);
   }
 
   /** Drop scene VAOs and versions while keeping the compiled shader and GL buffers for pooling. */

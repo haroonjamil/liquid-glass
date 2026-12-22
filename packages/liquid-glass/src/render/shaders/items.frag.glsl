@@ -18,7 +18,7 @@ flat in vec2 vBase;
 
 uniform highp sampler2D uScroll;
 uniform highp sampler2D uClips;
-uniform sampler2D uPage;
+uniform sampler2D uPage[4];
 
 out vec4 outColor;
 
@@ -74,7 +74,13 @@ void main() {
     vec2 low = min(vPaint.xy, vPaint.zw) + vExtra.xy * 0.5;
     vec2 high = max(vPaint.xy, vPaint.zw) - vExtra.xy * 0.5;
     vec2 uv = clamp(mix(vPaint.xy, vPaint.zw, along), low, high);
-    color = texture(uPage, uv);
+    // Sampler arrays require constant indices in GLSL ES 3.00. The choice is flat
+    // over each quad, and every atlas page has only level zero and linear filtering.
+    int page = int(vExtra.z);
+    if (page == 0) color = texture(uPage[0], uv);
+    else if (page == 1) color = texture(uPage[1], uv);
+    else if (page == 2) color = texture(uPage[2], uv);
+    else color = texture(uPage[3], uv);
     // Most bitmaps (text runs) are square: no rounded box to cover.
     if (max(max(vRadii.x, vRadii.y), max(vRadii.z, vRadii.w)) > 0.0) color *= cover(roundedBox(p, halfSize, vRadii));
   } else if (vKind == 2) {

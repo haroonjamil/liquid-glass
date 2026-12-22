@@ -9,7 +9,7 @@ layout(location = 0) in vec4 aRect;
 layout(location = 1) in vec4 aRadii;
 // box: fill; bitmap: uv rect in its atlas page (all colors premultiplied)
 layout(location = 2) in vec4 aPaint;
-// box: border widths (top, right, bottom, left); shadow: sigma, spread, x, y; bitmap: 1 / page size
+// box: border widths (top, right, bottom, left); shadow: sigma, spread, x, y; bitmap: 1 / page size, sampler index
 layout(location = 3) in vec4 aExtra;
 // box: border color; shadow: color
 layout(location = 4) in vec4 aInk;

@@ -1,4 +1,4 @@
-import type { Atlas } from "./atlas";
+import type { Atlas, Placement } from "./atlas";
 import type { Clip, DisplayListPatch, Item, Rect, Rgba, Scroller, SurfacePlace } from "../protocol";
 import { type Box, EMPTY, expand, fromRect, intersect, isEmpty, union } from "./rect";
 
@@ -20,7 +20,10 @@ export const KIND_BOX = 0;
 export const KIND_BITMAP = 1;
 export const KIND_SHADOW = 2;
 
-/** Consecutive instances drawn with one atlas page bound (-1: none needed). */
+/** One sampler per page in items.frag. The bitmap chooses one without changing paint order. */
+export const PAGES_PER_DRAW = 4;
+
+/** Consecutive instances drawn with the same atlas pages bound, starting at page (-1: none needed). */
 export interface Run {
   readonly start: number;
   readonly count: number;
@@ -290,7 +293,7 @@ export class DisplayList {
       let owners = this.bitmapOwners.get(item.bitmap);
       if (!owners) this.bitmapOwners.set(item.bitmap, (owners = new Set()));
       owners.add(item.owner);
-      this.writeBitmap(data, slot.start, item, place.x, place.y, place.pageWidth, place.pageHeight);
+      this.writeBitmap(data, slot.start, item, place);
     } else {
       let count = 0;
       for (let s = item.shadows.length - 1; s >= 0; s -= 1) {
@@ -771,11 +774,12 @@ export class DisplayList {
           owners.add(owner);
           const place = atlas.get(item.bitmap);
           if (!place) continue;
-          if (runPage !== -1 && runPage !== place.page) {
+          const first = place.page - (place.page % PAGES_PER_DRAW);
+          if (runPage !== -1 && runPage !== first) {
             runs.push({ start: runStart, count: cursor - runStart, page: runPage });
             runStart = cursor;
           }
-          runPage = place.page;
+          runPage = first;
           itemSlots.set(item.key, {
             start: cursor,
             count: 1,
@@ -784,7 +788,7 @@ export class DisplayList {
             kind: "bitmap",
             page: place.page,
           });
-          this.writeBitmap(data, cursor, item, place.x, place.y, place.pageWidth, place.pageHeight);
+          this.writeBitmap(data, cursor, item, place);
           cursor += 1;
           continue;
         }
@@ -876,10 +880,7 @@ export class DisplayList {
     data: Float32Array,
     at: number,
     item: Item & { kind: "bitmap" },
-    x: number,
-    y: number,
-    pageWidth: number,
-    pageHeight: number,
+    { x, y, pageWidth, pageHeight, page }: Placement,
   ): void {
     const o = this.writeCommon(data, at, item, KIND_BITMAP);
     const s = item.source;
@@ -889,7 +890,7 @@ export class DisplayList {
     data[o + 11] = (y + s.y + s.height) / pageHeight;
     data[o + 12] = 1 / pageWidth;
     data[o + 13] = 1 / pageHeight;
-    data[o + 14] = 0;
+    data[o + 14] = page % PAGES_PER_DRAW;
     data[o + 15] = 0;
     data[o + 16] = 0;
     data[o + 17] = 0;
