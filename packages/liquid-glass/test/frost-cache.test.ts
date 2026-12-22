@@ -128,6 +128,30 @@ test("frosts of one size share their scratch targets; only the blurred texture i
   expect(recording.named("deleteTexture")).toHaveLength(7);
 });
 
+test("downsampling selects the full bilinear grid for each cell size, up to 8 by 8", () => {
+  const { recording, cache, source } = setup();
+  // Sigma 10 gives a four CSS pixel cell. Cross each two-texel threshold by
+  // a fraction of a texel, including the cap on very dense targets.
+  for (let taps = 1; taps <= 8; taps += 1) {
+    for (const width of [(taps - 1) * 400 + 1, taps * 400, taps * 400 + 1]) {
+      const page = source(`${taps}-${width}`);
+      recording.calls.length = 0;
+      cache.ensure(
+        "page",
+        { ...page, target: { ...page.target, width } },
+        10,
+        1.4,
+        [[100, 100, 200, 150]],
+        VIEW,
+      );
+      const grid = recording
+        .named("uniform1i")
+        .find((call) => recording.uniformName(call.args[0]) === "uTaps");
+      expect(grid?.args[1]).toBe(Math.min(8, Math.ceil(width / 400)));
+    }
+  }
+});
+
 test("the blur's weights are worked out once per frost, as the shader did per pixel", () => {
   const { recording, cache, source } = setup();
   cache.ensure("page", source("a"), 8, 1.4, [[100, 100, 200, 150]], VIEW);

@@ -15,6 +15,11 @@ uniform float uGamma;
 
 out vec4 outColor;
 
+vec3 sampleAt(float u, float v, vec3 gamma) {
+  vec4 texel = texture(uSource, vec2(u, v));
+  return pow(max(texel.rgb, vec3(0.0)), gamma);
+}
+
 void main() {
   vec2 origin = (gl_FragCoord.xy - 0.5) * uCell;
   // The samples lie on a grid: each column's u and each row's v, worked out once.
@@ -28,14 +33,18 @@ void main() {
   }
   vec3 gamma = vec3(uGamma);
   vec3 sum = vec3(0.0);
-  for (int y = 0; y < 8; y += 1) {
-    if (y >= uTaps) break;
-    for (int x = 0; x < 8; x += 1) {
-      if (x >= uTaps) break;
-      vec4 texel = texture(uSource, vec2(columns[x], rows[y]));
-      sum += pow(max(texel.rgb, vec3(0.0)), gamma);
-    }
-  }
+  // Static bounds let the compiler unroll the grid and use constant indices.
+  // Keep the samples in row-major order and the macro on one line for minification.
+#define GRID(N) for (int y = 0; y < N; y += 1) for (int x = 0; x < N; x += 1) sum += sampleAt(columns[x], rows[y], gamma)
+  if (uTaps == 1) { GRID(1); }
+  else if (uTaps == 2) { GRID(2); }
+  else if (uTaps == 3) { GRID(3); }
+  else if (uTaps == 4) { GRID(4); }
+  else if (uTaps == 5) { GRID(5); }
+  else if (uTaps == 6) { GRID(6); }
+  else if (uTaps == 7) { GRID(7); }
+  else { GRID(8); }
+#undef GRID
   // Glass reads only the frost's color, so its alpha stays opaque.
   outColor = vec4(sum / float(uTaps * uTaps), 1.0);
 }
