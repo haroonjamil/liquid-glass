@@ -20,7 +20,7 @@ const body = (grown: number, dx = 0): Shape[] => [
 const rest = restingRoom(0);
 const tick = 1000 / 60;
 
-test("a press stays within the room at rest, a pull gets more before it needs it", () => {
+test("a press stays within the room at rest, a pull gets more when it needs it", () => {
   const watch = createRoomWatch();
   let now = 0;
   const wants = (shapes: Shape[]) => watch.wants(shapes, size, 11, rest, (now += tick));
@@ -28,9 +28,10 @@ test("a press stays within the room at rest, a pull gets more before it needs it
   for (const grown of [1, 2.5, 4, 5.5, 7, 8, 8.5, 8.8]) expect(wants(body(grown))).toBe(false);
   let asked = 0;
   for (let dx = 0; dx <= 60 && !asked; dx += 2) if (wants(body(8.8, dx))) asked = dx;
-  // The body, its outline and its shadow still fit, with time for a canvas to arrive.
-  expect(asked).toBeGreaterThan(0);
-  expect(asked + 8.8 + 3 + 11).toBeLessThan(rest.x);
+  // With the px of outline around a body and its shadow, it would not fit any more, nor sooner.
+  const reach = asked + 8.8 + 11;
+  expect(reach).toBeGreaterThan(rest.x - 5);
+  expect(reach).toBeLessThan(rest.x + 2);
 });
 
 test("the room is kept until some time after it was last needed", () => {

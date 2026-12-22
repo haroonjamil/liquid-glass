@@ -3,7 +3,7 @@ import type { Material, Shape, SurfaceFrame } from "../src/protocol";
 import { Renderer } from "../src/render/renderer";
 import { recordingGl } from "./gl-stub";
 
-/** How large placeholders are presented on iOS, and when glass under them redraws them. */
+/** What the page is given to show on iOS, and when glass under other glass redraws it. */
 
 const material = (frost: number): Material => ({
   kind: "regular",
@@ -50,77 +50,52 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 function setup(ids: number[], ios = true) {
-  const presented: string[] = [];
+  const copied: string[] = [];
+  let taken = 0;
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
   const canvas = {
     width: 256,
     height: 256,
-    transferToImageBitmap: () => ({ size: `${canvas.width}x${canvas.height}`, close() {} }),
+    transferToImageBitmap: () => {
+      taken += 1;
+      return { width: canvas.width, height: canvas.height, close() {} };
+    },
   } as unknown as OffscreenCanvas;
   const renderer = new Renderer(canvas, recordingGl().gl, ios);
   for (const id of ids) {
-    const contexts: Record<string, unknown> = {
-      "2d": {
-        globalCompositeOperation: "",
-        clearRect() {},
-        drawImage: () => presented.push(`${id} copied`),
-      },
-      bitmaprenderer: {
-        transferFromImageBitmap: (bitmap: { size: string }) =>
-          presented.push(`${id} handed over at ${bitmap.size}`),
-      },
-    };
-    let kind = "";
-    const placeholder = {
-      width: 1,
-      height: 1,
-      // A canvas has one kind of context for life.
-      getContext(asked: string) {
-        kind ||= asked;
-        return kind === asked ? contexts[asked] : null;
-      },
+    const context = {
+      globalCompositeOperation: "",
+      clearRect() {},
+      drawImage: () => copied.push(`${id}`),
     };
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-    renderer.attach(id, placeholder as unknown as OffscreenCanvas);
+    const own = { width: 1, height: 1, getContext: () => context } as unknown as OffscreenCanvas;
+    renderer.attach(id, ios ? null : own);
   }
-  /** Another canvas for a surface, which says `name` when something is shown on it. */
-  const attachAs = (id: number, as: "cast" | "next", name: string) => {
-    const shown = (what: string) => presented.push(`${name} ${what}`);
-    const one = {
-      width: 1,
-      height: 1,
-      getContext: (asked: string) =>
-        asked === "2d"
-          ? {
-              globalCompositeOperation: "",
-              clearRect() {},
-              drawImage: () => shown(`copied at ${one.width}x${one.height}`),
-            }
-          : { transferFromImageBitmap: (b: { size: string }) => shown(`handed over at ${b.size}`) },
-    };
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-    renderer.attach(id, one as unknown as OffscreenCanvas, as);
-  };
   let sequence = 0;
-  /** Draws a frame and says what it presented. */
-  const render = (surfaces: SurfaceFrame[], hold = false, scrolled = 0) => {
+  /** Draws a frame and says what it leaves for the page to show. */
+  const render = (surfaces: SurfaceFrame[], scrolled = 0) => {
     sequence += 1;
-    presented.length = 0;
-    const timings = renderer.render(
-      {
-        type: "frame",
-        sequence,
-        time: now,
-        viewport: { width: 400, height: 800, dpr: 3 },
-        scroll: Float32Array.of(0, 0, scrolled),
-        surfaces,
-        offscreen: [],
-      },
-      hold,
+    copied.length = taken = 0;
+    const { held } = renderer.render({
+      type: "frame",
+      sequence,
+      time: now,
+      viewport: { width: 400, height: 800, dpr: 3 },
+      scroll: Float32Array.of(0, 0, scrolled),
+      surfaces,
+      offscreen: [],
+    });
+    const pictures = renderer.takePictures();
+    const parts = pictures.flatMap((picture) => picture.parts);
+    const shown = parts.map(
+      (part) =>
+        `${part.surface}${part.cast ? " shadow" : ""} ${part.canvasWidth}x${part.canvasHeight}`,
     );
-    return { presented: [...presented], held: timings.held };
+    const drawn = parts.map((part) => `${part.surface}`).sort();
+    return { pictures, parts, shown, drawn, held, copied: [...copied], taken };
   };
-  return { render, renderer, presented, attachAs };
+  return { render, renderer };
 }
 
 /** A page whose content ends behind the glass, so that glass moving over it changes. */
@@ -170,56 +145,41 @@ const surface = (
 });
 const materials: Record<number, Material> = {};
 
-test("on iOS a large placeholder is handed the canvas's pixels, small ones share a copy", () => {
-  const { render } = setup([1, 2, 3]);
+test("on iOS a frame is one picture, with a place in it for every canvas", () => {
+  const { render, renderer } = setup([1, 2, 3]);
   const frame = [
     surface(1, [20, 20, 40, 30]),
     surface(2, [90, 20, 40, 30]),
     surface(3, [40, 300, 300, 200]),
   ];
-  expect(render(frame).presented).toEqual([
-    "1 copied",
-    "2 copied",
-    // (300 + 40) x (200 + 40) CSS px at 3x: exactly its own size, so nothing is scaled.
-    "3 handed over at 1020x720",
-  ]);
+  const { pictures, parts, shown, taken } = render(frame);
+  // (300 + 40) x (200 + 40) CSS px at 3x: exactly its own size, so nothing is scaled.
+  expect(shown.sort()).toEqual(["1 240x210", "2 240x210", "3 1020x720"]);
+  expect(pictures).toHaveLength(1);
+  expect(taken).toBe(1);
+  const { bitmap } = pictures[0]!;
+  for (const [index, a] of parts.entries()) {
+    expect(a.x + a.width).toBeLessThanOrEqual(bitmap.width);
+    expect(a.y + a.height).toBeLessThanOrEqual(bitmap.height);
+    for (const b of parts.slice(index + 1)) {
+      const apart =
+        a.x + a.width <= b.x ||
+        b.x + b.width <= a.x ||
+        a.y + a.height <= b.y ||
+        b.y + b.height <= a.y;
+      expect(apart).toBe(true);
+    }
+  }
+  // What one frame drew is not shown with the next, and nothing new is no picture at all.
+  expect(renderer.takePictures()).toEqual([]);
+  expect(render(frame)).toMatchObject({ pictures: [], taken: 0 });
 });
 
-test("a held frame is drawn at once and shown all together when it is due", () => {
-  const { render, renderer, presented } = setup([1, 2]);
-  const frame = [surface(1, [20, 20, 40, 30]), surface(2, [40, 300, 300, 200])];
-  expect(render(frame, true).presented).toEqual([]);
-  renderer.present();
-  expect(presented).toEqual(["1 copied", "2 handed over at 1020x720"]);
-  // Nothing is left to show, and what one frame drew is not shown with the next.
-  presented.length = 0;
-  renderer.present();
-  expect(presented).toEqual([]);
-});
-
-test("elsewhere every placeholder is copied", () => {
+test("elsewhere the worker shows what it draws itself", () => {
   const { render } = setup([1], false);
-  expect(render([surface(1, [40, 300, 300, 200])]).presented).toEqual(["1 copied"]);
-});
-
-test("surfaces that move together share one canvas size, and get their own once still", () => {
-  const { render } = setup([1, 2]);
-  const panel = surface(1, [20, 400, 340, 300]);
-  const button = (light: number) => surface(2, [20, 20, 200, 100], { light });
-  // A canvas resized from one to the other would cost WebKit most of a frame, every frame.
-  expect(render([panel, button(0)]).presented).toEqual([
-    "1 handed over at 1140x1020",
-    "2 handed over at 1140x1020",
-  ]);
-  now += 1000 / 120;
-  const moving = render([panel, button(0.1)]);
-  expect(moving.presented).toEqual(["2 handed over at 1140x1020"]);
-  // The worker draws the last frame again when that is due.
-  now += moving.held;
-  const still = render([panel, button(0.1)]);
-  expect(still).toEqual({ presented: ["2 handed over at 720x420"], held: 0 });
-  now += 1000;
-  expect(render([panel, button(0.1)]).presented).toEqual([]);
+  const { copied, pictures } = render([surface(1, [40, 300, 300, 200])]);
+  expect(copied).toEqual(["1"]);
+  expect(pictures).toEqual([]);
 });
 
 test("a frosted panel waits with changes under it that its blur hides, and no others", () => {
@@ -230,35 +190,34 @@ test("a frosted panel waits with changes under it that its blur hides, and no ot
     surface(2, [20, 120, 360, 200], { frost: 8, light: panel }),
     surface(3, [100, 150, 200, 100], { frost: 8 }),
   ];
-  const drawn = (presented: string[]) => presented.map((p) => p[0]).sort();
-  expect(render(frame({})).presented.length).toBe(3);
+  expect(render(frame({})).drawn).toEqual(["1", "2", "3"]);
   let light = 0;
   for (let i = 0; i < 24; i += 1) {
     now += 1000 / 120;
     light += 0.01;
-    const { presented, held } = render(frame({ light }));
+    const { drawn, held } = render(frame({ light }));
     // Only the button under them, on every frame.
-    expect(presented).toEqual(["1 copied"]);
+    expect(drawn).toEqual(["1"]);
     expect(held).toBeGreaterThan(0);
   }
   // The button is still now. What was left for later is drawn when it is due, one a frame.
   const turns: string[] = [];
   for (let i = 0; i < 4; i += 1) {
-    const { presented, held } = render(frame({ light }));
-    turns.push(...presented.map((p) => p[0]));
+    const { drawn, held } = render(frame({ light }));
+    turns.push(...drawn);
     if (!held) break;
     now += held;
   }
   expect(turns).toEqual(["2", "3"]);
-  expect(render(frame({ light })).presented).toEqual([]);
+  expect(render(frame({ light })).drawn).toEqual([]);
   // Half the blur is 4 px: a button that moves further shows through it at once.
   now += 8;
-  expect(drawn(render(frame({ light, x: 153 })).presented)).toEqual(["1"]);
+  expect(render(frame({ light, x: 153 })).drawn).toEqual(["1"]);
   now += 8;
-  expect(drawn(render(frame({ light, x: 156 })).presented)).toEqual(["1", "2", "3"]);
+  expect(render(frame({ light, x: 156 })).drawn).toEqual(["1", "2", "3"]);
   // And a change of its own never waits.
   now += 8;
-  expect(drawn(render(frame({ light, x: 157, panel: 0.1 })).presented)).toContain("2");
+  expect(render(frame({ light, x: 157, panel: 0.1 })).drawn).toContain("2");
 });
 
 test("a control on a frosted panel waits with changes that the panel's blur hides", () => {
@@ -269,13 +228,12 @@ test("a control on a frosted panel waits with changes that the panel's blur hide
     surface(2, [20, 120, 360, 200], { frost: 8 }),
     surface(3, [100, 150, 200, 100], { frost: 2 }),
   ];
-  const drawn = (presented: string[]) => presented.map((p) => p[0]).sort();
   render(frame(150));
   now += 8;
   // More than half the control's own blur, but it sees the button through the panel.
-  expect(drawn(render(frame(153)).presented)).toEqual(["1"]);
+  expect(render(frame(153)).drawn).toEqual(["1"]);
   now += 8;
-  expect(drawn(render(frame(156)).presented)).toEqual(["1", "2", "3"]);
+  expect(render(frame(156)).drawn).toEqual(["1", "2", "3"]);
 });
 
 test("a frosted panel still waits after it scrolled along with the glass under it", () => {
@@ -285,79 +243,43 @@ test("a frosted panel still waits after it scrolled along with the glass under i
     surface(1, [150, 300 - y, 60, 40], { light }),
     surface(2, [20, 320 - y, 360, 100], { frost: 8 }),
   ];
-  const draw = (y: number, light = 0) => render(frame(y, light), false, y).presented;
-  expect(draw(0).length).toBe(2);
+  const draw = (y: number, light = 0) => render(frame(y, light), y).drawn;
+  expect(draw(0)).toEqual(["1", "2"]);
   now += 8;
   // Everything moved together, so nothing looks different and nothing is drawn.
   expect(draw(50)).toEqual([]);
   now += 8;
   // The panel was drawn where it no longer is, but the button is where it was for the panel.
-  expect(draw(50, 0.1)).toEqual(["1 copied"]);
-});
-
-test("a few large placeholders each get a canvas of exactly their own size while they move", () => {
-  const { render } = setup([1, 2]);
-  const bars = (light: number) => [
-    surface(1, [20, 700, 240, 60], { light }),
-    surface(2, [20, 100, 200, 80], { light }),
-  ];
-  const own = ["1 handed over at 840x300", "2 handed over at 720x360"];
-  expect(render(bars(0)).presented.sort()).toEqual(own);
-  now += 1000 / 60;
-  const moving = render(bars(0.1));
-  expect(moving.presented.sort()).toEqual(own);
-  // Nothing was scaled, so nothing is left to put right at rest.
-  expect(moving.held).toBe(0);
+  expect(draw(50, 0.1)).toEqual(["1"]);
 });
 
 test("a shadow has a small canvas of its own, drawn only when the shadow changes", () => {
-  const { render, attachAs } = setup([1]);
-  attachAs(1, "cast", "shadow");
+  const { render, renderer } = setup([1]);
+  renderer.attach(1, null, true);
   const wide = [80, 80, 80, 80] as const;
-  const bar = (light: number, width = 240): SurfaceFrame => ({
+  const bar = (light: number, width = 240, shade = 0): SurfaceFrame => ({
     ...surface(1, [60, 600, width, 60], { light }),
     cast: wide,
     material: {
       ...material(0),
-      shadow: { x: 0, y: 8, blur: 48, spread: 0, color: [0, 0, 0, 0.36] },
+      shadow: { x: 0, y: 8, blur: 48, spread: 0, color: [0, 0, 0, 0.36 + shade] },
     },
   });
   // (240 + 160) x (60 + 160) CSS px in pixels of a quarter of the shadow's sigma of 24: 6 px.
-  expect(render([bar(0)]).presented).toEqual([
-    "shadow copied at 67x37",
-    "1 handed over at 840x300",
-  ]);
+  const first = render([bar(0)]);
+  expect(first.shown.sort()).toEqual(["1 840x300", "1 shadow 67x37"]);
+  // Both in one picture: each costs the worker a wait for the GPU.
+  expect(first.taken).toBe(1);
   now += 1000 / 60;
-  expect(render([bar(0)]).presented).toEqual([]);
-  // Another light on the glass is no other shadow.
-  const lit = bar(0.1);
+  expect(render([bar(0)]).shown).toEqual([]);
   now += 1000 / 60;
-  expect(render([lit]).presented).toContain("1 handed over at 840x300");
+  expect(render([bar(0.1)]).shown).toContain("1 840x300");
   now += 1000 / 60;
-  expect(render([bar(0.1, 250)]).presented).toContain("shadow copied at 69x37");
-});
-
-test("a canvas is drawn along with the one that replaces it, until that is on screen", () => {
-  const { render, renderer, attachAs } = setup([1]);
-  const snug = [20, 20, 20, 20] as const;
-  const roomy = [60, 60, 60, 60] as const;
-  const bar = (light: number, bleed: SurfaceFrame["bleed"], was?: SurfaceFrame["bleed"]) => ({
-    ...surface(1, [60, 600, 240, 60], { light }),
-    bleed,
-    ...(was && { was }),
-  });
-  render([bar(0, snug)]);
-  attachAs(1, "next", "next");
-  for (const light of [0, 0.1]) {
-    now += 1000 / 60;
-    expect(render([bar(light, roomy, snug)]).presented.sort()).toEqual([
-      "1 handed over at 840x300",
-      "next handed over at 1080x540",
-    ]);
-  }
-  renderer.swapped(1);
+  expect(render([bar(0.1, 250)]).shown).toContain("1 shadow 69x37");
+  // And a shadow that only gets darker is not drawn again all around the glass.
   now += 1000 / 60;
-  render([bar(0.1, roomy)]);
-  now += 1000 / 60;
-  expect(render([bar(0.2, roomy)]).presented).toEqual(["next handed over at 1080x540"]);
+  const { parts } = render([bar(0.1, 250, 0.1)]);
+  const glass = parts.filter((part) => !part.cast);
+  expect(parts.some((part) => part.cast)).toBe(true);
+  for (const part of glass) expect(part.width * part.height).toBeLessThan(870 * 300);
 });

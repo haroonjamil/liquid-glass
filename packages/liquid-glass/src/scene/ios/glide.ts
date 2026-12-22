@@ -25,10 +25,10 @@ import { loop } from "../pacer";
 export const glide = {
   /**
    * How long after its tick a value shows, ms: when the glass of that tick does, so that the two
-   * move together. Measured on an iPhone 15 Pro (iOS 27) by filming one beside the other; it goes
-   * with `loop.afterVsyncMs`, as the glass always makes the same refresh.
+   * move together. By filming an iPhone 15 Pro (iOS 27), what the page paints in a rendering
+   * update shows 32 ms after its vsync, and glass is painted in the one after its tick.
    */
-  latencyMs: 28,
+  latencyMs: 32 + 1000 / loop.iosHz,
   /** Values further apart than this (a tick and a half) had a rest between them, ms. */
   restMs: 1500 / loop.iosHz,
   /** How far apart the frames of a plan are, ms: as close as the compositor shows them. */

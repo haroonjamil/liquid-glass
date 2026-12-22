@@ -6,10 +6,8 @@
  * canvas with room for that is several times the glass that lies still in it: with it, a page that
  * scrolls under a few buttons and a bar misses a refresh every other frame.
  *
- * So at rest a canvas has room for a press and no more. When the glass is about to outgrow it, a
- * roomy canvas is drawn beside it and takes its place once its first picture has arrived, and some
- * time after everything has come back the other way round. The canvas on screen never changes size
- * for it: a canvas and what it shows don't change in the same refresh there, which flashes.
+ * So at rest a canvas has room for a press and no more. The frame in which the glass outgrows it
+ * is drawn with full room, and some time after everything has come back it gets small again.
  */
 
 import { lensReach, shapesOverhang } from "../../core/backdrop";
@@ -20,10 +18,8 @@ export const room = {
   restPx: 30,
   /** What a lens that lifts in place has beside its ring of shadow, px. */
   lensPx: { x: 18, y: 12 },
-  /** Not worth a second canvas for less than this per side, px. */
+  /** Not worth changing size for less than this per side, px. */
   worthPx: 16,
-  /** How long a new canvas takes to arrive: room is made for where the glass will be by then. */
-  aheadMs: 40,
   /** Back to the small one this long after the glass last needed more, ms. */
   holdMs: 1000,
 } as const;
@@ -57,25 +53,16 @@ export interface RoomWatch {
 
 export function createRoomWatch(): RoomWatch {
   let seen: readonly Shape[] | null = null;
-  let seenAt = -Infinity;
-  let x = 0;
-  let y = 0;
+  let over: Room = { x: 0, y: 0 };
   let until = -Infinity;
   return {
     get until() {
       return until;
     },
     wants(shapes, size, shadow, rest, now) {
-      const changed = shapes !== seen;
-      const at = changed ? shapesOverhang(shapes, size) : { x, y };
-      const past = now - seenAt;
-      const ahead = changed && past > 0 && past < 50 ? room.aheadMs / past : 0;
-      const outgrows = (is: number, was: number, most: number) =>
-        is + shadow + Math.max(0, is - was) * ahead > most;
-      if (outgrows(at.x, x, rest.x) || outgrows(at.y, y, rest.y)) until = now + room.holdMs;
-      ({ x, y } = at);
-      if (changed) seenAt = now;
+      if (shapes !== seen) over = shapesOverhang(shapes, size);
       seen = shapes;
+      if (over.x + shadow > rest.x || over.y + shadow > rest.y) until = now + room.holdMs;
       return now < until;
     },
   };

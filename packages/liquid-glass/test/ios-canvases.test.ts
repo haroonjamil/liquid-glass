@@ -4,7 +4,7 @@ import type { Shape } from "../src/protocol";
 import type { RenderClient } from "../src/render/client";
 import { createGlassScene, primeEngineModules } from "../src/scene/scene";
 
-/** Which canvases a surface has on iOS: one for its shadow, and one with more room when needed. */
+/** Which canvases a surface has on iOS: one for its glass and one for its shadow. */
 
 let restore: (() => void)[] = [];
 beforeEach(() => {
@@ -54,8 +54,7 @@ async function setup(ios: boolean) {
     (options) => {
       draw = () => options.onReady();
       return {
-        attach: (_id, _canvas, as) => calls.push(`attach ${as ?? "glass"}`),
-        swapped: () => calls.push("swapped"),
+        attach: (_id, _canvas, cast) => calls.push(`attach ${cast ? "cast" : "glass"}`),
         detach() {},
         display() {},
         frame: (update) => frames.push(update),
@@ -95,10 +94,17 @@ async function setup(ios: boolean) {
       now += passed;
       draw();
     },
-    /** The worker's pictures of the last frame reach the page. */
+    /** The page is given the pictures of the last frame, and shows them. */
     deliver() {
-      for (const canvas of canvases()) canvas.width = 500;
-      present(frames.at(-1)!.sequence, now);
+      const { sequence, surfaces, viewport } = frames.at(-1)!;
+      const { bleed, size } = surfaces[0]!;
+      const [canvas] = canvases();
+      canvas!.width = Math.ceil((size.width + bleed[1] + bleed[3]) * viewport.dpr);
+      canvas!.height = Math.ceil((size.height + bleed[0] + bleed[2]) * viewport.dpr);
+      present(sequence, now);
+    },
+    /** The display's next refreshes. */
+    refresh() {
       for (let i = 0; i < 4; i += 1) {
         const batch = queued;
         queued = [];
@@ -133,40 +139,31 @@ test("elsewhere a surface has one canvas with room for everything", async () => 
   scene.destroy();
 });
 
-test("glass pulled out of its canvas gets a roomy one, and a snug one back once it rests", async () => {
-  const { scene, handle, calls, canvases, last, draw, deliver } = await setup(true);
+test("glass pulled out of its canvas gets room in that frame, and gives it back once it rests", async () => {
+  const { scene, handle, calls, canvases, last, draw, deliver, refresh } = await setup(true);
   deliver();
-  const [first] = canvases();
+  refresh();
+  const [canvas] = canvases();
+  const width = () => parseFloat(canvas!.style.width);
+  const wide = ({ bleed }: ReturnType<typeof last>) => 200 + bleed[1] + bleed[3];
   const snug = last().bleed;
-  calls.length = 0;
+  expect(width()).toBe(wide(last()));
   handle.setShapes([shape(40)]);
   draw();
-  expect(calls).toEqual(["attach next"]);
-  // Both are drawn, the old one is on screen.
-  expect(last().was).toEqual(snug);
   expect(last().bleed[1]).toBeGreaterThan(70);
-  const [shown, next] = canvases();
-  expect(shown).toBe(first);
-  expect(shown!.style.opacity).toBe("");
-  expect(next!.style.opacity).toBe("0");
-  // The size of the canvas on screen never changes for it.
-  expect(parseFloat(shown!.style.width)).toBe(200 + snug[1] + snug[3]);
+  // The box waits for the picture of its size, and changes in the same task as that is shown.
+  expect(width()).toBe(200 + snug[1] + snug[3]);
   deliver();
-  expect(calls).toEqual(["attach next", "swapped"]);
-  expect(canvases()).toHaveLength(2);
-  expect(canvases()[0]).toBe(next);
-  expect(next!.style.opacity).toBe("");
-  draw();
-  expect(last().was).toBeUndefined();
-  // Back in its place: it keeps its room for a while, then lets it go the same way.
+  expect(width()).toBe(wide(last()));
+  // Back in its place it keeps its room for a while.
   handle.setShapes([shape(0)]);
   draw();
-  expect(calls).toHaveLength(2);
+  expect(last().bleed[1]).toBeGreaterThan(70);
   draw(1200);
-  expect(calls.at(-1)).toBe("attach next");
   expect(last().bleed).toEqual(snug);
   deliver();
-  expect(calls.at(-1)).toBe("swapped");
-  expect(parseFloat(canvases()[0]!.style.width)).toBe(200 + snug[1] + snug[3]);
+  expect(width()).toBe(200 + snug[1] + snug[3]);
+  // All on the canvases it started with.
+  expect(calls).toEqual(["attach glass", "attach cast"]);
   scene.destroy();
 });

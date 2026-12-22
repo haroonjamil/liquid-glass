@@ -139,7 +139,6 @@ test("native labels survive slow startup, context loss and renderer failure whil
       callbacks = options;
       return {
         attach() {},
-        swapped() {},
         detach() {},
         display() {},
         dispose() {},
@@ -219,7 +218,6 @@ test("popups keep their own shaped preview instead of the CSS fallback body unti
       callbacks = options;
       return {
         attach() {},
-        swapped() {},
         detach() {},
         display() {},
         dispose() {},
@@ -278,7 +276,6 @@ function primeTestScene(
 ) {
   const fakeClient: RenderClient = {
     attach: () => {},
-    swapped: () => {},
     detach: () => {},
     display: () => {},
     frame,
@@ -600,7 +597,6 @@ test("the scene tells the worker which glass motion its surfaces can show, once 
   const prepared: (readonly string[])[] = [];
   const fakeClient: RenderClient = {
     attach: () => {},
-    swapped: () => {},
     detach: () => {},
     display: () => {},
     frame: () => {},

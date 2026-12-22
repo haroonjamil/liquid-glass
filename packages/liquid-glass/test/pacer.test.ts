@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vite-plus/test";
-import { createFrameClock, createPacer, loop } from "../src/scene/pacer";
+import { createPacer, loop } from "../src/scene/pacer";
 import { createTelemetry } from "../src/scene/telemetry";
 
 const saved = {
@@ -15,24 +15,12 @@ afterEach(() => {
   Object.assign(globalThis, saved);
 });
 
-test("iOS draws immediately after late messages without replaying missed slots", () => {
+/** The times iOS glass is drawn at, on a page updated at `times`. */
+function drawnAt(times: readonly number[]): number[] {
+  let queued: FrameRequestCallback[] = [];
   display();
-  vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
-  const queue: Array<() => void> = [];
-  vi.stubGlobal(
-    "MessageChannel",
-    class {
-      receive = () => {};
-      port1 = {
-        addEventListener: (_: string, fn: () => void) => {
-          this.receive = fn;
-        },
-        start() {},
-        close() {},
-      };
-      port2 = { postMessage: () => queue.push(this.receive), close() {} };
-    },
-  );
+  vi.useFakeTimers({ toFake: ["performance"] });
+  globalThis.requestAnimationFrame = (callback) => queued.push(callback);
   const draws: number[] = [];
   const pacer = createPacer({
     gesture: true,
@@ -48,42 +36,44 @@ test("iOS draws immediately after late messages without replaying missed slots",
     park() {},
   });
   pacer.wake();
-  const deliver = (delay: number) => {
-    vi.advanceTimersByTime(delay);
-    expect(queue).toHaveLength(1);
-    queue.shift()!();
-  };
-  deliver(0);
-  deliver(18);
-  deliver(18);
-  deliver(106);
-  // One frame per message however late it is, each at its own place on the 60 Hz grid.
-  const grid = draws.map((at) => (at - loop.afterVsyncMs) / (1000 / loop.iosHz));
-  const due = (at: number) =>
-    Math.floor((at - loop.afterVsyncMs + loop.slackMs) / (1000 / loop.iosHz));
-  expect(grid.map((frame) => Math.round(frame))).toEqual([0, 18, 36, 142].map(due));
-  for (const frame of grid) expect(frame).toBeCloseTo(Math.round(frame), 6);
-  deliver(0);
-  expect(queue).toHaveLength(0);
-  expect(vi.getTimerCount()).toBe(1);
+  const start = performance.now();
+  for (const time of times) {
+    vi.advanceTimersByTime(start + time - performance.now());
+    const due = queued;
+    queued = [];
+    for (const callback of due) callback(start + time);
+  }
   pacer.destroy();
-  expect(vi.getTimerCount()).toBe(0);
+  vi.useRealTimers();
+  return draws.map((at) => Math.round(at - start));
+}
+
+const updates = (gaps: readonly number[]): number[] => {
+  let at = 0;
+  return gaps.map((gap) => (at += gap));
+};
+
+test("iOS draws in every update of a page that runs at 60 Hz, late ones included", () => {
+  // A late update comes a slot of the 120 Hz display later, and the next one makes up for it.
+  const times = updates([8, 17, 17, 25, 8, 17, 17, 25, 8, 25, 8, 17]);
+  expect(drawnAt(times)).toEqual(times);
 });
 
-test("timers that fire early, late or on a rounded clock all draw the frame that is due", () => {
-  const clock = createFrameClock();
-  const frame = 1000 / loop.iosHz;
-  const vsync = 5.2;
-  // rAF at 60 Hz, its timestamps rounded to 1 ms and now and then late.
-  for (let i = 0; i < 40; i += 1) clock.see(Math.round(vsync + i * frame + (i % 7 === 0 ? 1 : 0)));
-  const due = vsync + 100 * frame + loop.afterVsyncMs;
-  const at = clock.frameAt(due);
-  expect(Math.abs(at - due)).toBeLessThan(0.6);
-  for (const late of [-0.9, 0, 1, 4, 6]) expect(clock.frameAt(due + late)).toBeCloseTo(at, 6);
-  expect(clock.frameAt(due + frame)).toBeCloseTo(at + frame, 6);
-  // The second sample of a frame belongs to that frame, so it reads input without drawing.
-  expect(clock.frameAt(clock.sampleAfter(at + 1))).toBeCloseTo(at, 6);
-  expect(clock.sampleAfter(at + 1) - at).toBeCloseTo(frame / 2, 6);
+test("iOS holds 60 Hz on a page that runs at 120 Hz", () => {
+  // Its timestamps are rounded, and off by a ms now and then.
+  const times = Array.from({ length: 120 }, (_, i) =>
+    Math.round((i + 1) * (1000 / 120) + (i % 5 === 0 ? 1 : 0)),
+  );
+  // Evenly: every other update, not two in a row and then none for a while.
+  expect(drawnAt(times)).toEqual(times.filter((_, i) => i % 2 === 0));
+});
+
+test("iOS does not replay the frames a long stall missed", () => {
+  const every = 1000 / 120;
+  const after = Array.from({ length: 24 }, (_, i) => 500 + i * every);
+  const draws = drawnAt([8, 25, 42, ...after]).filter((at) => at >= 500);
+  // 200 ms are 12 frames, and the one after the stall may be followed by one a slot later.
+  expect(draws.length).toBeLessThanOrEqual(13);
 });
 
 /** A display that runs at `hz` (default 60 Hz) when told to. */

@@ -257,8 +257,6 @@ export interface SurfaceFrame {
    * canvas, which is drawn on every frame the page scrolls, then holds only the glass.
    */
   readonly cast?: readonly [top: number, right: number, bottom: number, left: number];
-  /** The same for the canvas that is being replaced (see `attach`), until it is `swapped`. */
-  readonly was?: readonly [top: number, right: number, bottom: number, left: number];
   /** Whether items owned by this surface are drawn by the worker on top of the glass. */
   readonly labelsInGlass: boolean;
 }
@@ -274,12 +272,6 @@ export interface FrameMessage {
   readonly sequence: number;
   /** performance.now() on the page when the frame's inputs were read. */
   readonly time: number;
-  /**
-   * When to show the frame, ms since the epoch: it is drawn at once and then waits for this, so
-   * that it makes the same refresh whether drawing it took one ms or six. Left out where the
-   * browser shows frames in step with the display by itself.
-   */
-  readonly due?: number;
   readonly viewport: { readonly width: number; readonly height: number; readonly dpr: number };
   /** Flat [scrollerId, dx, dy, ...]: how far each scroller has moved since capture. */
   readonly scroll: Float32Array;
@@ -317,23 +309,19 @@ export type PreparedMotion = "thumb" | "lens";
 export type PageMessage =
   | {
       readonly type: "start";
-      /** True on iOS and iPadOS: present frames without waiting for the page's rendering update. */
-      readonly desynchronized: boolean;
+      /** True on iOS and iPadOS: the page keeps its canvases and is sent pictures (`Picture`). */
+      readonly pictures: boolean;
       readonly telemetry: boolean;
       readonly epoch?: number;
     }
   | {
       readonly type: "attach";
       readonly surface: number;
-      readonly canvas: OffscreenCanvas;
-      /**
-       * What the canvas is to show: the glass (left out), its shadow (see `SurfaceFrame.cast`), or
-       * the glass in place of the canvas it has, which is drawn along until `swapped`.
-       */
-      readonly as?: "cast" | "next";
+      /** Null where the page keeps it. */
+      readonly canvas: OffscreenCanvas | null;
+      /** The canvas is to show the surface's shadow (see `SurfaceFrame.cast`), not its glass. */
+      readonly cast?: boolean;
     }
-  /** The canvas last attached as "next" is on screen: the one it replaces is not drawn any more. */
-  | { readonly type: "swapped"; readonly surface: number }
   | { readonly type: "detach"; readonly surface: number }
   | { readonly type: "display"; readonly patch: DisplayListPatch }
   | FrameUpdate
@@ -365,6 +353,36 @@ export interface BackdropReading {
   readonly detail: number;
 }
 
+/**
+ * What a frame draws, for the page to put on its canvases itself (iOS).
+ *
+ * WebKit shows a canvas that was handed to a worker by copying it for its layer: twice whenever
+ * the worker draws it, and once more, for every such canvas on the page, whenever the page
+ * scrolls. On an iPhone that was over half of all the work a scrolling page of glass gave the
+ * whole system, and what made it hot and slow. A canvas of the page's own is painted once, with
+ * the page, when it changes.
+ */
+export interface Picture {
+  readonly bitmap: ImageBitmap;
+  readonly parts: readonly PicturePart[];
+}
+
+/** A region of a picture (x, y, size) and the place in a canvas it goes to (dx, dy). */
+export interface PicturePart {
+  /** Whose canvas, and which of them: see the `attach` message. */
+  readonly surface: number;
+  readonly cast: boolean;
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  readonly dx: number;
+  readonly dy: number;
+  /** The canvas's size; a part smaller than it leaves the rest as it was. */
+  readonly canvasWidth: number;
+  readonly canvasHeight: number;
+}
+
 export type WorkerMessage =
   | { readonly type: "lost"; readonly epoch?: number }
   | { readonly type: "ready"; readonly epoch?: number }
@@ -378,6 +396,7 @@ export type WorkerMessage =
       readonly sequence: number;
       readonly at: number;
       readonly redrawn?: readonly number[];
+      readonly pictures?: readonly Picture[];
       readonly epoch?: number;
     }
   | { readonly type: "telemetry"; readonly counters: TelemetryCounters; readonly epoch?: number }

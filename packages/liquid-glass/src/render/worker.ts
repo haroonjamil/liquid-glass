@@ -55,7 +55,8 @@ const CONTEXT = {
 
 let renderer: Renderer | null = null;
 let canvas: OffscreenCanvas | null = null;
-let desynchronized = false;
+/** Whether the page puts what is drawn on its canvases itself (see `Picture`). */
+let pictures = false;
 let telemetry = false;
 let ballast: ArrayBuffer | null = null;
 let epoch = 0;
@@ -64,9 +65,6 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 /** Draws the last frame again when it left something for later (see `Timings.held`). */
 let heldTimer: ReturnType<typeof setTimeout> | undefined;
 let lastDraw = -Infinity;
-/** Shows the frame that is drawn and waits for its moment (see `FrameMessage.due`). */
-let show: (() => void) | null = null;
-let showTimer: ReturnType<typeof setTimeout> | undefined;
 let startTimer: ReturnType<typeof setTimeout> | undefined;
 let warmTimer: ReturnType<typeof setTimeout> | undefined;
 /** Whether this scene has presented a frame (warming starts after it). */
@@ -152,15 +150,15 @@ function fail(message: string): void {
   post({ type: "error", message, epoch });
 }
 
-function start(options: { desynchronized: boolean; telemetry: boolean; epoch?: number }): void {
-  desynchronized = options.desynchronized;
+function start(options: { pictures: boolean; telemetry: boolean; epoch?: number }): void {
+  pictures = options.pictures;
   telemetry = options.telemetry;
   epoch = options.epoch ?? 0;
   if (typeof OffscreenCanvas === "undefined") {
     fail("OffscreenCanvas is not available in workers here, so glass cannot be drawn");
     return;
   }
-  if (desynchronized && !ballast) {
+  if (pictures && !ballast) {
     try {
       ballast = new ArrayBuffer(BALLAST_BYTES);
     } catch {
@@ -168,7 +166,7 @@ function start(options: { desynchronized: boolean; telemetry: boolean; epoch?: n
     }
   }
   canvas = new OffscreenCanvas(256, 256);
-  const gl = canvas.getContext("webgl2", { ...CONTEXT, desynchronized });
+  const gl = canvas.getContext("webgl2", { ...CONTEXT, desynchronized: pictures });
   if (!gl) {
     fail("WebGL2 is not available in workers here, so glass cannot be drawn");
     return;
@@ -184,7 +182,7 @@ function start(options: { desynchronized: boolean; telemetry: boolean; epoch?: n
     post({ type: "lost", epoch });
   });
   canvas.addEventListener("webglcontextrestored", () => {
-    const restored = canvas?.getContext("webgl2", { ...CONTEXT, desynchronized }) ?? null;
+    const restored = canvas?.getContext("webgl2", { ...CONTEXT, desynchronized: pictures }) ?? null;
     if (!renderer || !restored) return;
     try {
       renderer.restore(restored);
@@ -196,7 +194,7 @@ function start(options: { desynchronized: boolean; telemetry: boolean; epoch?: n
     post({ type: "ready", epoch });
   });
   try {
-    renderer = new Renderer(canvas, gl, desynchronized);
+    renderer = new Renderer(canvas, gl, pictures);
   } catch (error) {
     fail(messageOf(error));
     return;
@@ -265,8 +263,6 @@ function reset(nextEpoch: number): void {
   if (readbackTimer) clearTimeout(readbackTimer);
   readbackTimer = undefined;
   latest = null;
-  show = null;
-  clearTimeout(showTimer);
   lastDraw = -Infinity;
   if (warmTimer) clearTimeout(warmTimer);
   warmTimer = undefined;
@@ -280,8 +276,7 @@ function reset(nextEpoch: number): void {
 }
 
 function schedule(): void {
-  // One frame at a time: the next is drawn once this one is shown.
-  if (timer || show) return;
+  if (timer) return;
   const wait = lastDraw + MIN_GAP_MS - performance.now();
   if (wait <= 0) {
     draw();
@@ -312,7 +307,7 @@ function draw(): void {
   let timings: Timings | null = null;
   if (renderer && !renderer.lost) {
     try {
-      timings = renderer.render(frame, frame.due !== undefined);
+      timings = renderer.render(frame);
     } catch (error) {
       fail(messageOf(error));
     }
@@ -320,50 +315,32 @@ function draw(): void {
   scheduleReadback();
   // Acknowledging a blank frame would hide the CSS body and native labels.
   if (!timings || renderer?.lost) return;
-  const drawn = timings;
-  const spent = performance.now() - started;
-  const wait = frame.due === undefined ? 0 : frame.due - performance.timeOrigin - performance.now();
-  if (wait < 1) {
-    finish(frame, drawn, spent);
-    return;
-  }
-  show = () => {
-    show = null;
-    finish(frame, drawn, spent);
-    if (latest) schedule();
-  };
-  showTimer = setTimeout(() => show?.(), wait);
-}
-
-/** Show a drawn frame and tell the page. `spent` is how long drawing it took. */
-function finish(frame: FrameMessage, timings: Timings, spent: number): void {
-  const started = performance.now();
-  try {
-    timings.copy += renderer?.present() ?? 0;
-  } catch (error) {
-    fail(messageOf(error));
-    return;
-  }
   if (timings.held) {
     heldTimer = setTimeout(() => {
-      latest ??= { ...frame, due: undefined };
+      latest ??= frame;
       schedule();
     }, timings.held);
   }
-  post({
+  const drawn = renderer?.takePictures() ?? [];
+  const message: WorkerMessage = {
     type: "presented",
     sequence: frame.sequence,
     at: performance.timeOrigin + performance.now(),
     ...(timings.redrawn && { redrawn: timings.redrawn }),
+    ...(drawn.length && { pictures: drawn }),
     epoch,
-  });
+  };
+  scope.postMessage(
+    message,
+    drawn.map(({ bitmap }) => bitmap),
+  );
   if (!presentedOnce) {
     presentedOnce = true;
     scheduleWarm(WARM_AFTER_MS);
   }
   if (telemetry) {
     probeCommit();
-    count("worker.present", spent + performance.now() - started);
+    count("worker.present", performance.now() - started);
     count("worker.underlay", timings.underlay);
     count("worker.frost", timings.frost);
     count("worker.glass", timings.glass, timings.surfaces);
@@ -404,8 +381,6 @@ function setTelemetry(enabled: boolean): void {
 
 function dispose(): void {
   if (timer) clearTimeout(timer);
-  show = null;
-  clearTimeout(showTimer);
   clearTimeout(heldTimer);
   if (startTimer) clearTimeout(startTimer);
   if (warmTimer) clearTimeout(warmTimer);
@@ -428,10 +403,7 @@ function handle(message: PageMessage): void {
       start(message);
       return;
     case "attach":
-      renderer?.attach(message.surface, message.canvas, message.as);
-      return;
-    case "swapped":
-      renderer?.swapped(message.surface);
+      renderer?.attach(message.surface, message.canvas, message.cast);
       return;
     case "detach":
       renderer?.detach(message.surface);

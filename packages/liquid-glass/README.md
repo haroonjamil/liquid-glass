@@ -373,16 +373,19 @@ The article uses them to reach 120 Hz; the scene uses them to never miss a frame
 can draw glass at 120 Hz for a moment, but not while a page scrolls under it, and frames that
 come at 40 to 120 Hz by turns look worse than an even 60.
 
-- **Rendering.** A MessageChannel and timer loop follows the phase of `requestAnimationFrame`.
-  The worker draws into transferred OffscreenCanvas placeholders that can present between page
-  paints. It draws each frame at once and shows it at a set point of the refresh cycle, so every
-  frame stays on screen equally long. Switch and slider lenses travel inside a stationary canvas.
+- **Rendering.** The worker draws all the glass of a frame into one WebGL canvas and sends the page
+  a picture of what changed. The page puts it on its own canvases in one go, so that everything
+  shows together. Canvases handed to the worker would need no main thread, but WebKit copies
+  each of them for its layer whenever the worker draws, and all of them whenever the page scrolls,
+  which cost more than the glass itself. Switch and slider lenses travel inside a stationary canvas.
   The article's tricks to keep the display at 120 Hz are left out: they don't help here.
+- **Pace.** The scene ticks with `requestAnimationFrame` and draws at most 60 times a second. After
+  a late frame the next one may follow sooner, so one late frame is not two.
 - **Canvases.** What a frame costs a phone goes by the size of its canvases, empty or not. So a
   wide shadow lies on a small canvas of its own under the glass, and the glass's canvas has room
-  for a press and no more. A control that is pulled further gets a roomier one for as long.
+  for a press and no more. While a control is pulled further, it is larger.
 - **Touch.** Tabs, segments, switches, sliders, page controls and the color wheel use native
-  scroll positions sampled twice per target frame. Pressable buttons also listen for passive
+  scroll positions. Pressable buttons also listen for passive
   touch moves so normal clicks and page scrolling still work. Mouse and pen keep pointer events.
 - **DOM motion.** `scene.glide(element, style, plan)` writes inline styles. With a `plan`, the
   frames still to come if nothing else happens, the browser's compositor plays the rest of the
@@ -401,7 +404,8 @@ come at 40 to 120 Hz by turns look worse than an even 60.
   Slider drags position the lens and fill from the latest touch sample. The spring still
   controls the stretch and release.
 
-The actual rate depends on WebKit, the display, power settings and the work per frame. Clips,
+The actual rate depends on WebKit, the display, power settings and the work per frame. In Low
+Power Mode Safari updates pages 30 times a second, and glass with them. Clips,
 blur, SVG paths and changing colors may still need page paints. With telemetry enabled,
 `input.unique`, `page.frame` and `worker.present` count changed controller samples, submitted
 frames and worker presentations. To verify distinct frames on the display, film a moving

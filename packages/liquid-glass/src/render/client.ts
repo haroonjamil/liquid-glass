@@ -3,6 +3,7 @@ import type {
   DisplayListPatch,
   FrameUpdate,
   PageMessage,
+  Picture,
   PreparedMotion,
   WorkerMessage,
 } from "../protocol";
@@ -22,7 +23,7 @@ const supported = (): boolean =>
  */
 let warm: {
   worker: Worker;
-  desynchronized: boolean;
+  pictures: boolean;
   ready: boolean;
   epoch: number;
   failure: string | null;
@@ -69,7 +70,7 @@ const markReady = () => {
 export function warmRenderWorker(): void {
   if (warm || !supported()) return;
   // As the scene starts its client (see scene.ts).
-  const desynchronized = isAppleTouchDevice();
+  const pictures = isAppleTouchDevice();
   try {
     const worker = new RenderWorker({ name: "liquid-glass" });
     const onMessage = (event: MessageEvent<WorkerMessage>) => {
@@ -87,7 +88,7 @@ export function warmRenderWorker(): void {
     const epoch = nextEpoch++;
     const started = {
       worker,
-      desynchronized,
+      pictures,
       ready: false,
       epoch,
       failure: null as string | null,
@@ -99,7 +100,7 @@ export function warmRenderWorker(): void {
     worker.addEventListener("message", onMessage);
     worker.addEventListener("error", onError);
     // Counting starts once a client that wants it adopts the worker (see createRenderClient).
-    const start: PageMessage = { type: "start", desynchronized, telemetry: false, epoch };
+    const start: PageMessage = { type: "start", pictures, telemetry: false, epoch };
     worker.postMessage(start, []);
     warm = started;
     bindUnload();
@@ -109,10 +110,8 @@ export function warmRenderWorker(): void {
 }
 
 export interface RenderClient {
-  /** `as`: see the `attach` message. */
-  attach(surface: number, canvas: HTMLCanvasElement, as?: "cast" | "next"): void;
-  /** The canvas last attached as "next" is on screen in place of the one before it. */
-  swapped(surface: number): void;
+  /** `cast`: see the `attach` message. */
+  attach(surface: number, canvas: HTMLCanvasElement, cast?: boolean): void;
   detach(surface: number): void;
   display(patch: DisplayListPatch, transfer: Transferable[]): void;
   frame(frame: Omit<FrameUpdate, "type">): void;
@@ -129,6 +128,39 @@ export interface RenderClient {
   dispose(): void;
 }
 
+/** Nobody will show the pictures of `message`: free them now. */
+function drop(message: WorkerMessage): void {
+  if (message.type !== "presented") return;
+  for (const { bitmap } of message.pictures ?? []) bitmap.close();
+}
+
+type Canvases = Map<
+  number,
+  { readonly glass: HTMLCanvasElement | null; readonly cast: HTMLCanvasElement | null }
+>;
+
+/** Put what the worker drew on the canvases it is for, all of it in one task. */
+function show(pictures: readonly Picture[], canvases: Canvases): void {
+  for (const { bitmap, parts } of pictures) {
+    for (const part of parts) {
+      const canvas = canvases.get(part.surface)?.[part.cast ? "cast" : "glass"];
+      if (!canvas) continue;
+      const { width, height, canvasWidth, canvasHeight, dx, dy } = part;
+      // Even setting the size it has clears a canvas.
+      if (canvas.width !== canvasWidth) canvas.width = canvasWidth;
+      if (canvas.height !== canvasHeight) canvas.height = canvasHeight;
+      const context = canvas.getContext("2d");
+      if (!context) continue;
+      const whole = width === canvasWidth && height === canvasHeight;
+      // "copy" would clear the rest of the canvas.
+      context.globalCompositeOperation = whole ? "copy" : "source-over";
+      if (!whole) context.clearRect(dx, dy, width, height);
+      context.drawImage(bitmap, part.x, part.y, width, height, dx, dy, width, height);
+    }
+    bitmap.close();
+  }
+}
+
 /**
  * The page's side of the render worker. It starts the worker, hands it each surface's canvas
  * and forwards display list patches and frames. It counts frames posted against frames
@@ -138,7 +170,7 @@ export interface RenderClient {
  * `onError` is called once and the client stops accepting frames until the scene detaches it.
  */
 export function createRenderClient(options: {
-  desynchronized: boolean;
+  pictures: boolean;
   telemetry: Telemetry;
   onError(message: string): void;
   /** The worker can draw: frames posted from now on show the page as it is. */
@@ -156,6 +188,9 @@ export function createRenderClient(options: {
   let unwatchTelemetry: (() => void) | null = null;
   let detachListeners: (() => void) | null = null;
   let watchdog: ReturnType<typeof setTimeout> | undefined;
+
+  /** Where the page keeps its canvases: those of each surface. */
+  const canvases: Canvases = new Map();
 
   const fail = (message: string) => {
     if (failed) return;
@@ -202,7 +237,7 @@ export function createRenderClient(options: {
         warm = null;
         if (candidate.idleTimer !== undefined) clearTimeout(candidate.idleTimer);
         candidate.detach();
-        if (candidate.desynchronized === options.desynchronized) adopted = candidate;
+        if (candidate.pictures === options.pictures) adopted = candidate;
         else candidate.worker.terminate();
       }
       const created = adopted?.worker ?? new RenderWorker({ name: "liquid-glass" });
@@ -213,9 +248,10 @@ export function createRenderClient(options: {
       if (adopted?.failure) queueMicrotask(() => fail(adopted.failure ?? ""));
       const onMessage = (event: MessageEvent<WorkerMessage>) => {
         const message = event.data;
-        if (message.epoch !== undefined && message.epoch !== clientEpoch) return;
+        if (message.epoch !== undefined && message.epoch !== clientEpoch) return drop(message);
         switch (message.type) {
           case "presented": {
+            if (message.pictures) show(message.pictures, canvases);
             while (pending.length && (pending[0] ?? Infinity) <= message.sequence) pending.shift();
             if (pending.length) expectResponse();
             else clearTimeout(watchdog);
@@ -264,7 +300,7 @@ export function createRenderClient(options: {
       else
         post({
           type: "start",
-          desynchronized: options.desynchronized,
+          pictures: options.pictures,
           telemetry: telemetry.workerWanted,
           epoch: clientEpoch,
         });
@@ -277,8 +313,18 @@ export function createRenderClient(options: {
   }
 
   return {
-    attach(surface, canvas, as) {
+    attach(surface, canvas, cast = false) {
       if (!worker || failed) return;
+      if (options.pictures) {
+        canvases.set(
+          surface,
+          cast
+            ? { glass: null, ...canvases.get(surface), cast: canvas }
+            : { glass: canvas, cast: null },
+        );
+        post({ type: "attach", surface, canvas: null, cast });
+        return;
+      }
       let offscreen: OffscreenCanvas;
       try {
         offscreen = canvas.transferControlToOffscreen();
@@ -286,12 +332,10 @@ export function createRenderClient(options: {
         fail(error instanceof Error ? error.message : String(error));
         return;
       }
-      post({ type: "attach", surface, canvas: offscreen, ...(as && { as }) }, [offscreen]);
-    },
-    swapped(surface) {
-      post({ type: "swapped", surface });
+      post({ type: "attach", surface, canvas: offscreen, cast }, [offscreen]);
     },
     detach(surface) {
+      canvases.delete(surface);
       post({ type: "detach", surface });
     },
     display(patch, transfer) {
@@ -336,10 +380,12 @@ export function createRenderClient(options: {
       pending.length = 0;
       listeners.clear();
       backdropListeners.clear();
+      canvases.clear();
       if (canRecycle) {
         const recycledEpoch = nextEpoch++;
         const onMessage = (event: MessageEvent<WorkerMessage>) => {
-          if (event.data.epoch !== undefined && event.data.epoch !== recycledEpoch) return;
+          if (event.data.epoch !== undefined && event.data.epoch !== recycledEpoch)
+            return drop(event.data);
           if (event.data.type === "error") pooled.failure = event.data.message;
           if (event.data.type === "lost") pooled.ready = false;
           if (event.data.type === "ready") pooled.ready = true;
@@ -350,7 +396,7 @@ export function createRenderClient(options: {
         };
         const pooled: NonNullable<typeof warm> = {
           worker: closing,
-          desynchronized: options.desynchronized,
+          pictures: options.pictures,
           ready: true,
           epoch: recycledEpoch,
           failure: null,
