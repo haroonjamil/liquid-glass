@@ -1,6 +1,6 @@
 import type { Radii, Rect, Shape } from "../protocol";
 import { clamp, fitRadii, fromBox, scaleRadii } from "../core/geometry";
-import { createSpring, springSet, springTo, stepSpring } from "../core/spring";
+import { createSpring, saveSprings, springSet, springTo, stepSpring } from "../core/spring";
 import { press as config } from "./constants";
 import { shape } from "./shape";
 
@@ -30,6 +30,10 @@ export interface PressMachine {
   release(): void;
   advance(dt: number): PressFrame;
   readonly pressed: boolean;
+  /** Changes whenever input changes where the motion is heading. */
+  readonly revision: number;
+  /** Remember the motion as it is; the returned function puts it back (see `forecast`). */
+  save(): () => void;
 }
 
 // FlexInteraction's automatic variant interpolates lift by the short side,
@@ -58,6 +62,7 @@ export function createPressMachine(options: PressOptions = {}): PressMachine {
   let held = false,
     sampled = false;
   let origin = { x: 0, y: 0 };
+  let revision = 0;
   const growth = createSpring(1);
   const x = createSpring(),
     y = createSpring(),
@@ -91,24 +96,40 @@ export function createPressMachine(options: PressOptions = {}): PressMachine {
     get pressed() {
       return held;
     },
+    get revision() {
+      return revision;
+    },
+    save() {
+      const springs = saveSprings(channels);
+      const before = sampled;
+      return () => {
+        springs();
+        sampled = before;
+      };
+    },
     size(w, h) {
       if (width === w && height === h) return;
+      revision += 1;
       width = w;
       height = h;
       spec = flexSize(w, h);
       if (held) target(true);
     },
     press(point) {
+      revision += 1;
       origin = point ?? { x: width / 2, y: height / 2 };
       sampled = false;
       held = true;
       target(true);
     },
     move(point) {
-      if (held && !reduced()) target(true, point);
+      if (!held || reduced()) return;
+      revision += 1;
+      target(true, point);
     },
     release() {
       if (!held) return;
+      revision += 1;
       held = false;
       if (sampled || reduced()) target(false);
     },

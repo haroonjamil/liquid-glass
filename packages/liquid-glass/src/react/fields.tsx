@@ -31,7 +31,7 @@ interface FieldProps extends Common {
 
 export interface GlassSearchFieldProps extends FieldProps {
   expandable?: boolean;
-  /** Show a focus ring with a softer outer edge around the search field. @default true */
+  /** Show a blue ring with a softer outer edge while the field has the focus. @default false */
   focusRing?: boolean;
 }
 
@@ -138,7 +138,7 @@ function Field({
   onSend,
   sendLabel = "Send",
   expandable = false,
-  focusRing = true,
+  focusRing = false,
   ...glass
 }: GlassSearchFieldProps & Partial<Pick<GlassComposerProps, "onSend" | "sendLabel">>) {
   const [text, change] = useControllable(value, defaultValue, onValueChange);

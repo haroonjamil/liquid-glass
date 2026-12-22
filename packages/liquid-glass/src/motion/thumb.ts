@@ -28,6 +28,8 @@ export interface ThumbMachine {
     size?: { width: number; height: number },
   ): ThumbFrame;
   readonly pressed: boolean;
+  /** Remember the motion as it is; the returned function puts it back (see `forecast`). */
+  save(): () => void;
 }
 
 const standard = { width: 37, height: 24 };
@@ -40,6 +42,12 @@ export function createThumbMachine(
   return {
     get pressed() {
       return pressed;
+    },
+    save() {
+      const parts = [lift.save(), flex.save()];
+      return () => {
+        for (const restore of parts) restore();
+      };
     },
     press(now) {
       if (pressed) return;

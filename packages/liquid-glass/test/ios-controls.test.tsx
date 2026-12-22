@@ -45,7 +45,7 @@ import { createDragPad, type DragPadHandlers } from "../src/scene/ios/drag-pad";
 import { writeInline } from "../src/scene/ios/glide";
 import { panelBoxes, panelAnimationId, panelChildBox } from "../src/scene/ios/panel";
 import { rankSurfaces } from "../src/scene/stacking";
-import { boostPacerClass, injectStyles, padScrollerClass } from "../src/scene/styles";
+import { injectStyles, padScrollerClass } from "../src/scene/styles";
 
 const originalAnimate = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "animate");
 
@@ -76,7 +76,6 @@ function controls(children: ReactNode, controllers = true, reducedMotion = true)
     error: null,
     reducedMotion,
     layoutChanged: false,
-    glideLead: 0,
     telemetry: createTelemetry({ enabled: false }),
     glide(el, style) {
       if (style) {
@@ -170,6 +169,7 @@ function recordPlayback(rejectTrack = -1) {
     id?: string;
     onfinish: (() => void) | null;
     currentTime: number;
+    startTime?: number;
     cancel: ReturnType<typeof vi.fn>;
   }[] = [];
   Object.defineProperty(HTMLElement.prototype, "animate", {
@@ -360,11 +360,21 @@ test("a stacked submenu reverses and dismisses on the scene clock without Web An
   const before = root.style.scale;
   expect(Number(before)).toBeLessThan(1);
   expect(c.shapes.get(panel)).toHaveLength(1);
+  // Only the submenu's glass moves: the menu under it is not measured or drawn again meanwhile.
+  expect(root.hasAttribute("data-lg-receding")).toBe(true);
+  const rows = panel.querySelector<HTMLElement>("[data-lg-menu-clip]")!;
+  expect(rows.style.clipPath).toContain("inset(");
+  // The row it repeats has made way for the copy at its top.
+  expect(Number(rows.style.opacity)).toBeGreaterThan(0.5);
+  expect(row.style.opacity).toBe("0");
+  expect(panel.style.opacity).toBe("");
   act(() => get("[data-lg-menu-back]").click());
   expect(root.style.scale).toBe(before);
   c.settle();
   expect(panel.isConnected).toBe(false);
   expect(root.style.scale).toBe("");
+  expect(root.hasAttribute("data-lg-receding")).toBe(false);
+  expect(row.style.opacity).toBe("");
   expect(row.hasAttribute("data-lg-stack-source")).toBe(false);
   act(() => row.click());
   const second = get("[data-lg-menu-stacked]");
@@ -373,8 +383,10 @@ test("a stacked submenu reverses and dismisses on the scene clock without Web An
   act(() => get("[data-lg-menu-stacked] [data-lg-menu-item]:not([data-lg-menu-back])").click());
   expect(second.isConnected).toBe(true);
   c.tick();
-  expect(Number(second.style.opacity)).toBeGreaterThan(0);
-  expect(Number(second.style.opacity)).toBeLessThan(1);
+  const fading = second.querySelector<HTMLElement>("[data-lg-menu-clip]")!.style.opacity;
+  expect(Number(fading)).toBeGreaterThan(0);
+  expect(Number(fading)).toBeLessThan(1);
+  expect(c.shapes.get(second)![0].alpha).toBeLessThan(1);
   c.settle();
   expect(animations).toHaveLength(0);
   expect(c.played.has(second)).toBe(false);
@@ -387,6 +399,8 @@ test("a stacked submenu reverses and dismisses on the scene clock without Web An
 });
 
 test("a side submenu and its rows avoid both animation playback paths on iOS", () => {
+  let clock = () => 0;
+  vi.spyOn(performance, "now").mockImplementation(() => clock());
   const animations = recordPlayback();
   const c = controls(
     <GlassMenu defaultOpen>
@@ -403,6 +417,7 @@ test("a side submenu and its rows avoid both animation playback paths on iOS", (
     true,
     false,
   );
+  clock = c.now;
   const press = (row: HTMLElement) => {
     row.getBoundingClientRect = () => new DOMRect(0, 0, 180, 44);
     for (const type of ["pointerdown", "pointerup"]) {
@@ -417,18 +432,30 @@ test("a side submenu and its rows avoid both animation playback paths on iOS", (
   c.settle();
   press(get("[data-lg-menu-subtrigger]"));
   const child = get("[data-lg-menu-subpanel]");
+  for (let i = 0; i < 6; i++) c.tick();
+  // It grows as live glass, not as a scaled picture.
+  expect(child.style.scale).toBe("");
+  expect(c.shapes.get(child)).toHaveLength(1);
   c.settle();
+  expect(c.shapes.get(child)).toEqual([]);
+  expect(child.querySelector<HTMLElement>("[data-lg-menu-clip]")!.style.clipPath).toBe("");
   expect(child.style.scale).toBe("");
   expect(c.played.has(child)).toBe(false);
   press(child.querySelector<HTMLElement>("[data-lg-menu-item]")!);
+  // Choosing a row fades it out with its menu.
+  c.tick();
+  expect(child.isConnected).toBe(true);
+  expect(c.shapes.get(child)![0].alpha).toBeLessThan(1);
   c.settle();
   expect(animations).toHaveLength(0);
   expect(child.isConnected).toBe(false);
   c.unmount();
 });
 
-test("popover playback ignores internal scroll, tracks real scrolling and releases the final box", () => {
+test("a popover grows as live glass around still content, without any playback", () => {
   const animations = recordPlayback();
+  let clock = () => 0;
+  vi.spyOn(performance, "now").mockImplementation(() => clock());
   const c = controls(
     <GlassPopover defaultOpen>
       <GlassPopoverTrigger>Settings</GlassPopoverTrigger>
@@ -437,37 +464,67 @@ test("popover playback ignores internal scroll, tracks real scrolling and releas
     true,
     false,
   );
+  clock = c.now;
   const panel = get("[data-lg-popover]");
   const trigger = get("[aria-haspopup=dialog]");
   const read = vi
     .spyOn(trigger, "getBoundingClientRect")
     .mockReturnValue(new DOMRect(40, 100, 44, 44));
-  for (const className of [boostPacerClass, padScrollerClass]) {
-    const scroll = document.body.appendChild(document.createElement("div"));
-    scroll.className = className;
-    scroll.dispatchEvent(new Event("scroll"));
-  }
+  const scroll = document.body.appendChild(document.createElement("div"));
+  scroll.className = padScrollerClass;
+  scroll.dispatchEvent(new Event("scroll"));
   expect(read).not.toHaveBeenCalled();
   window.dispatchEvent(new Event("scroll"));
   expect(read).toHaveBeenCalledOnce();
-  for (let i = 0; i < 40; i++) c.tick();
-  expect(animations.filter((a) => a.id === panelAnimationId)).toHaveLength(2);
-  expect(panelBoxes.has(panel)).toBe(true);
+  Object.defineProperty(panel, "offsetWidth", { value: 300 });
+  Object.defineProperty(get("[data-lg-popover-content]"), "offsetHeight", { value: 180 });
   act(() => {
-    animations.find((a) => a.element === panel)!.onfinish!();
+    window.dispatchEvent(new Event("resize"));
   });
-  expect(panelBoxes.has(panel)).toBe(false);
-  expect(panel.style.transform).toBe("");
-  act(() => {
-    panel.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-  });
-  const closing = animations.find((a) => a.element === panel && a.onfinish);
-  expect(panelBoxes.has(panel)).toBe(true);
-  act(() => {
-    closing!.onfinish!();
-  });
+  const clip = get("[data-lg-popover-clip]");
+  const body = () => c.shapes.get(panel)![0];
+  c.tick();
+  c.tick();
+  const early = body();
+  expect(early.rect.width).toBeGreaterThan(48);
+  expect(early.rect.width).toBeLessThan(300);
+  expect(c.shapes.get(panel)).toHaveLength(2);
+  expect(panel.hasAttribute("data-lg-revealing")).toBe(true);
+  // What the page paints waits for the glass it belongs to.
+  c.tick();
+  expect(parseFloat(clip.style.clipPath.slice("inset(".length))).toBeCloseTo(early.rect.y);
+  expect(body().rect.width).toBeGreaterThan(early.rect.width);
+  c.settle();
+  // At rest the callout has its glass back, at the size the scene measured.
+  const resting = { rect: { x: 0, y: 0, width: 237, height: 24 }, alpha: 1 };
+  expect(body()).toMatchObject(resting);
+  expect(clip.style.clipPath).toBe("");
+  expect(clip.style.opacity).toBe("");
+  expect(panel.hasAttribute("data-lg-revealing")).toBe(false);
+  const close = () =>
+    act(() => {
+      panel.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+  close();
+  for (let i = 0; i < 6; i++) c.tick();
+  const shrunk = body().rect.width;
+  expect(shrunk).toBeLessThan(300);
+  // Reopened halfway, it turns back from where it is.
+  act(() => trigger.click());
+  c.tick();
+  expect(Math.abs(body().rect.width - shrunk)).toBeLessThan(40);
+  c.settle();
+  expect(body()).toMatchObject(resting);
+  close();
+  c.settle();
   expect(panel.isConnected).toBe(false);
-  expect(panelBoxes.has(panel)).toBe(false);
+  expect(panel.style.transform).toBe("");
+  expect(animations.some((a) => a.element === panel || panel.contains(a.element))).toBe(false);
+  // The next opening starts afresh.
+  act(() => trigger.click());
+  expect(get("[data-lg-popover-clip]").style.opacity).toBe("0");
+  c.settle();
+  expect(get("[data-lg-popover-clip]").style.clipPath).toBe("");
   c.unmount();
 });
 
@@ -518,8 +575,12 @@ test("replacement popover reveals controls with the presented glass and reverses
   const growing = c.shapes.get(panel)![0];
   expect(growing.rect.width).toBeGreaterThan(40);
   expect(growing.rect.width).toBeLessThan(320);
+  // The clip is painted with the page, so it follows the glass that is on screen.
   c.tick();
   expect(parseFloat(clip.style.clipPath.slice("inset(".length))).toBeCloseTo(growing.rect.y);
+  // Its controls fade in once the glass covers most of them.
+  expect(Number(clip.style.opacity)).toBe(0);
+  for (let i = 0; i < 12; i++) c.tick();
   expect(Number(clip.style.opacity)).toBeGreaterThan(0);
   expect(content.style.transform).toBe("");
   expect(content.style.filter).toBe("");
@@ -549,7 +610,7 @@ test("replacement popover reveals controls with the presented glass and reverses
   c.unmount();
 });
 
-test("iOS draws the desktop menu droplet and reveals undistorted rows with it", () => {
+test("iOS draws the desktop menu droplet and fades its rows in where they are", () => {
   vi.spyOn(performance, "now").mockReturnValue(0);
   vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(280);
   vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(480);
@@ -593,9 +654,17 @@ test("iOS draws the desktop menu droplet and reveals undistorted rows with it", 
   expect(desktop[3].labels).toContain("scale(");
   expect(desktop[3].face).toContain("translate3d(");
   for (let i = 1; i < ios.length; i++) {
-    // The test worker acknowledges each set of shapes on the following tick.
-    expect(ios[i]).toEqual({ ...desktop[i - 1], shapes: desktop[i].shapes });
+    // The test worker acknowledges each set of shapes on the following tick. The clip waits for
+    // that; the compositor plays the face, which `glide` times to match.
+    const { shapes, face } = desktop[i];
+    expect(ios[i]).toMatchObject({ shapes, clip: desktop[i - 1].clip });
+    // Once it is gone, iOS leaves it alone.
+    if (!face.endsWith("scale(0.01)")) expect(ios[i].face).toBe(face);
+    // The rows only fade in: the page would move them at half the glass's rate.
+    expect(ios[i].labels).toBe("");
   }
+  expect(Number(ios[3].opacity)).toBeLessThan(0.1);
+  expect(Number(ios.at(-1)!.opacity)).toBeGreaterThan(0.99);
 });
 
 test("a nested select morphs from its trigger and hands back the chosen option", () => {
@@ -634,18 +703,16 @@ test("a nested select morphs from its trigger and hands back the chosen option",
 test("a rejected second track cancels the first and resumes the frame loop", () => {
   const animations = recordPlayback(1);
   const c = controls(
-    <GlassPopover defaultOpen>
-      <GlassPopoverTrigger>Settings</GlassPopoverTrigger>
-      <GlassPopoverPopup aria-label="Settings">Options</GlassPopoverPopup>
-    </GlassPopover>,
+    <GlassActionSheet defaultOpen>
+      <GlassActionSheetPopup aria-label="Settings">Options</GlassActionSheetPopup>
+    </GlassActionSheet>,
     true,
     false,
   );
-  const panel = get("[data-lg-popover]");
+  const panel = get("[data-lg-dialog-popup]");
   expect(panelBoxes.has(panel)).toBe(false);
   expect(animations[0].cancel).toHaveBeenCalledOnce();
-  expect(panel.style.transform).toContain("scale");
-  for (let i = 0; i < 150; i++) c.tick();
+  c.settle();
   expect(panel.style.transform).toBe("");
   c.unmount();
 });
@@ -655,6 +722,20 @@ test("nested glass in a scaling panel samples its destination", () => {
   expect(
     panelChildBox(new DOMRect(130, 102, 25, 16), new DOMRect(90, 90, 150, 160), destination),
   ).toEqual({ x: 120, y: 95, width: 50, height: 20 });
+  // The same control at any scale of the panel, or the worker would draw it again for nothing.
+  const laidOut = { x: 192.046875, y: 301, width: 128.953125, height: 36 };
+  const at = (scale: number) =>
+    panelChildBox(
+      new DOMRect(
+        Math.fround(70 + 15.046875 * scale),
+        Math.fround(40 + 21 * scale),
+        Math.fround(laidOut.width * scale),
+        Math.fround(laidOut.height * scale),
+      ),
+      new DOMRect(70, 40, Math.fround(284 * scale), Math.fround(214 * scale)),
+      { x: 177, y: 280, width: 284, height: 214 },
+    );
+  for (const scale of [0.31, 0.457, 0.8213, 1]) expect(at(scale)).toEqual(laidOut);
 });
 
 test("desktop and reduced motion skip iOS panel effects", () => {
@@ -678,59 +759,81 @@ test("desktop and reduced motion skip iOS panel effects", () => {
   expect(animations.find((a) => a.id === panelAnimationId)).toBeUndefined();
 });
 
-test.each([true, false])(
-  "modal playback reverses both tracks without redrawing (sheet %s)",
-  (sheet) => {
-    const animations = recordPlayback();
-    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(320);
-    const modal = (open: boolean) =>
-      sheet ? (
-        <GlassActionSheet open={open}>
-          <GlassActionSheetPopup contained aria-label="Options">
-            Action
-          </GlassActionSheetPopup>
-        </GlassActionSheet>
-      ) : (
-        <GlassDialog open={open}>
-          <GlassDialogPopup contained aria-label="Alert">
-            OK
-          </GlassDialogPopup>
-        </GlassDialog>
-      );
-    const c = controls(modal(true), true, false);
-    const popup = get("[data-lg-dialog-popup]");
-    const backdrop = get("[data-lg-dialog-backdrop]");
-    const tracks = () => animations.filter((a) => a.id === panelAnimationId);
-    const [panel, scrim] = tracks();
-    expect(panel.element).toBe(popup);
-    expect(scrim.element).toBe(backdrop);
-    expect(panelBoxes.has(popup)).toBe(true);
-    expect(panel.frames[0].transform).toBe(
-      sheet ? "translate3d(0,360px,0) scale(1)" : "translate3d(0,0px,0) scale(1.2)",
-    );
-    expect(panel.frames.at(-1)?.transform).toBe("translate3d(0,0px,0) scale(1)");
-    expect(scrim.frames.at(-1)?.opacity).toBe(1);
-    if (sheet) expect(panel.frames[4].opacity).not.toEqual(scrim.frames[4].opacity);
-    else expect(panel.frames[4].opacity).toEqual(scrim.frames[4].opacity);
-    for (let i = 0; i < 8; i++) c.tick();
-    expect(c.played.has(popup)).toBe(false);
-    expect(c.shapes.has(popup)).toBe(false);
-    panel.currentTime = 1000 / 15;
-    c.render(modal(false));
-    const [, , exit, dim] = tracks();
-    expect(panel.cancel).toHaveBeenCalledOnce();
-    expect(scrim.cancel).toHaveBeenCalledOnce();
-    expect(exit.frames[0].opacity).toBeCloseTo(Number(panel.frames[4].opacity));
-    expect(dim.frames[0].opacity).toBeCloseTo(Number(scrim.frames[4].opacity));
-    expect(exit.frames.at(-1)?.opacity).toBe(0);
-    act(() => {
-      exit.onfinish!();
-    });
-    expect(panelBoxes.has(popup)).toBe(false);
-    expect(popup.isConnected).toBe(false);
-    c.unmount();
-  },
-);
+test("a sheet's playback reverses both tracks without redrawing", () => {
+  const animations = recordPlayback();
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(320);
+  const sheet = (open: boolean) => (
+    <GlassActionSheet open={open}>
+      <GlassActionSheetPopup contained aria-label="Options">
+        Action
+      </GlassActionSheetPopup>
+    </GlassActionSheet>
+  );
+  const c = controls(sheet(true), true, false);
+  const popup = get("[data-lg-dialog-popup]");
+  const backdrop = get("[data-lg-dialog-backdrop]");
+  const tracks = () => animations.filter((a) => a.id === panelAnimationId);
+  const [panel, scrim] = tracks();
+  expect(panel.element).toBe(popup);
+  expect(scrim.element).toBe(backdrop);
+  expect(panelBoxes.has(popup)).toBe(true);
+  expect(panel.frames[0].transform).toBe("translate3d(0,360px,0)");
+  expect(panel.frames.at(-1)?.transform).toBe("translate3d(0,0px,0)");
+  expect(scrim.frames.at(-1)?.opacity).toBe(1);
+  expect(panel.frames[4].opacity).not.toEqual(scrim.frames[4].opacity);
+  for (let i = 0; i < 8; i++) c.tick();
+  expect(c.played.has(popup)).toBe(false);
+  expect(c.shapes.has(popup)).toBe(false);
+  panel.currentTime = 1000 / 15;
+  c.render(sheet(false));
+  const [, , exit, dim] = tracks();
+  expect(panel.cancel).toHaveBeenCalledOnce();
+  expect(scrim.cancel).toHaveBeenCalledOnce();
+  expect(exit.frames[0].opacity).toBeCloseTo(Number(panel.frames[4].opacity));
+  expect(dim.frames[0].opacity).toBeCloseTo(Number(scrim.frames[4].opacity));
+  expect(exit.frames.at(-1)?.opacity).toBe(0);
+  act(() => {
+    exit.onfinish!();
+  });
+  expect(panelBoxes.has(popup)).toBe(false);
+  expect(popup.isConnected).toBe(false);
+  c.unmount();
+});
+
+test("an alert settles as live glass around still content, without any playback", () => {
+  let clock = () => 0;
+  vi.spyOn(performance, "now").mockImplementation(() => clock());
+  const animations = recordPlayback();
+  const alert = (open: boolean) => (
+    <GlassDialog open={open}>
+      <GlassDialogPopup contained aria-label="Alert">
+        OK
+      </GlassDialogPopup>
+    </GlassDialog>
+  );
+  const c = controls(alert(true), true, false);
+  clock = c.now;
+  const popup = get("[data-lg-dialog-popup]");
+  const content = get("[data-lg-dialog-content]");
+  for (let i = 0; i < 6; i++) c.tick();
+  const [body] = c.shapes.get(popup)!;
+  expect(body.rect.width).toBeGreaterThan(237);
+  expect(body.rect.width).toBeLessThan(237 * 1.2);
+  expect(popup.hasAttribute("data-lg-revealing")).toBe(true);
+  expect(Number(content.style.opacity)).toBeCloseTo(body.alpha);
+  expect(content.style.transform).toBe("");
+  c.settle();
+  expect(c.shapes.get(popup)).toEqual([]);
+  expect(content.style.opacity).toBe("");
+  expect(popup.hasAttribute("data-lg-revealing")).toBe(false);
+  c.render(alert(false));
+  c.tick();
+  expect(c.shapes.get(popup)![0].alpha).toBeLessThan(1);
+  c.settle();
+  expect(popup.isConnected).toBe(false);
+  expect(animations).toHaveLength(0);
+  c.unmount();
+});
 
 test("standalone selects animate from the selection or beside a visible trigger", () => {
   for (const aligned of [true, false]) {
@@ -784,8 +887,16 @@ test("folding tabs get one animation per icon and label and release it on revers
   for (let i = 0; i < 8; i++) c.tick();
   expect(tracks.every((a) => !c.played.has(a.element))).toBe(true);
   expect(tracks[1].frames.at(-1)?.opacity).toBe("0");
+  // All on one timeline, as late as the glass that folds around them.
+  expect(tracks[0].startTime).toBeTypeOf("number");
+  expect(new Set(tracks.map((a) => a.startTime)).size).toBe(1);
   c.render(bar(false));
   expect(tracks.every((a) => a.cancel.mock.calls.length === 1)).toBe(true);
+  // The reversal starts from what is on screen, which is behind the newest frame of glass.
+  const back = animations.filter((a) => a.id === panelAnimationId).slice(4);
+  const fades = back[1].frames.slice(0, 3).map((f) => Number(f.opacity));
+  expect(fades[0]).toBeGreaterThan(fades[1]);
+  expect(fades[1]).toBeGreaterThan(fades[2]);
   for (let i = 0; i < 140; i++) c.tick();
   expect(animations.filter((a) => a.id === panelAnimationId)).toHaveLength(8);
   expect(
@@ -839,7 +950,6 @@ test("repositioning a popover moves it with translate at a fixed layout destinat
   for (let i = 0; i < 8; i++) c.tick();
   expect(panel.style.left).toBe("144px");
   expect(parseFloat(panel.style.translate)).toBeGreaterThan(0);
-  expect(c.played.has(get("[data-lg-popover-scroll]"))).toBe(true);
   for (let i = 0; i < 180; i++) c.tick();
   expect(panel.style.translate).toBe("");
   c.unmount();

@@ -298,6 +298,47 @@ float pressLight(float light, float tabLift) {
   return light * (uOptics.x > 0.5 ? dark : 0.3);
 }
 
+// Gather incident color along the outward normal, independent of the specular
+// light axis. Regular glass already has a low-pass view of the scene. Average
+// in its stored gamma and decode once. On clear glass spread the taps across
+// a narrow fan so individual strokes have less influence.
+vec3 ambientRim(vec3 lit, vec2 p, Field f, float wash) {
+  vec2 edge = p - f.d * f.n;
+  vec2 ray = f.n * REFLECTION_REACH;
+  vec3 nearby;
+  if (uFrosted == 1) {
+    // The far tap counts in full: a glow a finger's width away still lights the rim.
+    vec3 far = frostAt(edge + ray);
+    nearby = max(0.42 * frostAt(edge + ray * 0.33) + 0.34 * frostAt(edge + ray * 0.66) + 0.24 * far, 0.62 * far);
+    nearby = pow(nearby, vec3(uInvFrostGamma));
+  } else {
+    vec2 side = vec2(-ray.y, ray.x) * 0.10;
+    nearby = 0.24 * sharpAt(edge + ray * 0.24 - side)
+           + 0.22 * sharpAt(edge + ray * 0.40 + side)
+           + 0.20 * sharpAt(edge + ray * 0.57)
+           + 0.18 * sharpAt(edge + ray * 0.76 - side)
+           + 0.16 * sharpAt(edge + ray * 0.98 + side);
+  }
+  // Only brighter, chromatic surroundings spill onto the face. Suppress
+  // neutral text and stop a uniform wallpaper lighting itself twice.
+  vec3 local = behindAt(edge);
+  float chroma = max(nearby.r, max(nearby.g, nearby.b)) - min(nearby.r, min(nearby.g, nearby.b));
+  vec3 delta = max(nearby - local, vec3(0.0));
+  float peak = max(delta.r, max(delta.g, delta.b));
+  // Lift dim colors without changing their hue. Clear glass has no low-pass
+  // texture to smooth small bright details, so keep its response gentler.
+  float gain = uFrosted == 1 ? inversesqrt(0.05 + peak) : 0.55;
+  vec3 spill = delta * (gain * smoothstep(0.008, 0.075, chroma));
+  float bevel = rimCoverage(-f.d, BEVEL) / max(coverage(f.d), 1e-4);
+  // Concentrate the brightest part where the edge faces straight out
+  // from the centre. The broad wash still follows the whole contour.
+  vec2 offset = (edge - f.c) / max(f.h, vec2(1.0));
+  float lateral = dot(offset, vec2(-f.n.y, f.n.x));
+  float glint = 1.0 - smoothstep(0.0, 0.75, abs(lateral));
+  float weight = (0.66 + 0.20 * glint) * bevel + 0.30 * wash * wash;
+  return lit + (1.0 - lit) * spill * weight;
+}
+
 vec3 bodyColor(vec2 p, Field f, float tabLift) {
   float within = max(-f.d, 0.0);
   float halfMin = min(f.h.x, f.h.y);
@@ -338,6 +379,10 @@ vec3 bodyColor(vec2 p, Field f, float tabLift) {
   if (f.tint.a > 0.0) seen = tinted(seen, f.tint);
   seen += (1.0 - seen) * pressLight(f.light, tabLift);
   vec3 lit = finish(seen, f.n, f.d);
+  // Keep the centre clear even on a small button. The deep interior
+  // shortcut in groundAt assumes this band stays within SHADE_DEPTH.
+  float depth = min(uFrosted == 1 ? 12.0 : 5.0, 0.6 * halfMin);
+  if (within < depth) lit = ambientRim(lit, p, f, 1.0 - within / depth);
   // The lens compresses the bar's hairline into a much smaller footprint.
   return mix(lit, seen, 0.22 * tabLift);
 }

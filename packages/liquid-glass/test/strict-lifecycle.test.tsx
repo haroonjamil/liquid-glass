@@ -306,7 +306,7 @@ function primeTestScene(
   return () => draw();
 }
 
-test("iOS holds only presented, unchanged popover children until the reveal ends", async () => {
+test("iOS draws popover children one by one, then holds them until the reveal ends", async () => {
   vi.stubGlobal("GestureEvent", Event);
   const scroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollTo");
   Object.defineProperty(HTMLElement.prototype, "scrollTo", { value: vi.fn(), configurable: true });
@@ -316,17 +316,20 @@ test("iOS holds only presented, unchanged popover children until the reveal ends
   hosts.push(root);
   const panel = root.appendChild(document.createElement("div"));
   const child = panel.appendChild(document.createElement("button"));
+  const second = panel.appendChild(document.createElement("button"));
   panel.setAttribute("data-lg-popover", "");
   panel.setAttribute("data-lg-revealing", "");
-  for (const element of [panel, child]) {
+  for (const element of [panel, child, second]) {
     Object.defineProperties(element, { offsetWidth: { value: 160 }, offsetHeight: { value: 80 } });
     element.getBoundingClientRect = () => new DOMRect(30, 30, 160, 80);
   }
   let present!: Parameters<RenderClient["onPresented"]>[0];
   let frame!: Parameters<RenderClient["frame"]>[0];
+  const frames: number[][] = [];
   const draw = primeTestScene(
     (update) => {
       frame = update;
+      frames.push(update.surfaces.map((s) => s.id));
     },
     undefined,
     (listener) => {
@@ -338,15 +341,27 @@ test("iOS holds only presented, unchanged popover children until the reveal ends
   try {
     const body = scene.addSurface(panel);
     const button = scene.addSurface(child);
+    const other = scene.addSurface(second);
     await Promise.resolve();
-    draw();
-    const sent = () => frame.surfaces.map((s) => s.id);
-    expect(sent()).toEqual([body.id, button.id]);
-    child.querySelector("canvas")!.width = 320;
+    const sent = () => frames.at(-1);
+    for (let i = 0; i < 10; i++) draw();
+    // The panel first, then a control every third frame, each once.
+    const all = frames.slice(frames.findIndex((ids) => ids.length > 0));
+    expect(all.slice(0, 8)).toEqual([
+      [body.id],
+      [body.id],
+      [body.id],
+      [body.id, button.id],
+      [body.id],
+      [body.id],
+      [body.id, other.id],
+      [body.id],
+    ]);
+    for (const element of [child, second]) element.querySelector("canvas")!.width = 320;
     present(frame.sequence, performance.now());
     draw();
     expect(sent()).toEqual([body.id]);
-    expect(frame.offscreen.map((s) => s.id)).toEqual([button.id]);
+    expect(frame.offscreen.map((s) => s.id)).toEqual([button.id, other.id]);
     button.update({ tint: "red" });
     draw();
     expect(sent()).toContain(button.id);
@@ -355,7 +370,7 @@ test("iOS holds only presented, unchanged popover children until the reveal ends
     panel.removeAttribute("data-lg-revealing");
     scene.invalidate(panel);
     draw();
-    expect(sent()).toEqual([body.id, button.id]);
+    expect(sent()).toEqual([body.id, button.id, other.id]);
   } finally {
     scene.destroy();
     if (scroll) Object.defineProperty(HTMLElement.prototype, "scrollTo", scroll);

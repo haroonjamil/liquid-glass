@@ -122,7 +122,12 @@ export interface Target {
   readonly height: number;
 }
 
-/** An RGBA8 texture with a framebuffer, linear filtering and clamped edges. */
+/**
+ * An RGBA8 texture with a framebuffer, linear filtering and clamped edges, cleared. A context owes
+ * a page empty textures, and ANGLE makes one whose first use covers only a part of it so on the
+ * CPU: 10 ms on an iPhone for one the size of the screen. Clearing all of it first costs nothing.
+ * Leaves the scissor test disabled and nothing bound.
+ */
 export function createTarget(gl: GL, width: number, height: number): Target {
   const texture = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, texture);
@@ -131,6 +136,9 @@ export function createTarget(gl: GL, width: number, height: number): Target {
   const framebuffer = gl.createFramebuffer();
   gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+  gl.disable(gl.SCISSOR_TEST);
+  gl.clearColor(0, 0, 0, 0);
+  gl.clear(gl.COLOR_BUFFER_BIT);
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   return { texture, framebuffer, width, height };
 }

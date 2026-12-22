@@ -866,8 +866,8 @@ export function App() {
         key: "focusRing",
         label: "Focus ring",
         options: [
-          { value: "on", label: "On" },
           { value: "off", label: "Off" },
+          { value: "on", label: "On" },
         ],
       },
     ],
@@ -877,7 +877,7 @@ export function App() {
       const extra = propsLine([
         tintProp(v),
         v.folded === "on" && "expandable",
-        v.focusRing === "off" && "focusRing={false}",
+        v.focusRing === "on" && "focusRing",
       ]);
       return `<GlassSearchField placeholder="Search"${extra} onValueChange={setQuery} />`;
     },

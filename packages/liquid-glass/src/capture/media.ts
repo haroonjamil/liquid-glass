@@ -44,6 +44,9 @@ const sameOrigin = (src: string): boolean => {
   }
 };
 
+/** A URL that names a photo format: whatever its origin, only an SVG can taint once it has CORS. */
+const photo = (src: string): boolean => /\.(?:jpe?g|png|webp|avif|gif)(?:[?#]|$)/i.test(src);
+
 /** An SVG given inline, which may hold a `foreignObject` and so taint what it's drawn into. */
 const inlineSvg = (src: string): boolean => /^data:image\/svg\+xml[;,]/i.test(src);
 
@@ -54,6 +57,8 @@ const inlineSvg = (src: string): boolean => /^data:image\/svg\+xml[;,]/i.test(sr
  */
 export function imageReadable(image: HTMLImageElement, src: string): boolean {
   if (sameOrigin(src) && !inlineSvg(src)) return true;
+  // Loaded with CORS, or not at all. The probe decodes the whole picture and waits for the GPU.
+  if (image.crossOrigin !== null && photo(src)) return true;
   const key = `${image.crossOrigin ?? ""}|${src}`;
   const known = readable.get(key);
   if (known !== undefined) return known;

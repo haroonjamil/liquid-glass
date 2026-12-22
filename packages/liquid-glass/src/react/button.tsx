@@ -3,10 +3,12 @@ import type { ComponentPropsWithRef, KeyboardEvent, PointerEvent } from "react";
 import type { Appearance, MaterialKind, Radii, Rect } from "../protocol";
 import type { PressMachine } from "../motion/press";
 import type { RadiusSpec } from "../core/geometry";
+import { forecast, lookAhead } from "../scene/ios/forecast";
 import {
   GroupContext,
   capturePointer,
   glideStyle,
+  pressAhead,
   pressBodies,
   useIsomorphicLayoutEffect,
   SurfaceContext,
@@ -124,13 +126,27 @@ export function GlassButton({
       const frame = machine.advance(dt);
       const resting = !frame.moving && !machine.pressed && frame.light === 0 && frame.scale === 1;
       const shapes = resting ? [] : engine.pressShapes(frame, s.radii);
-      const transform = faceTransform(frame.body, s.size.width, s.size.height);
+      const { width, height } = s.size;
+      const transform = faceTransform(frame.body, width, height);
+      const ahead =
+        scene?.controllers && frame.moving
+          ? lookAhead(machine.revision, () => forecast(machine, (t) => machine.advance(t)))
+          : undefined;
       if (transform) pressBodies.set(s.element, frame.body);
       else pressBodies.delete(s.element);
+      if (ahead) pressAhead.set(s.element, ahead);
+      else pressAhead.delete(s.element);
+      const follow = ahead?.plan((f) => ({ transform: faceTransform(f.body, width, height) }));
+      const inGlass = labelsInGlass && !group;
       // The face and the ring follow the body the worker draws: through the scene, which keeps
       // them at the display's rate where the page is painted at half of it.
       if (face.current)
-        glideStyle(scene, face.current, { transform: labelsInGlass && !group ? "" : transform });
+        glideStyle(
+          scene,
+          face.current,
+          { transform: inGlass ? "" : transform },
+          inGlass ? undefined : follow,
+        );
       if (
         ring.current &&
         (select ||
@@ -141,7 +157,7 @@ export function GlassButton({
         const nextRadius = transform && shapes[0] ? ringRadius(frame.body, shapes[0].radii) : "";
         if (ring.current.style.borderRadius !== nextRadius)
           ring.current.style.borderRadius = nextRadius;
-        glideStyle(scene, ring.current, { transform });
+        glideStyle(scene, ring.current, { transform }, follow);
       }
       if (resting) s.element.removeAttribute("data-lg-press");
       return { shapes, moving: frame.moving };
@@ -153,7 +169,10 @@ export function GlassButton({
     return () => {
       pointer.current = null;
       element?.removeAttribute("data-lg-press");
-      if (element) pressBodies.delete(element);
+      if (element) {
+        pressBodies.delete(element);
+        pressAhead.delete(element);
+      }
     };
   }, [element, machine]);
 
@@ -359,7 +378,16 @@ export function useActionPress(disabled = false, kind: "action" | "surface" | "r
       (_now, dt) => {
         const frame = machine.advance(dt);
         const transform = faceTransform(frame.body, width, height);
-        if (playback) scene.glide(node, { transform });
+        if (playback)
+          scene.glide(
+            node,
+            { transform },
+            frame.moving
+              ? lookAhead(machine.revision, () =>
+                  forecast(machine, (t) => machine.advance(t)),
+                ).plan((f) => ({ transform: faceTransform(f.body, width, height) }))
+              : undefined,
+          );
         else if (transform && node.style.getPropertyValue("--_lg-action-transform") !== transform)
           node.style.setProperty("--_lg-action-transform", transform);
         else if (!transform && node.style.getPropertyValue("--_lg-action-transform"))

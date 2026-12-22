@@ -58,7 +58,6 @@ function makeSceneContext(): SceneContextValue {
     surfaceOf: () => null,
     frameOf: () => ({ next: 0, shown: 0 }),
     glide() {},
-    glideLead: 0,
     animate: () => () => {},
     addSource: () => () => {},
     requestFrame() {},

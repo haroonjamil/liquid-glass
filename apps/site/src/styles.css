@@ -141,12 +141,12 @@ button,
   color: inherit;
 }
 
-/* Site chrome typography (never touches inside .stage glass demos) */
+/* Site chrome typography (never touches inside .stage glass demos or the examples' phone) */
 :where(.site) :where(h1, h2, p, dl, dt, dd, figure) {
   margin: 0;
 }
 
-:where(.site) :where(h1, h2, p, a, button, dt, dd, time):not(:where(.stage *)) {
+:where(.site) :where(h1, h2, p, a, button, dt, dd, time):not(:where(.stage *, .phone *)) {
   font-family: var(--font-sans);
   font-size: var(--size);
   line-height: var(--lead);
@@ -195,6 +195,24 @@ button,
    Page navigation: the same order at half the delay and a shorter run.
    Component swaps in the library: the whole column moves once, toward where the new
    component sits in the list. No stagger, it happens many times a visit. */
+/* Keeps an iOS display at 120 Hz while something moves (rate.ts). */
+@keyframes rate-mark {
+  to {
+    transform: translateX(1px);
+  }
+}
+
+.rate-mark {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
+  background: color-mix(in srgb, currentColor 1%, transparent);
+  animation: rate-mark 1s linear infinite;
+}
+
 @keyframes enter-in {
   from {
     opacity: 0;
@@ -3023,4 +3041,36 @@ section.rows ul {
 
 .demo-composer {
   width: min(340px, calc(100% - 48px));
+}
+
+/* The rail's two lists: components, and the examples made with them. */
+.rail-tabs {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  width: fit-content;
+  margin: 0 0 min(var(--s-2), 3dvh);
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--wash);
+}
+
+.rail-tabs a {
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  color: var(--dim);
+  text-decoration: none;
+  transition: color var(--t-hover) ease;
+}
+
+.rail-tabs a[aria-current] {
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .rail-tabs a:hover {
+    color: var(--ink);
+  }
 }

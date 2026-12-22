@@ -1,6 +1,5 @@
-import type { ComponentPropsWithRef } from "react";
-import type { Appearance, MaterialKind, Rect, Shape } from "../protocol";
-import { panelBoxes } from "../scene/ios/panel";
+import type { ComponentPropsWithRef, RefObject } from "react";
+import type { Appearance, MaterialKind, Radii, Rect, Shape } from "../protocol";
 import {
   pressBodies,
   rectIn,
@@ -52,6 +51,26 @@ export function tipRect(size: { width: number; height: number }, radius: number,
   return { x: -reach, y: at, width: reach + 1, height: width };
 }
 
+/** The panel and its tip in one field, so the rim runs continuously around both. */
+export function calloutShapes(
+  size: { width: number; height: number },
+  radii: Radii,
+  tip: Rect | null,
+): Shape[] {
+  const body: Shape = {
+    role: "body",
+    rect: { x: 0, y: 0, width: size.width, height: size.height },
+    radii,
+    lift: 0,
+    magnify: 1,
+    alpha: 1,
+    merge: 18,
+    tint: null,
+    light: 0,
+  };
+  return tip ? [body, { ...body, rect: tip, radii: [5, 5, 5, 5] }] : [body];
+}
+
 /**
  * A floating panel of glass with a tip that points at what it came from (a popover's trigger).
  * The tip is part of the same glass, so the rim runs on around it. Give it its own scroller
@@ -92,7 +111,11 @@ export function useCalloutSurface({
   appearance,
   adaptive,
   ref,
-}: GlassCalloutProps) {
+  held,
+}: GlassCalloutProps & {
+  /** Shapes a popover draws while it opens or closes, in place of the resting ones. */
+  held?: RefObject<Shape[] | null>;
+}) {
   const {
     ref: surfaceRef,
     element,
@@ -110,50 +133,29 @@ export function useCalloutSurface({
   const scene = useGlassScene();
   useIsomorphicLayoutEffect(() => scene?.requestFrame(), [scene, pointAt]);
 
-  // Both parts share a field so the rim runs continuously around the tip. The tip is placed again
-  // each frame the layout may have moved, so it follows the panel as it moves, flips and scales
-  // in; otherwise it stays where it is.
+  // The tip is placed again each frame the layout may have moved, so it follows the panel as it
+  // moves, flips and scales in; otherwise it stays where it is.
   // Without a tip the default surface body suffices. A replacing popover
   // can then drive its own shapes without a second, stationary rectangle.
   useSurfaceMotion(
     pointAt ? surface : null,
     "callout",
     (_now, _dt, s) => {
-      const { width: w, height: h } = s.size;
-      const body: Shape = {
-        role: "body",
-        rect: { x: 0, y: 0, width: w, height: h },
-        radii: s.radii,
-        lift: 0,
-        magnify: 1,
-        alpha: 1,
-        merge: 18,
-        tint: null,
-        light: 0,
-      };
-      if (!pointAt?.isConnected || !element) return { shapes: [body], moving: false };
-      // During a compositor entrance the tip belongs to the final panel box.
-      const box = panelBoxes.get(element);
-      const target = box ? relativeToBox(pointAt, box) : rectIn(pointAt, element);
-      // The composited panel already tracks the trigger. Following the
-      // button's spring here would redraw its glass and every control above it.
-      const pressed = box ? undefined : pressBodies.get(pointAt);
+      if (held?.current) return { shapes: held.current, moving: true };
+      if (!pointAt?.isConnected || !element)
+        return { shapes: calloutShapes(s.size, s.radii, null), moving: false };
+      const target = rectIn(pointAt, element);
+      const pressed = pressBodies.get(pointAt);
       const tip = tipRect(
         s.size,
         radius,
         pressed ? { ...pressed, x: target.x + pressed.x, y: target.y + pressed.y } : target,
       );
-      if (!tip) return { shapes: [body], moving: false };
-      return { shapes: [body, { ...body, rect: tip, radii: [5, 5, 5, 5] }], moving: false };
+      return { shapes: calloutShapes(s.size, s.radii, tip), moving: false };
     },
     "layout",
     { anchor: pointAt },
   );
 
   return { merged, surface };
-}
-
-function relativeToBox(anchor: Element, box: Rect): Rect {
-  const r = anchor.getBoundingClientRect();
-  return { x: r.left - box.x, y: r.top - box.y, width: r.width, height: r.height };
 }

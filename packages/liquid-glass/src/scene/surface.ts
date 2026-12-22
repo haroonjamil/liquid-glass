@@ -3,6 +3,7 @@
  */
 
 import type { Radii, Rect, Shape } from "../protocol";
+import { backdropMargin } from "../core/backdrop";
 import { fitRadii } from "../core/geometry";
 
 /** One CSS corner radius ("12px", "50%", "12px 8px") as a single circular radius. */
@@ -151,11 +152,9 @@ export function reachesViewport(
   // The renderer rounds sigma to half a px and frosts 2.5 sigma, a cell and 2 px past the reads.
   const sigma = frost >= 0.5 ? frost + 0.5 : 0;
   const frostReach = sigma > 0 ? 2.5 * sigma + Math.max(4, sigma) + 2 : 0;
-  for (const { rect, magnify } of shapes) {
-    // Glass reads 4 px past a shape, and a lens that shrinks what it shows reads further.
-    const shrink = Math.max(magnify, 0.05);
-    const overshoot = shrink < 1 ? (1 / shrink - 1) * Math.max(rect.width, rect.height) * 0.5 : 0;
-    const margin = 4 + overshoot + frostReach;
+  for (const shape of shapes) {
+    const rect = shape.rect;
+    const margin = backdropMargin(shape) + frostReach;
     x0 = Math.min(x0, rect.x - margin);
     y0 = Math.min(y0, rect.y - margin);
     x1 = Math.max(x1, rect.x + rect.width + margin);
@@ -236,6 +235,31 @@ export function canvasGeometry(
     width: size.width + left + right,
     height: size.height + top + bottom,
   };
+}
+
+/**
+ * Which of the `boxes` a resized canvas is waiting to take (oldest first) belongs to the picture
+ * it shows now, or -1 while that is still the picture of the box it has.
+ *
+ * A picture is told by its size. Large glass on iOS may be handed one of another size than its box
+ * (see `handOver` in the renderer), which fits none of them: its frame tells it instead, as the
+ * page hears which was `presented` at about the time it shows.
+ */
+export function deliveredBox(
+  canvas: HTMLCanvasElement,
+  boxes: readonly {
+    readonly pixels: { readonly width: number; readonly height: number };
+    readonly frame: number;
+  }[],
+  presented: number,
+  dpr: number,
+): number {
+  const shows = (width: number, height: number) =>
+    Math.abs(canvas.width - width) <= 1 && Math.abs(canvas.height - height) <= 1;
+  const index = boxes.findLastIndex(({ pixels }) => shows(pixels.width, pixels.height));
+  const { width, height } = canvas.style;
+  if (index >= 0 || shows(parseFloat(width) * dpr, parseFloat(height) * dpr)) return index;
+  return boxes.findLastIndex(({ frame }) => frame <= presented);
 }
 
 /**

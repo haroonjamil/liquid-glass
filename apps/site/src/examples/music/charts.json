@@ -1,0 +1,1660 @@
+{
+  "albums": [
+    {
+      "id": "1842897453",
+      "title": "The Life of a Showgirl",
+      "artist": "Taylor Swift",
+      "artistId": "159260351",
+      "genre": "Pop",
+      "year": 2025,
+      "badges": ["Dolby Atmos", "Lossless"],
+      "cover": {
+        "url": "Video211/v4/fc/fb/40/fcfb4063-d9a7-7e34-b740-a632ef0ef7a2/Job4398a6de-a88e-4401-a5c9-55f56f6214b2-204557291-PreviewImage_Preview_Image_Intermediate_nonvideo_sdr_399745453_2360041399-Time1759165342865.png",
+        "ratio": 1,
+        "color": "#516034",
+        "ink": "#d5fbde"
+      },
+      "tall": {
+        "url": "Video221/v4/6e/f7/b7/6ef7b76c-a18d-1c78-7af2-bdbfa6820981/Jobdc1d4617-be9a-4113-b17b-25bb70a535e2-204825927-PreviewImage_Preview_Image_Intermediate_nonvideo_sdr_400230780_2363989007-Time1759352023851.png",
+        "ratio": 0.75,
+        "color": "#133b2b",
+        "ink": "#ffffff",
+        "fade": 0.48
+      },
+      "motion": "https://mvod.itunes.apple.com/itunes-assets/HLSVideo221/v4/af/85/71/af857142-f5b4-aa5e-4809-f8c0d0f54750/P1190450442_default.m3u8",
+      "about": ["October 3, 2025", "12 songs, 41 minutes", "℗ 2025 Taylor Swift"],
+      "tracks": [
+        ["The Fate of Ophelia", 226, 2],
+        ["Elizabeth Taylor", 208, 0],
+        ["Opalite", 235, 0],
+        ["Father Figure", 213, 2],
+        ["Eldest Daughter", 246, 0],
+        ["Ruin The Friendship", 221, 0],
+        ["Actually Romantic", 164, 0],
+        ["Wi$h Li$t", 207, 0],
+        ["Wood", 151, 0],
+        ["CANCELLED!", 211, 0],
+        ["Honey", 182, 0],
+        ["The Life of a Showgirl (feat. Sabrina Carpenter)", 242, 2]
+      ]
+    },
+    {
+      "id": "1889992111",
+      "title": "you seem pretty sad for a girl so in love",
+      "artist": "Olivia Rodrigo",
+      "artistId": "979458609",
+      "genre": "Pop",
+      "year": 2026,
+      "explicit": true,
+      "badges": ["Dolby Atmos", "Lossless"],
+      "cover": {
+        "url": "Video221/v4/a2/04/56/a20456ea-7e8e-b5a4-9679-217c2d1471d1/31b8b2e1bf708fc753cf464eab12d4b8_Preview_Image_Intermediate_nonvideo_sdr_437717063_2650428695.png",
+        "ratio": 1,
+        "color": "#8c9da7",
+        "ink": "#050504"
+      },
+      "tall": {
+        "url": "Video221/v4/76/5f/fe/765ffe07-686c-0857-ed47-61f99f6094ff/9b658174b4b511db15164414ea9e2dd5_Preview_Image_Intermediate_nonvideo_sdr_437717062_2650428696.png",
+        "ratio": 0.75,
+        "color": "#4d5c64",
+        "ink": "#ffffff",
+        "fade": 0.29
+      },
+      "motion": "https://mvod.itunes.apple.com/itunes-assets/HLSVideo211/v4/bd/e4/6a/bde46aad-a50d-d29d-ef83-a986019c38d0/P1327674764_default.m3u8",
+      "about": [
+        "June 12, 2026",
+        "14 songs, 51 minutes",
+        "℗ 2026 Olivia Rodrigo, under exclusive license to Geffen Records"
+      ],
+      "tracks": [
+        ["drop dead", 225, 2],
+        ["stupid song", 210, 2],
+        ["honeybee", 223, 2],
+        ["maggots for brains", 240, 0],
+        ["u + me = <3", 248, 1],
+        ["my way", 181, 1],
+        ["purple", 240, 0],
+        ["the cure", 297, 3],
+        ["begged", 218, 0],
+        ["what’s wrong with me", 225, 0],
+        ["less", 194, 0],
+        ["expectations", 222, 0],
+        ["cigarette smoke", 341, 1],
+        ["you seem pretty sad for a girl so in love", 21, 0]
+      ]
+    },
+    {
+      "id": "1787022393",
+      "title": "DeBÍ TiRAR MáS FOToS",
+      "artist": "Bad Bunny",
+      "artistId": "1126808565",
+      "genre": "Latin",
+      "year": 2025,
+      "explicit": true,
+      "badges": ["Dolby Atmos", "Lossless"],
+      "cover": {
+        "url": "Music221/v4/90/5e/7e/905e7ed5-a8fa-a8f3-cd06-0028fdf3afaa/199066342442.jpg",
+        "ratio": 1,
+        "color": "#5a643e",
+        "ink": "#f4f8ee"
+      },
+      "tall": null,
+      "about": ["January 5, 2025", "17 songs, 1 hour 2 minutes", "℗ 2024 Rimas Entertainment LLC."],
+      "tracks": [
+        ["NUEVAYoL", 184, 2],
+        ["VOY A LLeVARTE PA PR", 156, 3],
+        ["BAILE INoLVIDABLE", 368, 3],
+        ["PERFuMITO NUEVO", 201, 1],
+        ["WELTiTA", 188, 0],
+        ["VeLDÁ", 235, 1],
+        ["EL CLúB", 223, 1],
+        ["KETU TeCRÉ", 251, 1],
+        ["BOKeTE", 216, 1],
+        ["KLOuFRENS", 199, 1],
+        ["TURiSTA", 190, 0],
+        ["CAFé CON RON", 229, 0],
+        ["PIToRRO DE COCO", 207, 0],
+        ["LO QUE LE PASÓ A HAWAii", 229, 0],
+        ["EoO", 205, 3],
+        ["DtMF", 237, 3],
+        ["LA MuDANZA", 213, 1]
+      ]
+    },
+    {
+      "id": "1817609404",
+      "title": "The Art of Loving",
+      "artist": "Olivia Dean",
+      "artistId": "1487253329",
+      "genre": "Pop",
+      "year": 2025,
+      "badges": ["Dolby Atmos", "Lossless"],
+      "cover": {
+        "url": "Music221/v4/08/e2/21/08e22164-7c0b-1522-818f-e0e74f62dc49/25UMGIM69703.rgb.jpg",
+        "ratio": 1,
+        "color": "#bebebe",
+        "ink": "#0e0e0e"
+      },
+      "tall": null,
+      "about": [
+        "September 26, 2025",
+        "12 songs, 34 minutes",
+        "A Capitol Records UK / Polydor Label Group release; ℗ 2025 Universal Music Operations Limited"
+      ],
+      "tracks": [
+        ["The Art of Loving (Intro)", 41, 0],
+        ["Nice To Each Other", 209, 0],
+        ["Lady Lady", 209, 0],
+        ["Close Up", 195, 0],
+        ["So Easy (To Fall In Love)", 169, 2],
+        ["Let Alone The One You Love", 186, 0],
+        ["Man I Need", 184, 2],
+        ["Something Inbetween", 152, 0],
+        ["Loud", 184, 0],
+        ["Baby Steps", 197, 0],
+        ["A Couple Minutes", 212, 2],
+        ["I've Seen It", 126, 0]
+      ]
+    },
+    {
+      "id": "1895420989",
+      "title": "petal",
+      "artist": "Ariana Grande",
+      "artistId": "412778295",
+      "genre": "Pop",
+      "year": 2026,
+      "explicit": true,
+      "badges": ["Dolby Atmos", "Lossless"],
+      "cover": {
+        "url": "Video221/v4/af/d5/53/afd553a2-196d-f6ef-ddac-dfc12cbcb788/1e89e771bf7935ff7ecef7c34d1440e0_Preview_Image_Intermediate_nonvideo_sdr_448319311_2726657810.png",
+        "ratio": 1,
+        "color": "#181818",
+        "ink": "#f5f5f5"
+      },
+      "tall": {
+        "url": "Video211/v4/38/52/2a/38522af7-d347-4cf6-697a-b2cd409ff9f0/5502d09fdac45eccac782dd68e870247_Preview_Image_Intermediate_nonvideo_sdr_448319312_2726657809.png",
+        "ratio": 0.75,
+        "color": "#161616",
+        "ink": "#f5f5f5",
+        "fade": 0.48
+      },
+      "motion": "https://mvod.itunes.apple.com/itunes-assets/HLSVideo211/v4/95/bc/ad/95bcad45-d2c2-5a9b-9b6d-12ae5972ab02/P1388006540_default.m3u8",
+      "about": [
+        "July 31, 2026",
+        "13 songs, 36 minutes",
+        "A Republic Records Release; ℗ 2026 Babydoll Music, under exclusive license to Republic Records, a division of UMG Recordings, Inc."
+      ],
+      "tracks": [
+        ["kiss me", 220, 0],
+        ["hate that i made you love me", 198, 2],
+        ["petal", 184, 1],
+        ["stay", 148, 0],
+        ["oh well", 196, 0],
+        ["big feelings", 174, 1],
+        ["freak", 200, 1],
+        ["warning signs (interlude)", 77, 0],
+        ["like i do", 167, 1],
+        ["never get over me", 229, 1],
+        ["bad thing (bunny hop)", 208, 1],
+        ["nowhere, nobody", 172, 0],
+        ["petal in the pavement", 20, 0]
+      ]
+    },
+    {
+      "id": "1836002188",
+      "title": "Man’s Best Friend",
+      "artist": "Sabrina Carpenter",
+      "artistId": "390647681",
+      "genre": "Pop",
+      "year": 2025,
+      "badges": ["Dolby Atmos", "Lossless"],
+      "cover": {
+        "url": "Video211/v4/60/66/d8/6066d86a-50e2-59bc-0a94-1543dac7ffaa/Job95ec399c-664d-4c74-a300-5c4b8b22acb2-201341698-PreviewImage_Preview_Image_Intermediate_nonvideo_sdr_394000874_2311381986-Time1756325613222.png",
+        "ratio": 1,
+        "color": "#e2dde6",
+        "ink": "#110605"
+      },
+      "tall": {
+        "url": "Video221/v4/78/bf/f1/78bff144-46ba-7a7a-3425-0228e0f70ec6/Job311fdfad-8a62-4daa-b916-3233c8a925b9-201341697-PreviewImage_Preview_Image_Intermediate_nonvideo_sdr_394000873_2311381985-Time1756324354287.png",
+        "ratio": 0.75,
+        "color": "#2a2223",
+        "ink": "#ffffff",
+        "fade": 0.48
+      },
+      "motion": "https://mvod.itunes.apple.com/itunes-assets/HLSVideo211/v4/95/66/82/956682d5-5291-47ab-bf60-683fabdf7562/P1173779039_default.m3u8",
+      "about": [
+        "August 29, 2025",
+        "12 songs, 38 minutes",
+        "℗ 2025 Island Records, a division of UMG Recordings, Inc."
+      ],
+      "tracks": [
+        ["Manchild", 214, 0],
+        ["Tears", 160, 2],
+        ["My Man on Willpower", 198, 0],
+        ["Sugar Talking", 184, 0],
+        ["We Almost Broke Up Again Last Night", 203, 0],
+        ["Nobody’s Son", 183, 0],
+        ["Never Getting Laid", 208, 0],
+        ["When Did You Get Hot?", 145, 2],
+        ["Go Go Juice", 193, 0],
+        ["Don’t Worry I’ll Make You Worry", 222, 0],
+        ["House Tour", 169, 0],
+        ["Goodbye", 225, 0]
+      ]
+    },
+    {
+      "id": "6769568449",
+      "title": "ICEMAN",
+      "artist": "Drake",
+      "artistId": "271256",
+      "genre": "Hip-Hop/Rap",
+      "year": 2026,
+      "explicit": true,
+      "badges": ["Lossless"],
+      "cover": {
+        "url": "Music211/v4/35/b9/06/35b90629-a873-14f8-4789-ffc324960038/26UMGIM63614.rgb.jpg",
+        "ratio": 1,
+        "color": "#000000",
+        "ink": "#e5dcdd"
+      },
+      "tall": null,
+      "about": [
+        "May 15, 2026",
+        "18 songs, 1 hour 8 minutes",
+        "℗ 2026 OVO, under exclusive license to Republic Records, a division of UMG Recordings, Inc."
+      ],
+      "tracks": [
+        ["Make Them Cry", 308, 1],
+        ["Dust", 189, 1],
+        ["Whisper My Name", 223, 3],
+        ["Janice STFU", 237, 3],
+        ["Ran To Atlanta", 247, 3],
+        ["Shabang", 189, 3],
+        ["Make Them Pay", 302, 1],
+        ["Burning Bridges", 226, 1],
+        ["National Treasures", 201, 1],
+        ["B’s On The Table", 138, 1],
+        ["What Did I Miss?", 194, 1],
+        ["Plot Twist", 196, 1],
+        ["2 Hard 4 The Radio", 184, 1],
+        ["Make Them Remember", 324, 1],
+        ["Little Birdie", 177, 1],
+        ["Don’t Worry", 246, 1],
+        ["Firm Friends", 302, 1],
+        ["Make Them Know", 248, 1]
+      ]
+    },
+    {
+      "id": "1894997820",
+      "title": "The Great Divide: The Last Of The Bugs",
+      "artist": "Noah Kahan",
+      "artistId": "328583953",
+      "genre": "Alternative",
+      "year": 2026,
+      "explicit": true,
+      "badges": ["Dolby Atmos", "Lossless"],
+      "cover": {
+        "url": "Video221/v4/78/17/a9/7817a987-968d-3974-fec0-0800517f7126/03ad5ea616610142f11830b22aaa0ac6_Preview_Image_Intermediate_nonvideo_sdr_440581792_2670522945.png",
+        "ratio": 1,
+        "color": "#402f19",
+        "ink": "#edbf6f"
+      },
+      "tall": {
+        "url": "Video221/v4/49/46/86/49468695-1bd8-c052-c56b-5e23191c930a/588396f0f0849745e8243f4d6818b0c5_Preview_Image_Intermediate_nonvideo_sdr_440581793_2670522944.png",
+        "ratio": 0.75,
+        "color": "#503a1f",
+        "ink": "#ffffff",
+        "fade": 0.29
+      },
+      "motion": "https://mvod.itunes.apple.com/itunes-assets/HLSVideo211/v4/c3/dd/9e/c3dd9efe-ea30-e3d8-3524-2e8918ba1974/P1344871092_default.m3u8",
+      "about": [
+        "April 25, 2026",
+        "21 songs, 1 hour 36 minutes",
+        "℗ 2026 Mercury Records, a division of UMG Recordings, Inc."
+      ],
+      "tracks": [
+        ["End of August", 317, 3],
+        ["Doors", 231, 1],
+        ["American Cars", 272, 1],
+        ["Downfall", 256, 1],
+        ["Lighthouse", 305, 1],
+        ["Paid Time Off", 227, 1],
+        ["Staying Still", 269, 0],
+        ["The Great Divide", 318, 1],
+        ["Haircut", 290, 1],
+        ["Willing and Able", 297, 3],
+        ["Dashboard", 231, 1],
+        ["23", 281, 1],
+        ["Porch Light", 263, 1],
+        ["Deny Deny Deny", 231, 0],
+        ["Headed North", 267, 1],
+        ["We Go Way Back", 243, 0],
+        ["Spoiled", 306, 1],
+        ["All Them Horses", 314, 1],
+        ["A Few Of Your Own", 270, 1],
+        ["Orbiter", 287, 2],
+        ["Dan", 306, 1]
+      ]
+    },
+    {
+      "id": "1820264137",
+      "title": "KPop Demon Hunters (Soundtrack from the Netflix Film)",
+      "artist": "KPop Demon Hunters Cast, HUNTR/X, Saja Boys",
+      "artistId": "1820264140",
+      "genre": "K-Pop",
+      "year": 2025,
+      "badges": ["Lossless"],
+      "cover": {
+        "url": "Video211/v4/ac/64/8c/ac648c5b-e0eb-1620-522f-8f8750d2ea59/Job84d34fdf-3db0-4216-8f0f-4a99b55ca3f5-195581844-PreviewImage_Preview_Image_Intermediate_nonvideo_sdr_383138710_2219992480-Time1750723655247.png",
+        "ratio": 1,
+        "color": "#b5bce7",
+        "ink": "#000000"
+      },
+      "tall": {
+        "url": "Video211/v4/3e/3d/87/3e3d87c3-3f03-9322-84b2-41256e90e271/Jobd9354d47-2371-4ec7-aec8-a348866c0bf0-195581843-PreviewImage_Preview_Image_Intermediate_nonvideo_sdr_383138921_2219992481-Time1750721509269.png",
+        "ratio": 0.75,
+        "color": "#b5bce7",
+        "ink": "#000000",
+        "fade": 0.48
+      },
+      "motion": "https://mvod.itunes.apple.com/itunes-assets/HLSVideo211/v4/b8/c3/a0/b8c3a0cb-3534-e0fc-b10c-94b4e7eb8ab9/P1143955771_default.m3u8",
+      "about": [
+        "June 20, 2025",
+        "12 songs, 37 minutes",
+        "This Compilation ℗ 2025 Visva Records / Republic Records, a division of UMG Recordings, Inc."
+      ],
+      "tracks": [
+        ["TAKEDOWN (JEONGYEON, JIHYO, CHAEYOUNG)", 181, 0],
+        ["How It’s Done", 176, 0],
+        ["Soda Pop", 151, 2],
+        ["Golden", 195, 2],
+        ["Strategy", 169, 0],
+        ["Takedown", 182, 0],
+        ["Your Idol", 192, 2],
+        ["Free", 188, 0],
+        ["What It Sounds Like", 250, 0],
+        ["사랑인가 봐 Love, Maybe", 186, 0],
+        ["오솔길 Path", 222, 0],
+        ["Score Suite", 180, 0]
+      ]
+    },
+    {
+      "id": "1871258329",
+      "title": "OCTANE",
+      "artist": "Don Toliver",
+      "artistId": "1237012992",
+      "genre": "Hip-Hop/Rap",
+      "year": 2026,
+      "explicit": true,
+      "badges": ["Lossless"],
+      "cover": {
+        "url": "Video221/v4/40/8d/54/408d5431-2932-c4b1-9328-dd35770781f7/a3498bf4457b6a6459cf4d57f2864f05_Preview_Image_Intermediate_nonvideo_sdr_421701936_2536755511.png",
+        "ratio": 1,
+        "color": "#040504",
+        "ink": "#ffffff"
+      },
+      "tall": {
+        "url": "Video221/v4/3c/94/22/3c94220c-9a78-dd33-d11a-c9ffd4075f5a/d959a72fe36bce71b04daa6bfea52fe1_Preview_Image_Intermediate_nonvideo_sdr_421701935_2536755512.png",
+        "ratio": 0.75,
+        "color": "#040504",
+        "ink": "#ffffff",
+        "fade": 0.48
+      },
+      "motion": "https://mvod.itunes.apple.com/itunes-assets/HLSVideo221/v4/47/ad/62/47ad62f7-8784-b2df-d2cc-7e227c0ded78/P1260220257_default.m3u8",
+      "about": [
+        "January 30, 2026",
+        "18 songs, 49 minutes",
+        "Cactus Jack / Donnway & Co / Atlantic Records, ℗ 2026 Donnway & Co LLC, under exclusive license to Atlantic Recording Corporation"
+      ],
+      "tracks": [
+        ["E85", 153, 3],
+        ["Body", 156, 3],
+        ["Rendezvous (feat. Yeat)", 147, 1],
+        ["Secondhand (feat. Rema)", 227, 1],
+        ["Tiramisu", 139, 1],
+        ["ATM", 181, 1],
+        ["Long Way To Calabasas", 100, 1],
+        ["Rosary (feat. Travis Scott)", 195, 1],
+        ["All The Signs (feat. Teezo Touchdown)", 200, 1],
+        ["Call Back", 124, 1],
+        ["Tuition", 169, 1],
+        ["K9 (feat. SahBabii)", 154, 1],
+        ["Excavator", 211, 1],
+        ["Gemstone", 122, 1],
+        ["OPPOSITE", 158, 1],
+        ["TMU", 180, 1],
+        ["Pleasure’s Mine", 177, 1],
+        ["Sweet Home", 201, 1]
+      ]
+    },
+    {
+      "id": "1802103958",
+      "title": "I’m The Problem",
+      "artist": "Morgan Wallen",
+      "artistId": "829142092",
+      "genre": "Country",
+      "year": 2025,
+      "explicit": true,
+      "badges": ["Dolby Atmos", "Lossless"],
+      "cover": {
+        "url": "Video221/v4/5e/b2/0e/5eb20e92-0e58-b945-ed2a-63ef0c8abfe2/Job2015157f-bfb2-4fe9-8c69-4b78395c15e2-192429556-PreviewImage_Preview_Image_Intermediate_nonvideo_sdr_376874147_2159417199-Time1747163567109.png",
+        "ratio": 1,
+        "color": "#f8e2b5",
+        "ink": "#000000"
+      },
+      "tall": {
+        "url": "Video221/v4/16/7e/52/167e5278-51ce-a5df-8f9b-3a4f3a73f10a/Job3e5bbb18-a491-4c5d-84f4-157cf80945a1-192504271-PreviewImage_Preview_Image_Intermediate_nonvideo_sdr_377044952_2160954292-Time1747240585824.png",
+        "ratio": 0.75,
+        "color": "#f2d8ab",
+        "ink": "#000000",
+        "fade": 0.48
+      },
+      "motion": "https://mvod.itunes.apple.com/itunes-assets/HLSVideo211/v4/27/96/ee/2796ee9d-e43f-b9e9-4246-0cc0293ed551/P1126084019_default.m3u8",
+      "about": [
+        "May 16, 2025",
+        "37 songs, 1 hour 57 minutes",
+        "℗ 2025 Big Loud Records, under exclusive license to Mercury Records, a division of UMG Recordings, Inc."
+      ],
+      "tracks": [
+        ["I'm The Problem", 178, 2],
+        ["I Got Better", 205, 2],
+        ["Superman", 188, 2],
+        ["What I Want", 185, 2],
+        ["Just In Case", 166, 2],
+        ["Interlude", 44, 1],
+        ["Falling Apart", 199, 0],
+        ["Skoal, Chevy, and Browning", 222, 1],
+        ["Eyes Are Closed", 197, 1],
+        ["Kick Myself", 159, 1],
+        ["20 Cigarettes", 161, 2],
+        ["TN", 185, 0],
+        ["Missing", 183, 0],
+        ["Where'd That Girl Go", 151, 0],
+        ["Genesis", 195, 0],
+        ["Revelation", 210, 0],
+        ["Number 3 and Number 7", 196, 0],
+        ["Kiss Her In Front Of You", 178, 0],
+        ["If You Were Mine", 167, 1],
+        ["Don't We", 191, 0],
+        ["Come Back As A Redneck", 238, 0],
+        ["Love Somebody", 205, 0],
+        ["Dark Til Daylight", 236, 0],
+        ["The Dealer", 184, 0],
+        ["Leavin's The Least I Could Do", 188, 0],
+        ["Jack and Jill", 220, 0],
+        ["I Ain't Comin' Back", 175, 0],
+        ["Nothin' Left", 163, 0],
+        ["Drinking Til It Does", 191, 0],
+        ["Smile", 224, 0],
+        ["Working Man's Song", 257, 0],
+        ["Whiskey In Reverse", 238, 0],
+        ["Crazy Eyes", 198, 0],
+        ["LA Night", 169, 0],
+        ["Miami", 205, 1],
+        ["Lies Lies Lies", 198, 0],
+        ["I'm A Little Crazy", 199, 2]
+      ]
+    },
+    {
+      "id": "6773775032",
+      "title": "Oh yeah?",
+      "artist": "Steve Lacy",
+      "artistId": "1210275020",
+      "genre": "Alternative",
+      "year": 2026,
+      "explicit": true,
+      "badges": ["Dolby Atmos", "Lossless"],
+      "cover": {
+        "url": "Music221/v4/1c/b2/46/1cb246db-afae-a599-d377-44a7ea7267fa/196874346976.jpg",
+        "ratio": 1,
+        "color": "#040a3d",
+        "ink": "#cac4af"
+      },
+      "tall": null,
+      "about": [
+        "July 17, 2026",
+        "10 songs, 40 minutes",
+        "℗ 2026 RCA Records, under exclusive license from L-M Records"
+      ],
+      "tracks": [
+        ["oh yeah?", 171, 3],
+        ["is it cool? (feat. SZA)", 174, 1],
+        ["the feeling", 276, 3],
+        ["pure colour (feat. Erykah Badu)", 187, 1],
+        ["show you me", 203, 1],
+        ["doom", 293, 1],
+        ["nothing", 150, 2],
+        ["lovesexdrugbomb (feat. Cecile Believe)", 237, 1],
+        ["nice shoes / in your world", 543, 1],
+        ["bebe", 168, 1]
+      ]
+    },
+    {
+      "id": "1895159736",
+      "title": "Dandelion",
+      "artist": "Ella Langley",
+      "artistId": "1384373733",
+      "genre": "Country",
+      "year": 2026,
+      "badges": ["Dolby Atmos", "Lossless"],
+      "cover": {
+        "url": "Music211/v4/26/35/03/26350323-d656-4817-49e6-4d658af8363a/196874332917.jpg",
+        "ratio": 1,
+        "color": "#4f4037",
+        "ink": "#e8cdba"
+      },
+      "tall": null,
+      "about": ["April 10, 2026", "19 songs, 1 hour 1 minute", "℗ 2026 SAWGOD Records/Columbia"],
+      "tracks": [
+        ["Froggy Went A Courtin' - Intro", 23, 0],
+        ["Dandelion", 241, 0],
+        ["Choosin' Texas", 232, 2],
+        ["We Know Us", 186, 0],
+        ["Low Lights", 233, 0],
+        ["Be Her", 217, 2],
+        ["You & Me Time", 201, 0],
+        ["Loving Life Again", 226, 0],
+        ["Bottom Of Your Boots", 199, 0],
+        ["Speaking Terms", 263, 0],
+        ["I Gotta Quit", 142, 0],
+        ["It Wasn't God Who Made Honky Tonk Angels", 203, 0],
+        ["Last Call For Us", 211, 0],
+        ["Broken", 184, 0],
+        ["Somethin' Simple", 208, 0],
+        ["Butterfly Season", 213, 0],
+        ["Most Good Things Do (Acoustic)", 178, 0],
+        ["Froggy Went A Courtin' - Outro", 51, 0],
+        ["I Can't Love You Anymore", 229, 2]
+      ]
+    },
+    {
+      "id": "6796864741",
+      "title": "NO ME ARREPIENTO DE SENTIR TANTO",
+      "artist": "KAROL G",
+      "artistId": "290814601",
+      "genre": "Latin",
+      "year": 2026,
+      "explicit": true,
+      "badges": ["Lossless"],
+      "cover": {
+        "url": "Music221/v4/2b/66/b2/2b66b26c-ab23-faa1-c4ee-06fa2cce8f76/26UM1IM00558.rgb.jpg",
+        "ratio": 1,
+        "color": "#bfdae6",
+        "ink": "#030d12"
+      },
+      "tall": null,
+      "about": [
+        "August 7, 2026",
+        "14 songs, 43 minutes",
+        "℗ 2026 Bichota Records LLC, under exclusive license to Interscope Records"
+      ],
+      "tracks": [
+        ["Te llevas To", 153, 1],
+        ["Maybe", 145, 0],
+        ["Bebiendo Lágrimas", 181, 0],
+        ["Ahí", 177, 0],
+        ["Final feliz", 187, 0],
+        ["Still", 221, 0],
+        ["Alguien que te amaba", 195, 0],
+        ["MATADORA", 144, 1],
+        ["For u My lova", 211, 0],
+        ["Si lo ven", 162, 0],
+        ["BbY WOW", 226, 2],
+        ["Con quién andará?", 182, 1],
+        ["Eclipse", 130, 0],
+        ["Después de ti", 269, 0]
+      ]
+    },
+    {
+      "id": "1825998885",
+      "title": "SWAG",
+      "artist": "Justin Bieber",
+      "artistId": "320569549",
+      "genre": "Pop",
+      "year": 2025,
+      "badges": ["Dolby Atmos", "Lossless"],
+      "cover": {
+        "url": "Music221/v4/74/ef/6b/74ef6b72-301a-5fe1-27fe-d6de1954f452/25UMGIM94519.rgb.jpg",
+        "ratio": 1,
+        "color": "#0b0b0b",
+        "ink": "#f2f2f2"
+      },
+      "tall": null,
+      "about": [
+        "July 11, 2025",
+        "21 songs, 54 minutes",
+        "JRC Entertainment, LLC; ℗ 2025 ILH Production Co. LLC, under exclusive license to Def Jam Recordings, a division of UMG Recordings, Inc."
+      ],
+      "tracks": [
+        ["ALL I CAN TAKE", 248, 0],
+        ["DAISIES", 176, 0],
+        ["YUKON", 164, 2],
+        ["GO BABY", 195, 0],
+        ["THINGS YOU DO", 108, 0],
+        ["BUTTERFLIES", 194, 0],
+        ["WAY IT IS", 195, 0],
+        ["FIRST PLACE", 200, 0],
+        ["SOULFUL", 37, 0],
+        ["WALKING AWAY", 244, 0],
+        ["GLORY VOICE MEMO", 85, 0],
+        ["DEVOTION", 234, 0],
+        ["DADZ LOVE", 145, 0],
+        ["THERAPY SESSION", 79, 0],
+        ["SWEET SPOT", 185, 0],
+        ["STANDING ON BUSINESS", 50, 0],
+        ["405", 213, 0],
+        ["SWAG", 150, 0],
+        ["ZUMA HOUSE", 83, 0],
+        ["TOO LONG", 185, 0],
+        ["FORGIVENESS", 91, 0]
+      ]
+    },
+    {
+      "id": "1848167516",
+      "title": "LUX",
+      "artist": "ROSALÍA",
+      "artistId": "313845115",
+      "genre": "Alternative",
+      "year": 2025,
+      "explicit": true,
+      "badges": ["Lossless"],
+      "cover": {
+        "url": "Video211/v4/56/aa/b3/56aab351-4067-0344-6394-8e0918d10608/Job9ec0c9d0-4c2e-4b56-aeb4-609abcaf2253-207743633-PreviewImage_Preview_Image_Intermediate_nonvideo_sdr_405932372_2409212547-Time1762203291789.png",
+        "ratio": 1,
+        "color": "#98a2ab",
+        "ink": "#000000"
+      },
+      "tall": {
+        "url": "Video221/v4/96/de/75/96de75e5-dee4-9b21-0e0a-4718a579962c/Job30f92013-7fc6-4393-aefe-f3c466dd6742-207743632-PreviewImage_Preview_Image_Intermediate_nonvideo_sdr_405932373_2409212548-Time1762200431992.png",
+        "ratio": 0.75,
+        "color": "#98a2ab",
+        "ink": "#000000",
+        "fade": 0.48
+      },
+      "motion": "https://mvod.itunes.apple.com/itunes-assets/HLSVideo211/v4/a2/69/fa/a269fa53-1d08-0b0d-d9fb-d6a2ff0d5e1d/P1210860089_default.m3u8",
+      "about": [
+        "November 7, 2025",
+        "15 songs, 49 minutes",
+        "℗ 2025 Columbia Records, a Division of Sony Music Entertainment"
+      ],
+      "tracks": [
+        ["Sexo, Violencia y Llantas", 141, 0],
+        ["Reliquia", 230, 0],
+        ["Divinize", 243, 0],
+        ["Porcelana", 248, 0],
+        ["Mio Cristo Piange Diamanti", 270, 0],
+        ["Berghain", 179, 3],
+        ["La Perla", 196, 3],
+        ["Mundo Nuevo", 140, 0],
+        ["De Madrugá", 104, 0],
+        ["Dios Es Un Stalker", 131, 0],
+        ["La Yugular", 259, 0],
+        ["Sauvignon Blanc", 163, 0],
+        ["La Rumba Del Perdón", 252, 0],
+        ["Memória", 225, 0],
+        ["Magnolias", 195, 0]
+      ]
+    },
+    {
+      "id": "1792666546",
+      "title": "MAYHEM",
+      "artist": "Lady Gaga",
+      "artistId": "277293880",
+      "genre": "Pop",
+      "year": 2025,
+      "explicit": true,
+      "badges": ["Lossless"],
+      "cover": {
+        "url": "Video221/v4/85/96/e5/8596e5c9-ea5d-f074-14ab-0def74d49a41/Job55a60f4d-834e-43b4-b0ac-bc65708cbd78-187464330-PreviewImage_Preview_Image_Intermediate_nonvideo_sdr_366977506_2078765148-Time1741332248310.png",
+        "ratio": 1,
+        "color": "#2f2f2f",
+        "ink": "#f6f6f6"
+      },
+      "tall": {
+        "url": "Video221/v4/b3/10/b8/b310b881-11d0-5022-2778-2aa1fa3ee34b/Job24a69080-f65d-4603-8c4a-d62937049df2-187464329-PreviewImage_Preview_Image_Intermediate_nonvideo_sdr_366977505_2078765147-Time1741331326345.png",
+        "ratio": 0.75,
+        "color": "#000000",
+        "ink": "#ffffff",
+        "fade": 0.48
+      },
+      "motion": "https://mvod.itunes.apple.com/itunes-assets/HLSVideo211/v4/aa/a0/14/aaa0145e-8576-db75-f9bc-57e00347679b/P1017208688_default.m3u8",
+      "about": ["March 7, 2025", "17 songs, 1 hour 6 minutes", "℗ 2024 Interscope Records"],
+      "tracks": [
+        ["Disease", 230, 0],
+        ["Abracadabra", 223, 2],
+        ["Garden Of Eden", 240, 2],
+        ["Perfect Celebrity", 229, 0],
+        ["Vanish Into You", 245, 2],
+        ["Killah", 211, 1],
+        ["Zombieboy", 213, 0],
+        ["LoveDrug", 193, 0],
+        ["How Bad Do U Want Me", 239, 3],
+        ["Don't Call Tonight", 226, 0],
+        ["Shadow Of A Man", 200, 0],
+        ["The Beast", 234, 0],
+        ["Blade Of Grass", 257, 0],
+        ["Die With A Smile", 252, 2],
+        ["Disease", 261, 0],
+        ["Die With A Smile", 252, 0],
+        ["Abracadabra", 270, 0]
+      ]
+    },
+    {
+      "id": "1793702595",
+      "title": "Hurry Up Tomorrow",
+      "artist": "The Weeknd",
+      "artistId": "479756766",
+      "genre": "R&B/Soul",
+      "year": 2025,
+      "badges": ["Dolby Atmos", "Lossless"],
+      "cover": {
+        "url": "Video221/v4/2d/65/76/2d65767b-0152-6aaa-d2fa-2be80a69d5ca/Job56fb3643-ed0d-493b-a523-d28113d167e1-198307855-PreviewImage_Preview_Image_Intermediate_nonvideo_sdr_388182041_2264309498-Time1753333865432.png",
+        "ratio": 1,
+        "color": "#0c0b04",
+        "ink": "#edead8"
+      },
+      "tall": {
+        "url": "Video221/v4/24/f3/1a/24f31a9e-95d7-fbf3-7435-a1fcd6136158/Job6833f84f-b7ba-46aa-b73f-125e17f39c44-198307854-PreviewImage_Preview_Image_Intermediate_nonvideo_sdr_388182042_2264309497-Time1753332127780.png",
+        "ratio": 0.75,
+        "color": "#dddacb",
+        "ink": "#000000",
+        "fade": 0.29
+      },
+      "motion": "https://mvod.itunes.apple.com/itunes-assets/HLSVideo221/v4/f0/cc/1a/f0cc1a1d-2ea8-10cb-9f42-9a64b40f8cc3/P1157636758_default.m3u8",
+      "about": [
+        "January 31, 2025",
+        "22 songs, 1 hour 24 minutes",
+        "℗ 2025 The Weeknd XO Music ULC, marketed by Republic Records, a division of UMG Recordings, Inc."
+      ],
+      "tracks": [
+        ["Wake Me Up", 309, 0],
+        ["Cry For Me", 224, 2],
+        ["I Can't F*****g Sing", 12, 0],
+        ["São Paulo", 302, 0],
+        ["Until We're Skin & Bones", 22, 0],
+        ["Baptized In Fear", 232, 0],
+        ["Open Hearts", 235, 0],
+        ["Opening Night", 96, 0],
+        ["Reflections Laughing", 291, 0],
+        ["Enjoy The Show", 301, 0],
+        ["Given Up On Me", 355, 0],
+        ["I Can't Wait To Get There", 189, 0],
+        ["Timeless", 256, 0],
+        ["Niagara Falls", 277, 0],
+        ["Take Me Back To LA", 254, 0],
+        ["Big Sleep", 225, 0],
+        ["Give Me Mercy", 216, 0],
+        ["Drive", 189, 0],
+        ["The Abyss", 283, 0],
+        ["Red Terror", 232, 0],
+        ["Without a Warning", 298, 0],
+        ["Hurry Up Tomorrow", 291, 0]
+      ]
+    }
+  ],
+  "artists": [
+    {
+      "id": "159260351",
+      "name": "Taylor Swift",
+      "art": {
+        "url": "AMCArtistImages221/v4/1c/6f/29/1c6f2982-462a-51ce-c493-a2d558c5f0eb/ami_U003aidentity_U003a994af5c375f4c3aa96cd6ced4a700799-2026-12-11T21-13-32.775Z_cropped.png",
+        "ratio": 1,
+        "color": "#010101",
+        "ink": "#dfb098"
+      },
+      "songs": [
+        [
+          "Christmas Tree Farm",
+          "Christmas Tree Farm - Single · 2019",
+          "Music126/v4/ca/55/5a/ca555a0e-c360-26e6-437d-098b0089482a/19UM1IM09492.rgb.jpg",
+          0
+        ],
+        [
+          "Patient Zero",
+          "The Life of a Showgirl: The Encore · 2026",
+          "Music221/v4/a0/dd/fd/a0ddfd72-ee9e-f046-6466-a5dbefc696fa/26UM1IM21436.rgb.jpg",
+          0
+        ],
+        [
+          "Style",
+          "1989 (Deluxe Edition) · 2014",
+          "Music221/v4/a7/98/d8/a798d867-344d-2bf2-fbfe-d2d1412dcef8/14UMDIM03793.rgb.jpg",
+          0
+        ],
+        [
+          "You Belong With Me",
+          "Fearless · 2008",
+          "Music221/v4/cb/6e/a7/cb6ea70a-6cb8-89a0-4da7-91e2d04a7bba/08PNDIM05386.rgb.jpg",
+          0
+        ],
+        [
+          "Lover",
+          "Lover · 2019",
+          "Music125/v4/49/3d/ab/493dab54-f920-9043-6181-80993b8116c9/19UMGIM53909.rgb.jpg",
+          0
+        ],
+        [
+          "The Fate of Ophelia",
+          "The Life of a Showgirl · 2025",
+          "Music211/v4/2d/46/e0/2d46e0bc-8ab9-85dd-4b56-ee6951351034/25UM1IM19577.rgb.jpg",
+          0
+        ]
+      ]
+    },
+    {
+      "id": "979458609",
+      "name": "Olivia Rodrigo",
+      "art": {
+        "url": "AMCArtistImages221/v4/ba/36/7a/ba367a61-9f8a-8905-9dbd-7a99db6ee77b/ami-identity-5b05d351a6e3c7256ef7680c8aef2894-2026-06-12T04-01-34.107Z_cropped.png",
+        "ratio": 1,
+        "color": "#c3c5c1",
+        "ink": "#1d1912"
+      },
+      "songs": [
+        [
+          "the cure",
+          "you seem pretty sad for a girl so in love · 2026",
+          "Music221/v4/1d/1b/f9/1d1bf9b1-44c6-9a6c-6ffb-c158488c06ce/26UMGIM39303.rgb.jpg",
+          1
+        ],
+        [
+          "take me home (4 christmas)",
+          "take me home (4 christmas) - Single · 2026",
+          "Music211/v4/4f/a6/39/4fa63976-a53a-0084-ef73-b49bc2d8c29e/26UM1IM40331.rgb.jpg",
+          0
+        ],
+        [
+          "stupid song",
+          "you seem pretty sad for a girl so in love · 2026",
+          "Music221/v4/1d/1b/f9/1d1bf9b1-44c6-9a6c-6ffb-c158488c06ce/26UMGIM39303.rgb.jpg",
+          0
+        ],
+        [
+          "deja vu",
+          "SOUR · 2021",
+          "Music125/v4/33/fd/32/33fd32b1-0e43-9b4a-8ed6-19643f23544e/21UMGIM26092.rgb.jpg",
+          1
+        ],
+        [
+          "drop dead",
+          "you seem pretty sad for a girl so in love · 2026",
+          "Music221/v4/1d/1b/f9/1d1bf9b1-44c6-9a6c-6ffb-c158488c06ce/26UMGIM39303.rgb.jpg",
+          0
+        ],
+        [
+          "cigarette smoke (live from The Unraveled Tour)",
+          "cigarette smoke (live from The Unraveled Tour) - Single · 2026",
+          "Music211/v4/7f/72/52/7f72529c-adf3-a1ab-fb54-365fdcdb9556/26UM1IM58124.rgb.jpg",
+          1
+        ]
+      ]
+    },
+    {
+      "id": "1126808565",
+      "name": "Bad Bunny",
+      "art": {
+        "url": "Features211/v4/6c/92/d4/6c92d475-7be5-8b7a-a7d8-fdc3d937629e/mza_9478576998108878943.png",
+        "ratio": 1,
+        "color": "#b02500",
+        "ink": "#f9e6d2"
+      },
+      "songs": [
+        [
+          "Yonaguni",
+          "Yonaguni - Single · 2021",
+          "Music115/v4/b6/12/da/b612daba-6c68-c2ab-7492-fb2e079074d5/196006829308.jpg",
+          1
+        ],
+        [
+          "MIA (feat. Drake)",
+          "MIA (feat. Drake) - Single · 2018",
+          "Music221/v4/5b/7a/e0/5b7ae0d7-9d4c-99cf-90ef-ca8ea086eb11/54391947369.jpg",
+          1
+        ],
+        [
+          "Vete",
+          "YHLQMDLG · 2019",
+          "Music114/v4/8c/0f/81/8c0f81f2-9f10-5e3d-b9de-5961a73e8e52/195081078724.jpg",
+          1
+        ],
+        [
+          "Me Porto Bonito",
+          "Un Verano Sin Ti · 2022",
+          "Music112/v4/3e/04/eb/3e04ebf6-370f-f59d-ec84-2c2643db92f1/196626945068.jpg",
+          1
+        ],
+        [
+          "DÁKITI",
+          "EL ÚLTIMO TOUR DEL MUNDO · 2020",
+          "Music115/v4/64/70/1c/64701cff-71ed-912f-ce62-71d409f5e6ad/195497640560.jpg",
+          1
+        ],
+        [
+          "Safaera",
+          "YHLQMDLG · 2020",
+          "Music114/v4/8c/0f/81/8c0f81f2-9f10-5e3d-b9de-5961a73e8e52/195081078724.jpg",
+          1
+        ]
+      ]
+    },
+    {
+      "id": "1487253329",
+      "name": "Olivia Dean",
+      "art": {
+        "url": "AMCArtistImages221/v4/20/f8/cd/20f8cdfe-17fb-d2e2-95eb-a792e04dc3a9/ami-identity-f52e0b359bd0b631eed306be613c82a2-2025-09-26T05-41-56.283Z_cropped.png",
+        "ratio": 1,
+        "color": "#141414",
+        "ink": "#dfdfdf"
+      },
+      "songs": [
+        [
+          "A Couple Minutes",
+          "The Art of Loving · 2025",
+          "Music221/v4/08/e2/21/08e22164-7c0b-1522-818f-e0e74f62dc49/25UMGIM69703.rgb.jpg",
+          0
+        ],
+        [
+          "Man I Need",
+          "The Art of Loving · 2025",
+          "Music221/v4/08/e2/21/08e22164-7c0b-1522-818f-e0e74f62dc49/25UMGIM69703.rgb.jpg",
+          0
+        ],
+        [
+          "So Easy (To Fall In Love)",
+          "The Art of Loving · 2025",
+          "Music221/v4/08/e2/21/08e22164-7c0b-1522-818f-e0e74f62dc49/25UMGIM69703.rgb.jpg",
+          0
+        ],
+        [
+          "Rein Me In",
+          "Rein Me In - Single · 2025",
+          "Music221/v4/8f/0f/9f/8f0f9f3d-b26b-779d-d1f1-2db2154a68b7/25UMGIM75096.rgb.jpg",
+          1
+        ],
+        [
+          "Baby Steps",
+          "The Art of Loving · 2025",
+          "Music221/v4/08/e2/21/08e22164-7c0b-1522-818f-e0e74f62dc49/25UMGIM69703.rgb.jpg",
+          0
+        ],
+        [
+          "Nice To Each Other",
+          "Nice To Each Other - Single · 2025",
+          "Music221/v4/80/03/27/800327cf-1563-c72e-d20e-0281ae33defa/25UMGIM60342.rgb.jpg",
+          0
+        ]
+      ]
+    },
+    {
+      "id": "412778295",
+      "name": "Ariana Grande",
+      "art": {
+        "url": "AMCArtistImages211/v4/06/f0/41/06f0418f-97d3-34f8-f0a3-3acc37964d89/ami-identity-b7ce039aac2c803c4620ff4ff18920ca-2026-08-06T15-12-54.044Z_cropped.png",
+        "ratio": 1,
+        "color": "#232323",
+        "ink": "#dfdfdf"
+      },
+      "songs": [
+        [
+          "Santa Tell Me",
+          "Santa Tell Me - Single · 2013",
+          "Music125/v4/60/c8/2b/60c82b22-cd58-cdcd-5b51-6fad7a8b7055/14UMGIM55455.rgb.jpg",
+          0
+        ],
+        [
+          "Santa, Can't You Hear Me",
+          "When Christmas Comes Around... · 2021",
+          "Music125/v4/31/1c/4e/311c4e60-af75-321d-7323-1a31ffd08eb0/075679773852.jpg",
+          0
+        ],
+        [
+          "Oh Santa! (feat. Ariana Grande & Jennifer Hudson)",
+          "Mariah Carey's Magical Christmas Special (Apple TV+ Original Soundtrack) · 2010",
+          "Music125/v4/a2/2e/30/a22e30d1-d843-2713-110e-8c78a04e59e3/886448926689.jpg",
+          0
+        ],
+        [
+          "hate that i made you love me",
+          "petal · 2026",
+          "Music211/v4/7e/e6/82/7ee682bd-1b17-6adc-be63-b5af1bdff369/26UMGIM51126.rgb.jpg",
+          0
+        ],
+        [
+          "thank u, next",
+          "thank u, next · 2018",
+          "Music125/v4/e4/06/d3/e406d3d8-2507-e585-c919-60bc5446985c/19UMGIM03689.rgb.jpg",
+          1
+        ],
+        [
+          "7 rings",
+          "thank u, next · 2019",
+          "Music125/v4/e4/06/d3/e406d3d8-2507-e585-c919-60bc5446985c/19UMGIM03689.rgb.jpg",
+          1
+        ]
+      ]
+    },
+    {
+      "id": "390647681",
+      "name": "Sabrina Carpenter",
+      "art": {
+        "url": "AMCArtistImages221/v4/b8/94/67/b8946780-17ee-7897-960b-4365afa4aeae/ami-identity-cc64ebed2010125d7f6cfc205f49983d-2025-06-11T16-08-39.460Z_cropped.png",
+        "ratio": 1,
+        "color": "#311a1a",
+        "ink": "#faf8f6"
+      },
+      "songs": [
+        [
+          "Espresso",
+          "Espresso - Single · 2024",
+          "Music211/v4/cb/64/8c/cb648cf7-e7bb-bd00-efe0-d744312c29a8/24UMGIM32304.rgb.jpg",
+          1
+        ],
+        [
+          "santa doesn’t know you like i do",
+          "fruitcake - EP · 2023",
+          "Music116/v4/d3/c0/20/d3c02098-76d0-e40f-0217-157620f9a6d8/23UM1IM32723.rgb.jpg",
+          0
+        ],
+        [
+          "Manchild",
+          "Manchild - Single · 2025",
+          "Music211/v4/b7/50/a3/b750a392-cfaa-bedc-7d81-cf7a1718e960/25UMGIM76990.rgb.jpg",
+          1
+        ],
+        [
+          "A Nonsense Christmas",
+          "fruitcake - EP · 2022",
+          "Music116/v4/d3/c0/20/d3c02098-76d0-e40f-0217-157620f9a6d8/23UM1IM32723.rgb.jpg",
+          0
+        ],
+        [
+          "Please Please Please",
+          "Short n' Sweet · 2024",
+          "Music221/v4/f6/15/d0/f615d0ab-e0c4-575d-907e-1cc084642357/24UMGIM61704.rgb.jpg",
+          1
+        ],
+        [
+          "Taste",
+          "Short n' Sweet · 2024",
+          "Music221/v4/f6/15/d0/f615d0ab-e0c4-575d-907e-1cc084642357/24UMGIM61704.rgb.jpg",
+          0
+        ]
+      ]
+    },
+    {
+      "id": "271256",
+      "name": "Drake",
+      "art": {
+        "url": "AMCArtistImages112/v4/1b/71/65/1b716513-b0c1-9c6b-45aa-cbb9198248cc/01607cf1-1d52-43d2-84ce-d6fc1f4a3475_ami-identity-7665599cc626d803af7956b3691905e7-2022-11-30T21-07-19.526Z_cropped.png",
+        "ratio": 1,
+        "color": "#fafafa",
+        "ink": "#040404"
+      },
+      "songs": [
+        [
+          "Janice STFU",
+          "ICEMAN · 2026",
+          "Music211/v4/35/b9/06/35b90629-a873-14f8-4789-ffc324960038/26UMGIM63614.rgb.jpg",
+          1
+        ],
+        [
+          "WAIT FOR U (feat. Drake & Tems)",
+          "I NEVER LIKED YOU · 2022",
+          "Music122/v4/65/f2/06/65f2067b-a8ea-239c-c219-8e0f0282dcea/196589073693.jpg",
+          1
+        ],
+        [
+          "Best I Ever Had",
+          "So Far Gone · 2009",
+          "Music124/v4/7e/b0/35/7eb0353b-8f25-32dd-5f5e-71d9ed700247/00602577524004.rgb.jpg",
+          1
+        ],
+        [
+          "Marvins Room",
+          "Take Care (Deluxe Version) · 2011",
+          "Music125/v4/74/fb/d3/74fbd365-bd52-23b4-604b-7f164407b0a9/00602527899107.rgb.jpg",
+          1
+        ],
+        [
+          "Passionfruit",
+          "More Life · 2017",
+          "Music125/v4/71/97/d0/7197d021-de0f-9548-3f31-40b8294d3242/17UMGIM85032.rgb.jpg",
+          1
+        ],
+        [
+          "Wants and Needs (feat. Lil Baby)",
+          "Scary Hours 2 · 2021",
+          "Music125/v4/63/2a/34/632a3488-d104-3ff1-dc02-4ed86f58ed05/21UMGIM18577.rgb.jpg",
+          1
+        ]
+      ]
+    },
+    {
+      "id": "328583953",
+      "name": "Noah Kahan",
+      "art": {
+        "url": "AMCArtistImages221/v4/93/98/8e/93988e9d-500b-86ca-fb9c-37e3b68b527b/ami-identity-53683028c282d1f8bde3035e973dd23d-2026-01-28T14-26-17.824Z_cropped.png",
+        "ratio": 1,
+        "color": "#2a5075",
+        "ink": "#f2d69b"
+      },
+      "songs": [
+        [
+          "Stick Season",
+          "Stick Season - Single · 2022",
+          "Music112/v4/8d/25/8e/8d258e09-7395-998f-23ed-82b0433b0518/22UMGIM71396.rgb.jpg",
+          0
+        ],
+        [
+          "Orbiter",
+          "The Great Divide: The Last Of The Bugs · 2026",
+          "Music211/v4/f9/aa/69/f9aa6992-40ca-a756-85ca-b27c48f7c720/26UMGIM02802.rgb.jpg",
+          0
+        ],
+        [
+          "Willing and Able",
+          "The Great Divide: The Last Of The Bugs · 2026",
+          "Music211/v4/f9/aa/69/f9aa6992-40ca-a756-85ca-b27c48f7c720/26UMGIM02802.rgb.jpg",
+          1
+        ],
+        [
+          "The Great Divide",
+          "The Great Divide · 2026",
+          "Music211/v4/9a/9c/40/9a9c40b0-0ef2-5bc5-6c25-250862e48f77/26UMGIM02802.rgb.jpg",
+          1
+        ],
+        [
+          "Draw You Out",
+          "The Hunger Games: Sunrise on the Reaping - The Album · 2026",
+          "Music221/v4/de/a0/db/dea0db01-b9a7-173e-ccb2-c07c31f634bb/26UM1IM10359.rgb.jpg",
+          0
+        ],
+        [
+          "Doors",
+          "The Great Divide · 2026",
+          "Music211/v4/9a/9c/40/9a9c40b0-0ef2-5bc5-6c25-250862e48f77/26UMGIM02802.rgb.jpg",
+          1
+        ]
+      ]
+    },
+    {
+      "id": "1820264140",
+      "name": "KPop Demon Hunters Cast",
+      "art": {
+        "url": "Music211/v4/7b/b2/e9/7bb2e90c-bf0a-055e-b03d-8a89cbe4c66b/26UMGIM00636.rgb.jpg",
+        "ratio": 1,
+        "color": "#eccb76",
+        "ink": "#110202"
+      },
+      "songs": [
+        [
+          "Golden",
+          "KPop Demon Hunters (Soundtrack from the Netflix Film) · 2025",
+          "Music211/v4/e1/15/42/e1154273-8ecd-5702-e6e6-597f28001681/25UMGIM82363.rgb.jpg",
+          0
+        ],
+        [
+          "Free",
+          "KPop Demon Hunters (Soundtrack from the Netflix Film) · 2025",
+          "Music211/v4/e1/15/42/e1154273-8ecd-5702-e6e6-597f28001681/25UMGIM82363.rgb.jpg",
+          0
+        ],
+        [
+          "Soda Pop",
+          "KPop Demon Hunters (Soundtrack from the Netflix Film) · 2025",
+          "Music211/v4/e1/15/42/e1154273-8ecd-5702-e6e6-597f28001681/25UMGIM82363.rgb.jpg",
+          0
+        ],
+        [
+          "How It’s Done",
+          "KPop Demon Hunters (Soundtrack from the Netflix Film) · 2025",
+          "Music211/v4/e1/15/42/e1154273-8ecd-5702-e6e6-597f28001681/25UMGIM82363.rgb.jpg",
+          0
+        ],
+        [
+          "What It Sounds Like",
+          "KPop Demon Hunters (Soundtrack from the Netflix Film) · 2025",
+          "Music211/v4/e1/15/42/e1154273-8ecd-5702-e6e6-597f28001681/25UMGIM82363.rgb.jpg",
+          0
+        ],
+        [
+          "Takedown",
+          "KPop Demon Hunters (Soundtrack from the Netflix Film) · 2025",
+          "Music211/v4/e1/15/42/e1154273-8ecd-5702-e6e6-597f28001681/25UMGIM82363.rgb.jpg",
+          0
+        ]
+      ]
+    },
+    {
+      "id": "1237012992",
+      "name": "Don Toliver",
+      "art": {
+        "url": "AMCArtistImages221/v4/97/24/15/972415dd-f0ea-1d24-28d1-b9a46d0c0c6c/ami_U003aidentity_U003acacb2d8ba70d803142bbddc0616f9897-2026-11-13T05-17-45.977Z_cropped.png",
+        "ratio": 1,
+        "color": "#171816",
+        "ink": "#ebebeb"
+      },
+      "songs": [
+        [
+          "VOGUE (feat. Tame Impala & FKA twigs)",
+          "NITROUS · 2026",
+          "Music211/v4/a3/87/aa/a387aaf2-367f-5445-1196-5ae316b7eba4/075679547279.jpg",
+          1
+        ],
+        [
+          "MSG (feat. SZA)",
+          "NITROUS · 2026",
+          "Music211/v4/a3/87/aa/a387aaf2-367f-5445-1196-5ae316b7eba4/075679547279.jpg",
+          1
+        ],
+        [
+          "DONCHELLA",
+          "NITROUS · 2026",
+          "Music211/v4/a3/87/aa/a387aaf2-367f-5445-1196-5ae316b7eba4/075679547279.jpg",
+          1
+        ],
+        [
+          "Solar Eclipse",
+          "HABIBTI (FOMO) · 2026",
+          "Music221/v4/bb/45/62/bb4562a3-45a2-539c-b557-a18ea060a476/26UMGIM63616.rgb.jpg",
+          1
+        ],
+        [
+          "Party With The Boys",
+          "Party With The Boys - Single · 2026",
+          "Music211/v4/8f/a4/0c/8fa40cc9-4fcd-2b1c-5d9a-718917370a71/075679549983.jpg",
+          1
+        ],
+        [
+          "2 MUCH $ (feat. THE-DREAM)",
+          "NITROUS · 2026",
+          "Music211/v4/a3/87/aa/a387aaf2-367f-5445-1196-5ae316b7eba4/075679547279.jpg",
+          1
+        ]
+      ]
+    },
+    {
+      "id": "829142092",
+      "name": "Morgan Wallen",
+      "art": {
+        "url": "AMCArtistImages221/v4/7f/c7/73/7fc773e4-e0b4-205a-5fc3-e4b88e57a6ed/ami-identity-9e8a6aedf0dca3c60ecb0d44b67ae82b-2026-07-18T07-17-32.334Z_cropped.png",
+        "ratio": 1,
+        "color": "#1b1712",
+        "ink": "#dae5da"
+      },
+      "songs": [
+        [
+          "Last Thing You Need",
+          "Grand Theft Auto VI: The Album · 2026",
+          "Music221/v4/5d/d3/1c/5dd31c9c-1e1c-0bbc-104f-4a42e2bb4c59/075679556424.jpg",
+          0
+        ],
+        [
+          "Wasted On You",
+          "Dangerous: The Double Album · 2021",
+          "Music221/v4/68/05/ab/6805abb2-10d1-35cb-aa84-71386b285b7d/00602435514642_Cover.jpg",
+          0
+        ],
+        [
+          "Been By Now",
+          "Been By Now - Single · 2026",
+          "Music221/v4/9f/8d/52/9f8d52a0-b6d9-d038-327b-4fe58bedce67/26UMGIM94572.rgb.jpg",
+          0
+        ],
+        [
+          "Thinkin’ Bout Me",
+          "One Thing At A Time · 2023",
+          "Music211/v4/82/eb/b3/82ebb3c6-2bd4-31fd-0eb9-57667f3590e1/00602455239419_Cover.jpg",
+          0
+        ],
+        [
+          "You Proof",
+          "You Proof - Single · 2022",
+          "Music221/v4/b7/66/c4/b766c457-2500-e2d6-895e-59b45e95d009/00602445957033_Cover.jpg",
+          0
+        ],
+        [
+          "I'm The Problem",
+          "I’m The Problem · 2025",
+          "Music211/v4/1e/ef/26/1eef2600-29f4-5423-3052-26874afd2947/25UMGIM46050.rgb.jpg",
+          0
+        ]
+      ]
+    },
+    {
+      "id": "1210275020",
+      "name": "Steve Lacy",
+      "art": {
+        "url": "AMCArtistImages221/v4/e2/0a/1c/e20a1ce6-738d-048f-03d2-b88f08335bcc/ami-identity-e9df62d4a24fceab433d35f18ca299bd-2026-05-27T17-28-33.922Z_cropped.png",
+        "ratio": 1,
+        "color": "#e1e5e5",
+        "ink": "#090f0e"
+      },
+      "songs": [
+        [
+          "the feeling",
+          "Oh yeah? · 2026",
+          "Music221/v4/1c/b2/46/1cb246db-afae-a599-d377-44a7ea7267fa/196874346976.jpg",
+          1
+        ],
+        [
+          "nothing",
+          "Oh yeah? · 2026",
+          "Music221/v4/1c/b2/46/1cb246db-afae-a599-d377-44a7ea7267fa/196874346976.jpg",
+          0
+        ],
+        [
+          "oh yeah?",
+          "Oh yeah? · 2026",
+          "Music221/v4/1c/b2/46/1cb246db-afae-a599-d377-44a7ea7267fa/196874346976.jpg",
+          1
+        ],
+        [
+          "Bad Habit",
+          "Gemini Rights · 2022",
+          "Music211/v4/7a/e5/96/7ae596ae-2acf-2070-cfdb-d06372773e0b/196589099631.jpg",
+          1
+        ],
+        [
+          "Infrunami",
+          "The Lo-Fis · 2020",
+          "Music114/v4/c3/dc/b8/c3dcb8d3-c42e-b4e5-5c0f-96fd6f29bfea/859740499380_cover.jpg",
+          1
+        ],
+        [
+          "C U Girl",
+          "C U Girl - Single · 2015",
+          "Music124/v4/64/c3/be/64c3bede-09e6-e55e-fa07-f45d3af7d8fa/859715367645_cover.jpg",
+          0
+        ]
+      ]
+    },
+    {
+      "id": "1384373733",
+      "name": "Ella Langley",
+      "art": {
+        "url": "AMCArtistImages211/v4/7d/f9/5b/7df95b8e-26fb-5e14-f35d-f603abc52dc8/ami-identity-6b9f829473ca41446a842ac18b0e65ee-2026-01-27T17-02-20.725Z_cropped.png",
+        "ratio": 1,
+        "color": "#252213",
+        "ink": "#dec6b8"
+      },
+      "songs": [
+        [
+          "Choosin' Texas",
+          "Choosin' Texas - Single · 2025",
+          "Music221/v4/e2/91/4d/e2914d0a-7f1d-f04c-fbf4-c50b38548838/196873638690.jpg",
+          0
+        ],
+        [
+          "I Can't Love You Anymore",
+          "I Can't Love You Anymore - Single · 2026",
+          "Music221/v4/d9/7a/6e/d97a6e25-ef5c-0c26-64e9-266c18641a57/196874324103.jpg",
+          0
+        ],
+        [
+          "Be Her",
+          "Dandelion · 2026",
+          "Music211/v4/a1/ba/64/a1ba6484-f462-1b88-ddff-d4c014d5f265/196874018361.jpg",
+          0
+        ],
+        [
+          "Hell At Night",
+          "Hell At Night - Single · 2025",
+          "Music221/v4/5d/f0/76/5df07610-c24f-e25d-34ae-5398fcdbd6db/199479627785_JJdFbic-copy-117c85a3.png",
+          0
+        ],
+        [
+          "weren't for the wind",
+          "still hungover · 2024",
+          "Music221/v4/ef/f1/65/eff16551-2b83-202a-f923-a655a57c61b8/196872452563.jpg",
+          0
+        ],
+        [
+          "Loving Life Again",
+          "Dandelion · 2026",
+          "Music211/v4/a1/ba/64/a1ba6484-f462-1b88-ddff-d4c014d5f265/196874018361.jpg",
+          0
+        ]
+      ]
+    },
+    {
+      "id": "290814601",
+      "name": "KAROL G",
+      "art": {
+        "url": "AMCArtistImages221/v4/84/8a/4e/848a4e8b-48c7-e3fa-ae20-a42cd4b469a8/ami-identity-d59cbd95617167e768f2dbfe6377cf2e-2026-08-09T23-03-10.005Z_cropped.png",
+        "ratio": 1,
+        "color": "#c6dbe6",
+        "ink": "#162831"
+      },
+      "songs": [
+        [
+          "BbY WOW",
+          "NO ME ARREPIENTO DE SENTIR TANTO · 2026",
+          "Music221/v4/2b/66/b2/2b66b26c-ab23-faa1-c4ee-06fa2cce8f76/26UM1IM00558.rgb.jpg",
+          0
+        ],
+        [
+          "LATINA FOREVA",
+          "Tropicoqueta · 2025",
+          "Music221/v4/1e/39/f5/1e39f58c-e5c1-6431-d6ed-d6c32e29d63f/25UMGIM79234.rgb.jpg",
+          1
+        ],
+        [
+          "Si Antes Te Hubiera Conocido",
+          "Si Antes Te Hubiera Conocido - Single · 2024",
+          "Music221/v4/a0/60/94/a060947c-54d8-0fad-c558-eed12600224c/24UMGIM62705.rgb.jpg",
+          0
+        ],
+        [
+          "AMARGURA",
+          "MAÑANA SERÁ BONITO · 2023",
+          "Music116/v4/9b/01/44/9b0144e6-21ae-b53f-2b25-ef6c594b18a3/22UM1IM38716.rgb.jpg",
+          1
+        ],
+        [
+          "QLONA",
+          "MAÑANA SERÁ BONITO (BICHOTA SEASON) · 2023",
+          "Music116/v4/56/45/46/5645464b-7fad-b6ea-6c15-9dbf754a8d83/23UMGIM68667.rgb.jpg",
+          1
+        ],
+        [
+          "Ahí",
+          "NO ME ARREPIENTO DE SENTIR TANTO · 2026",
+          "Music221/v4/2b/66/b2/2b66b26c-ab23-faa1-c4ee-06fa2cce8f76/26UM1IM00558.rgb.jpg",
+          0
+        ]
+      ]
+    },
+    {
+      "id": "320569549",
+      "name": "Justin Bieber",
+      "art": {
+        "url": "AMCArtistImages221/v4/f2/1f/32/f21f3290-c966-20e7-e826-a84a1c1adc05/ami-identity-d15f1da1dd95aabafc7476c4cd97ce79-2025-09-04T16-40-24.717Z_cropped.png",
+        "ratio": 1,
+        "color": "#674c3a",
+        "ink": "#e9decf"
+      },
+      "songs": [
+        [
+          "Mistletoe",
+          "Under The Mistletoe (Deluxe Edition) · 2011",
+          "Music115/v4/71/b9/49/71b9493c-57d3-c2dc-0ef0-d38417d7e937/11UMGIM34123.rgb.jpg",
+          0
+        ],
+        [
+          "I'm the One (feat. Justin Bieber, Quavo, Chance the Rapper & Lil Wayne)",
+          "Grateful · 2017",
+          "Music221/v4/03/5d/32/035d32e9-6fdb-8f08-daf0-c2f208128d06/886446550695.jpg",
+          1
+        ],
+        [
+          "Baby (feat. Ludacris)",
+          "My World 2.0 (Bonus Track Version) · 2010",
+          "Music116/v4/b9/0a/b4/b90ab45a-07b1-0bcc-331c-c496a21d07e4/10UMGIM01134.rgb.jpg",
+          0
+        ],
+        [
+          "Beauty and a Beat (feat. Nicki Minaj)",
+          "Believe (Deluxe Edition) · 2012",
+          "Music126/v4/73/08/1a/73081a96-0f7c-b5f8-2757-5c17fb714323/12UMGIM31899.rgb.jpg",
+          0
+        ],
+        [
+          "Intentions (feat. Quavo)",
+          "Changes · 2020",
+          "Music115/v4/d2/21/4e/d2214ea9-97ff-46ef-ac45-7fca6fb73839/20UMGIM03126.rgb.jpg",
+          0
+        ],
+        [
+          "Love Yourself",
+          "Purpose (Deluxe) · 2015",
+          "Music116/v4/75/11/84/751184b0-77df-1eff-bb20-dac03247425d/15UMGIM59808.rgb.jpg",
+          0
+        ]
+      ]
+    },
+    {
+      "id": "313845115",
+      "name": "ROSALÍA",
+      "art": {
+        "url": "AMCArtistImages211/v4/71/bb/f0/71bbf0c3-e2eb-4bfb-9384-f25a57890254/ami-identity-bf47da8131eeb5cf8a3e7092ef244a8f-2025-10-27T15-09-02.872Z_cropped.png",
+        "ratio": 1,
+        "color": "#e3e3e3",
+        "ink": "#0e0e0e"
+      },
+      "songs": [
+        [
+          "BESO",
+          "RR - Single · 2023",
+          "Music116/v4/b0/e4/ac/b0e4ac99-eb38-7370-ea50-0bcf0bcbb054/196589949080.jpg",
+          0
+        ],
+        [
+          "LA NOCHE DE ANOCHE",
+          "EL ÚLTIMO TOUR DEL MUNDO · 2020",
+          "Music115/v4/64/70/1c/64701cff-71ed-912f-ce62-71d409f5e6ad/195497640560.jpg",
+          0
+        ],
+        [
+          "La Perla",
+          "LUX · 2025",
+          "Music211/v4/95/ae/80/95ae8046-a6b9-e493-0def-5ae33d63f43a/196873722672.jpg",
+          1
+        ],
+        [
+          "DESPECHÁ",
+          "DESPECHÁ - Single · 2022",
+          "Music122/v4/46/1d/66/461d668b-32e7-6642-158e-b6e7b74c95de/196589348883.jpg",
+          1
+        ],
+        [
+          "Berghain",
+          "LUX · 2025",
+          "Music211/v4/95/ae/80/95ae8046-a6b9-e493-0def-5ae33d63f43a/196873722672.jpg",
+          1
+        ],
+        [
+          "Yo x Ti, Tú x Mí",
+          "Yo x Ti, Tú x Mí - Single · 2019",
+          "Music125/v4/8f/10/e6/8f10e6d1-bcba-bb29-87d5-8255386cef30/886447540626.jpg",
+          0
+        ]
+      ]
+    },
+    {
+      "id": "277293880",
+      "name": "Lady Gaga",
+      "art": {
+        "url": "Features221/v4/06/94/0f/06940f31-52a4-c770-0169-0bc7f408370f/mza_9050954679593070613.png",
+        "ratio": 1,
+        "color": "#131825",
+        "ink": "#b8cce0"
+      },
+      "songs": [
+        [
+          "Just Dance (feat. Colby O'Donis)",
+          "The Fame Monster (Deluxe Edition) · 2008",
+          "Music115/v4/1b/98/88/1b9888da-6a1f-bff0-ec03-518f445019f6/19UMGIM73435.rgb.jpg",
+          0
+        ],
+        [
+          "Die With A Smile",
+          "Die With A Smile - Single · 2024",
+          "Music221/v4/11/ae/f2/11aef294-f57c-bab9-c9fc-529162984e62/24UMGIM85348.rgb.jpg",
+          0
+        ],
+        [
+          "Poker Face",
+          "The Fame Monster (Deluxe Edition) · 2008",
+          "Music115/v4/1b/98/88/1b9888da-6a1f-bff0-ec03-518f445019f6/19UMGIM73435.rgb.jpg",
+          1
+        ],
+        [
+          "Telephone (feat. Beyoncé)",
+          "The Fame Monster (Deluxe Edition) · 2009",
+          "Music115/v4/1b/98/88/1b9888da-6a1f-bff0-ec03-518f445019f6/19UMGIM73435.rgb.jpg",
+          0
+        ],
+        [
+          "Bad Romance",
+          "The Fame Monster (Deluxe Edition) · 2009",
+          "Music115/v4/1b/98/88/1b9888da-6a1f-bff0-ec03-518f445019f6/19UMGIM73435.rgb.jpg",
+          1
+        ],
+        [
+          "Paparazzi",
+          "The Fame · 2008",
+          "Music126/v4/a6/68/28/a66828c0-3fe3-5419-374d-ad98739f3166/08UMGIM13954.rgb.jpg",
+          1
+        ]
+      ]
+    },
+    {
+      "id": "479756766",
+      "name": "The Weeknd",
+      "art": {
+        "url": "AMCArtistImages211/v4/5a/56/a4/5a56a4df-e9bf-8388-3bd3-72fdb1570d18/ami-identity-777ad796f94973f081f3e54e4b81fcb1-2026-04-16T21-49-06.937Z_cropped.png",
+        "ratio": 1,
+        "color": "#efebf2",
+        "ink": "#070504"
+      },
+      "songs": [
+        [
+          "Wicked Games",
+          "Trilogy · 2011",
+          "Music126/v4/66/d5/13/66d513dd-3cb0-b86b-4d11-1fbab2e6a639/12UMGIM54989.rgb.jpg",
+          1
+        ],
+        [
+          "Heartless",
+          "After Hours · 2019",
+          "Music125/v4/6f/bc/e6/6fbce6c4-c38c-72d8-4fd0-66cfff32f679/20UMGIM12176.rgb.jpg",
+          1
+        ],
+        [
+          "The Hills",
+          "Beauty Behind the Madness · 2015",
+          "Music124/v4/40/cd/1a/40cd1a65-7948-eb96-74c6-1c4b3497456c/15UMGIM36513.rgb.jpg",
+          1
+        ],
+        [
+          "My Only Vice",
+          "Grand Theft Auto VI: Original Score · 2026",
+          "Music221/v4/26/d4/e7/26d4e790-b43a-8ad9-9e1f-4b392e7a2ae5/5056556193326_cover.jpg",
+          0
+        ],
+        [
+          "Dancing In The Flames",
+          "Dancing In The Flames - EP · 2024",
+          "Music211/v4/26/ae/7c/26ae7c91-3ea9-a3d4-444b-93fb563b3d48/24UM1IM01029.rgb.jpg",
+          0
+        ],
+        [
+          "Call Out My Name",
+          "My Dear Melancholy, · 2018",
+          "Music115/v4/2a/aa/b4/2aaab42a-a4cb-a600-4a25-d78961495960/18UMGIM17204.rgb.jpg",
+          0
+        ]
+      ]
+    }
+  ]
+}

@@ -7,7 +7,7 @@ export type {
   SurfaceOptions,
 } from "./scene/scene";
 export type { DragPad, DragPadHandlers, Point } from "./scene/ios/drag-pad";
-export type { GlideStyle } from "./scene/ios/glide";
+export type { GlidePlan, GlideStyle } from "./scene/ios/glide";
 export type { Telemetry, TelemetryReport, TelemetryCounters } from "./scene/telemetry";
 export { TelemetryCounter } from "./scene/telemetry";
 

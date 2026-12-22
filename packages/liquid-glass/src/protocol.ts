@@ -266,6 +266,12 @@ export interface FrameMessage {
   readonly sequence: number;
   /** performance.now() on the page when the frame's inputs were read. */
   readonly time: number;
+  /**
+   * When to show the frame, ms since the epoch: it is drawn at once and then waits for this, so
+   * that it makes the same refresh whether drawing it took one ms or six. Left out where the
+   * browser shows frames in step with the display by itself.
+   */
+  readonly due?: number;
   readonly viewport: { readonly width: number; readonly height: number; readonly dpr: number };
   /** Flat [scrollerId, dx, dy, ...]: how far each scroller has moved since capture. */
   readonly scroll: Float32Array;

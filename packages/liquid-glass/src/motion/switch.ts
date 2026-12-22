@@ -5,7 +5,7 @@
 
 import { clamp } from "../core/geometry";
 import { rubberBand } from "../core/rubber-band";
-import { createSpring, springSet, springTo, stepSpring } from "../core/spring";
+import { createSpring, saveSprings, springSet, springTo, stepSpring } from "../core/spring";
 import { thumb as config } from "./constants";
 import { createThumbMachine } from "./thumb";
 import type { ThumbFrame } from "./thumb";
@@ -43,6 +43,10 @@ export interface SwitchMachine {
   release(commit: boolean, now: number): boolean | null;
   advance(dt: number, now: number): SwitchFrame;
   readonly pressed: boolean;
+  /** Changes whenever input changes where the motion is heading. */
+  readonly revision: number;
+  /** Remember the motion as it is; the returned function puts it back (see `forecast`). */
+  save(): () => void;
 }
 
 export function createSwitchMachine(
@@ -57,8 +61,10 @@ export function createSwitchMachine(
   let drag: { x: number; anchor: number; start: boolean; moved: boolean; landing: boolean } | null =
     null;
   const reduced = () => options.reducedMotion?.() ?? false;
+  let revision = 0;
 
   function goTo(target: number) {
+    if (position.target !== target) revision += 1;
     if (reduced()) springSet(position, target);
     else if (position.target !== target) springTo(position, target, config.travel);
   }
@@ -70,7 +76,17 @@ export function createSwitchMachine(
     get pressed() {
       return thumb.pressed;
     },
+    get revision() {
+      return revision;
+    },
+    save() {
+      const parts = [saveSprings([position, well]), thumb.save()];
+      return () => {
+        for (const restore of parts) restore();
+      };
+    },
     layout(next) {
+      revision += 1;
       layout = next;
     },
     setChecked(next, animate = true) {
@@ -80,12 +96,14 @@ export function createSwitchMachine(
         goTo(Number(next));
         preview(next);
       } else {
+        revision += 1;
         springSet(position, Number(next));
         springSet(well, Number(next));
       }
     },
     press(x, now) {
       if (drag) return;
+      revision += 1;
       drag = { x, anchor: x, start: current, moved: false, landing: current };
       thumb.press(now);
     },
@@ -110,6 +128,7 @@ export function createSwitchMachine(
     release(commit, now) {
       if (!drag) return null;
       const result = commit ? (drag.moved ? drag.landing : !current) : current;
+      revision += 1;
       drag = null;
       thumb.release(now);
       goTo(Number(result));

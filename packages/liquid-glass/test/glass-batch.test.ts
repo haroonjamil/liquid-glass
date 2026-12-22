@@ -94,9 +94,15 @@ test("a lifted selection reserves the backdrop sampled beyond its refracted edge
   expect(readBounds(draw([{ ...lens, role: "slider" }], {}).set)).toEqual([-4, -4, 120, 76]);
 });
 
-test("backdrop bounds include outer refraction and switch displacement during release", () => {
+test("glass reserves the outward reflection rays without clipping large refractions", () => {
   const body = shape(0);
-  expect(readBounds(draw([body], {}).set)).toEqual([-20, -20, 60, 60]);
+  expect(readBounds(draw([body], {}).set)).toEqual([-64, -64, 104, 104]);
+  const large = { ...body, rect: { x: 0, y: 0, width: 400, height: 320 } };
+  expect(readBounds(draw([large], {}).set)).toEqual([-84, -84, 484, 404]);
+});
+
+test("switch displacement during release reserves only the thumb's own reads", () => {
+  const body = shape(0);
   const thumb: Shape = { ...body, role: "thumb", lift: 0.5, expansion: 0.2 };
   const margin = 4 + (50 - 41 * 0.2) * 0.5;
   expect(readBounds(draw([thumb], {}).set)).toEqual([-margin, -margin, 40 + margin, 40 + margin]);
@@ -107,9 +113,9 @@ test("the outer refraction starts at the merged contour, including successive me
   const bounds = (...shapes: Shape[]) => readBounds(draw(shapes, {}).set);
   // Two equal distances move the zero contour out by k/4. The next merge
   // with the same shape adds (64 - 16)^2 / (4 * 64) = 9 more pixels.
-  expect(bounds(body, body)).toEqual([-36, -36, 76, 76]);
-  expect(bounds(body, body, body)).toEqual([-45, -45, 85, 85]);
-  expect(bounds(body, { ...body, merge: 0 })).toEqual([-20, -20, 60, 60]);
+  expect(bounds(body, body)).toEqual([-80, -80, 120, 120]);
+  expect(bounds(body, body, body)).toEqual([-89, -89, 129, 129]);
+  expect(bounds(body, { ...body, merge: 0 })).toEqual([-64, -64, 104, 104]);
 });
 
 test("a batch of glass sets shared state once and uploads only the shapes drawn", () => {

@@ -83,7 +83,7 @@ export default defineConfig({
           groups: [
             {
               name: "styles",
-              test: /\/src\/(scene\/(styles|ios\/(glide|panel))|motion\/(range|menu|constants|lift)|core\/(spring|geometry|rubber-band))\.ts$/,
+              test: /\/src\/(scene\/(styles|ios\/(forecast|glide|panel))|motion\/(range|menu|constants|lift)|core\/(spring|geometry|rubber-band))\.ts$/,
               priority: 2,
             },
             {

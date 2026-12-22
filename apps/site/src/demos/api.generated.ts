@@ -2061,9 +2061,9 @@ export const API: Readonly<Record<ComponentId, readonly ApiTable[]>> = {
         {
           name: "focusRing",
           type: "boolean",
-          default: "true",
+          default: "false",
           required: false,
-          description: "Show a focus ring with a softer outer edge around the search field.",
+          description: "Show a blue ring with a softer outer edge while the field has the focus.",
         },
         {
           name: "label",

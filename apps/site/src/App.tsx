@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import type { MouseEvent } from "react";
 import { ComponentDock } from "./components/ComponentDock";
 import { Home } from "./components/Home";
@@ -6,11 +6,16 @@ import { LibraryMain } from "./components/LibraryMain";
 import { LibraryRail } from "./components/LibraryRail";
 import { Polarity } from "./components/Polarity";
 import { SiteHeader } from "./components/SiteHeader";
+import { EXAMPLE_BY_ID, EXAMPLES } from "./examples/registry";
 import { defaultValuesOf, ENTRY_BY_ID, REGISTRY } from "./demos/registry";
 import type { Values } from "./demos/registry";
 import { prefersReducedMotion } from "./motion";
-import { hrefOf, parseRoute, PHOTO_BY_ID } from "./site";
+import { hrefOf, inLibrary, parseRoute, PHOTO_BY_ID } from "./site";
 import type { Backdrop, ComponentId, PhotoId, View } from "./site";
+
+const ExamplesMain = lazy(() =>
+  import("./examples/ExamplesMain").then((page) => ({ default: page.ExamplesMain })),
+);
 
 const BACKDROP_KEY = "lg-backdrop";
 const PHOTO_KEY = "lg-photo";
@@ -41,7 +46,10 @@ const VIEW_IN_MS = 520;
 // Component swaps inside the library: frequent, so one short move and no stagger.
 const CONTENT_OUT_MS = 90;
 const CONTENT_IN_MS = 240;
-const ORDER = new Map(REGISTRY.map((entry, index) => [entry.id, index]));
+const ORDER = new Map<string, number>(
+  [...REGISTRY, ...EXAMPLES].map((entry, index) => [entry.id, index]),
+);
+const orderOf = (view: View): number => ("id" in view ? (ORDER.get(view.id) ?? 0) : 0);
 
 function titleOf(view: View): string {
   switch (view.kind) {
@@ -49,6 +57,8 @@ function titleOf(view: View): string {
       return "moerat";
     case "polarity":
       return "Polarity · moerat";
+    case "examples":
+      return `${EXAMPLE_BY_ID.get(view.id)?.name ?? "Examples"} · Liquid Glass · moerat`;
     case "liquid-glass": {
       if (view.id === "overview") return "Liquid Glass · moerat";
       const entry = ENTRY_BY_ID.get(view.id);
@@ -59,8 +69,7 @@ function titleOf(view: View): string {
 
 function sameView(a: View, b: View): boolean {
   if (a.kind !== b.kind) return false;
-  if (a.kind === "liquid-glass" && b.kind === "liquid-glass") return a.id === b.id;
-  return true;
+  return !("id" in a) || !("id" in b) || a.id === b.id;
 }
 
 function initialRoute(): View {
@@ -120,7 +129,7 @@ export function App() {
       setTargetView(next);
 
       const reduced = prefersReducedMotion();
-      const withinLibrary = shownView.kind === "liquid-glass" && next.kind === "liquid-glass";
+      const withinLibrary = inLibrary(shownView) && inLibrary(next);
 
       if (reduced) {
         setShownView(next);
@@ -131,9 +140,7 @@ export function App() {
       }
 
       if (withinLibrary) {
-        const from =
-          ORDER.get(targetView.kind === "liquid-glass" ? targetView.id : "overview") ?? 0;
-        setContentDir((ORDER.get(next.id) ?? 0) >= from ? 1 : -1);
+        setContentDir(orderOf(next) >= orderOf(targetView) ? 1 : -1);
         setContentPhase("out");
         swapTimer.current = window.setTimeout(() => {
           setShownView(next);
@@ -147,7 +154,7 @@ export function App() {
         return;
       }
 
-      setHeaderSwaps((shownView.kind === "liquid-glass") !== (next.kind === "liquid-glass"));
+      setHeaderSwaps(inLibrary(shownView) !== inLibrary(next));
       setViewPhase("out");
       swapTimer.current = window.setTimeout(() => {
         setShownView(next);
@@ -159,7 +166,7 @@ export function App() {
         }, VIEW_IN_MS);
       }, VIEW_OUT_MS);
     },
-    [shownView.kind, targetView],
+    [shownView, targetView],
   );
 
   useEffect(() => {
@@ -219,6 +226,9 @@ export function App() {
       ? (ENTRY_BY_ID.get(shownView.id) ?? ENTRY_BY_ID.get("overview")!)
       : null;
 
+  const currentExample =
+    shownView.kind === "examples" ? (EXAMPLE_BY_ID.get(shownView.id) ?? EXAMPLES[0]!) : null;
+
   const currentValues = currentEntry
     ? (playground[currentEntry.id] ?? defaultValuesOf(currentEntry))
     : null;
@@ -243,7 +253,7 @@ export function App() {
 
   return (
     <div className="site">
-      {shownView.kind !== "liquid-glass" && (
+      {!inLibrary(shownView) && (
         <SiteHeader
           view={targetView}
           onNavigate={navigate}
@@ -263,34 +273,42 @@ export function App() {
         </div>
       )}
 
-      {shownView.kind === "liquid-glass" && currentEntry && currentValues && (
+      {inLibrary(shownView) && (
         <>
           <LibraryRail
             className={viewClass}
-            current={targetView.kind === "liquid-glass" ? targetView.id : currentEntry.id}
+            current={inLibrary(targetView) ? targetView : shownView}
             onNavigate={navigate}
           />
           <div className={`lib-main-slot ${viewClass ?? ""}`.trim()}>
-            <LibraryMain
-              entry={currentEntry}
-              values={currentValues}
-              onChangeValue={changePlayground}
-              backdrop={backdrop}
-              onBackdrop={setBackdrop}
-              photo={photo}
-              onPhoto={setPhoto}
-              onNavigate={navigate}
-              contentPhase={contentPhase}
-              contentDir={contentDir}
-            />
+            {currentExample && (
+              <Suspense fallback={null}>
+                <ExamplesMain
+                  example={currentExample}
+                  onNavigate={navigate}
+                  contentPhase={contentPhase}
+                  contentDir={contentDir}
+                />
+              </Suspense>
+            )}
+            {currentEntry && currentValues && (
+              <LibraryMain
+                entry={currentEntry}
+                values={currentValues}
+                onChangeValue={changePlayground}
+                backdrop={backdrop}
+                onBackdrop={setBackdrop}
+                photo={photo}
+                onPhoto={setPhoto}
+                onNavigate={navigate}
+                contentPhase={contentPhase}
+                contentDir={contentDir}
+              />
+            )}
           </div>
           <ComponentDock
             className={viewClass}
-            current={
-              targetView.kind === "liquid-glass"
-                ? (ENTRY_BY_ID.get(targetView.id) ?? currentEntry)
-                : currentEntry
-            }
+            current={inLibrary(targetView) ? targetView : shownView}
             onNavigate={navigate}
           />
         </>

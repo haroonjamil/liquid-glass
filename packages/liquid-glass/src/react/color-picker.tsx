@@ -3,6 +3,7 @@ import type { ComponentPropsWithRef, CSSProperties, KeyboardEvent, PointerEvent 
 import { createSpring, springSet, springTo, stepSpring } from "../core/spring";
 import { rubberBand } from "../core/rubber-band";
 import type { Appearance } from "../protocol";
+import { forecastSprings, lookAhead } from "../scene/ios/forecast";
 import {
   capturePointer,
   glideStyle,
@@ -266,13 +267,34 @@ export function GlassColorPicker({
       const cx = size / 2 + Math.cos(radians) * latest.current.s * (size / 2);
       const cy = size / 2 + Math.sin(radians) * latest.current.s * (size / 2);
       const transform = scene?.controllers ? `translate3d(${cx}px,${cy}px,0)` : undefined;
+      const ahead =
+        scene?.controllers && lifting
+          ? lookAhead(`${target}:${transform}`, () =>
+              forecastSprings([state], () => Math.min(1, Math.max(0, state.value))),
+            )
+          : undefined;
+      const knobStyle = (lifted: number) => ({
+        transform,
+        opacity: String(1 - Math.min(1, lifted * 3)),
+      });
+      const pointStyle = (lifted: number) => ({
+        transform,
+        opacity: String(Math.min(1, Math.max(0, lifted * 2 - 1))),
+      });
       if (knob.current)
-        glideStyle(scene, knob.current, { transform, opacity: String(1 - Math.min(1, shown * 3)) });
+        glideStyle(
+          scene,
+          knob.current,
+          knobStyle(shown),
+          ahead?.plan((f) => knobStyle(f.value)),
+        );
       if (point.current)
-        glideStyle(scene, point.current, {
-          transform,
-          opacity: String(Math.min(1, Math.max(0, shown * 2 - 1))),
-        });
+        glideStyle(
+          scene,
+          point.current,
+          pointStyle(shown),
+          ahead?.plan((f) => pointStyle(f.value)),
+        );
       if (p < 0.004 || !engine) return { shapes: [], moving };
       const d = KNOB + (LENS - KNOB) * p;
       // The sampled color remains at the rim. Only the glass yields past it.

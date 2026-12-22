@@ -95,11 +95,11 @@ test("iOS releases an oversized shared buffer during sustained small draws witho
       });
       expect(renderer.render(renderer.complete(frame)).surfaces).toBe(1);
     };
-    draw(10, 640, 520);
+    draw(10, 400, 400);
     const large = canvas.width * canvas.height;
     for (let i = 0; i < 6; i++) draw(i, 100, 40);
     expect(canvas.width * canvas.height).toBe(large);
-    draw(10, 640, 520);
+    draw(10, 400, 400);
     for (let i = 0; i < 16; i++) draw(i, 100, 40);
     if (ios) expect(canvas.width * canvas.height).toBeLessThan(large / 4);
     else expect(canvas.width * canvas.height).toBe(large);

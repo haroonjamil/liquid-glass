@@ -1,6 +1,13 @@
 import { clamp } from "../core/geometry";
 import { rubberBand } from "../core/rubber-band";
-import { createSpring, springSet, springTo, stepSpring, type SpringParams } from "../core/spring";
+import {
+  createSpring,
+  saveSprings,
+  springSet,
+  springTo,
+  stepSpring,
+  type SpringParams,
+} from "../core/spring";
 import { slider } from "./constants";
 import { createThumbMachine, type ThumbFrame } from "./thumb";
 
@@ -29,6 +36,10 @@ export interface SliderMachine {
   /** Normalized release target, or null when the gesture did not project. */
   project(velocity: number, rail: number, track: number): number | null;
   readonly pressed: boolean;
+  /** Changes with every press and release. The target is the caller's to compare. */
+  readonly revision: number;
+  /** Remember the motion as it is; the returned function puts it back (see `forecast`). */
+  save(): () => void;
 }
 
 export function createSliderMachine(
@@ -44,12 +55,25 @@ export function createSliderMachine(
   let returning = false;
   let seeking = false;
   let seekTarget: number | null = null;
+  let revision = 0;
   return {
     get pressed() {
       return thumb.pressed;
     },
+    get revision() {
+      return revision;
+    },
+    save() {
+      const parts = [saveSprings([travel]), thumb.save()];
+      const before = { initialized, upperLimit, returning, seeking, seekTarget };
+      return () => {
+        for (const restore of parts) restore();
+        ({ initialized, upperLimit, returning, seeking, seekTarget } = before);
+      };
+    },
     press(now, rtl = false, followTouch = false, weight, seek = false) {
       if (thumb.pressed) return;
+      revision += 1;
       const factor =
         weight !== undefined && Number.isFinite(weight) ? clamp(weight, 0, 2) : followTouch ? 0 : 1;
       direct = factor === 0;
@@ -74,6 +98,7 @@ export function createSliderMachine(
       return clamp(travel.value / rail + distance / track, 0, 1);
     },
     release(now) {
+      revision += 1;
       returning = true;
       thumb.release(now);
     },

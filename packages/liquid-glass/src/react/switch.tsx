@@ -8,7 +8,8 @@ import type {
 } from "react";
 import type { Appearance, MaterialKind } from "../protocol";
 import type { SwitchMachine } from "../motion/switch";
-import { placeThumb, useThumbStage } from "./thumb-stage";
+import { forecast, lookAhead } from "../scene/ios/forecast";
+import { placeThumb, thumbTransform, useThumbStage } from "./thumb-stage";
 import {
   capturePointer,
   chain,
@@ -136,9 +137,20 @@ export function GlassSwitch({
         well.current.style.opacity = String(frame.well);
       }
       const faceOpacity = 1 - frame.progress;
-      if (face.current && faceOpacity !== applied.current.face) {
+      const ahead =
+        fixed && frame.moving
+          ? lookAhead(machine.revision, () =>
+              forecast(machine, (t, at) => machine.advance(t, now + at * 1000)),
+            )
+          : undefined;
+      if (face.current && (ahead || faceOpacity !== applied.current.face)) {
         applied.current.face = faceOpacity;
-        if (scene) scene.glide(face.current, { opacity: String(faceOpacity) });
+        if (scene)
+          scene.glide(
+            face.current,
+            { opacity: String(faceOpacity) },
+            ahead?.plan((f) => ({ opacity: String(1 - f.progress) })),
+          );
         else face.current.style.opacity = String(faceOpacity);
       }
       if (root && frame.on !== applied.current.on) {
@@ -149,7 +161,17 @@ export function GlassSwitch({
         const base = rtl.current ? s.size.width - thumbSize.width : 0;
         const shapes = engine.thumbShapes(thumbSize, frame);
         return {
-          shapes: placeThumb(scene, thumb, thumbSize, shapes, base, frame.offset),
+          shapes: placeThumb(
+            scene,
+            thumb,
+            thumbSize,
+            shapes,
+            base,
+            frame.offset,
+            ahead?.plan((f) => ({
+              transform: thumbTransform(thumbSize, engine.thumbShapes(thumbSize, f), f.offset),
+            })),
+          ),
           moving: frame.moving,
         };
       }

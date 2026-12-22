@@ -1,8 +1,8 @@
 import { useRef, useState, type RefObject } from "react";
 import { createSpring, springSet, springTo, stepSpring } from "../core/spring";
-import type { Spring } from "../core/spring";
 import type { GlassScene } from "../scene/scene";
-import { playTracks, springSamples } from "../scene/ios/panel";
+import { glide } from "../scene/ios/glide";
+import { panelSampleHz, playTracks, springSamples } from "../scene/ios/panel";
 import type { Radii, Rect, Shape } from "../protocol";
 import {
   prefersReducedMotion,
@@ -34,6 +34,9 @@ interface CompactBox {
 const REST = { progress: 0.002, speed: 0.03 };
 /** Stop waiting for a frame that the renderer never reports. */
 const LOST_FRAME_MS = 250;
+/** Samples from before a reversal that playback starts with, to carry on from what is showing. */
+const PAST_SAMPLES = 2;
+const SAMPLE_MS = 1000 / panelSampleHz;
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
@@ -179,12 +182,19 @@ function releaseTabs(scene: GlassScene | null, pieces: readonly Piece[]): void {
     }
 }
 
-/** Where a spring will be `ms` from now, left as it is. */
-export function springAhead(spring: Spring, ms: number): number {
-  if (!spring.active || !(ms > 0)) return spring.value;
-  const ahead = { ...spring };
-  stepSpring(ahead, ms / 1000);
-  return ahead.value;
+interface FoldFrame {
+  readonly frame: number;
+  at: number;
+  readonly progress: number;
+}
+
+/** The progress at `at` between frames, held before the first one. */
+function progressAt(frames: readonly FoldFrame[], at: number): number {
+  const next = frames.findIndex((f) => f.at > at);
+  if (next < 0) return frames.at(-1)!.progress;
+  const b = frames[next]!;
+  const a = frames[next - 1];
+  return a ? lerp(a.progress, b.progress, (at - a.at) / (b.at - a.at)) : b.progress;
 }
 
 const canFold = (scene: GlassScene | null): boolean =>
@@ -211,7 +221,7 @@ export function useTabBarFold(
   const spring = useRef(createSpring(Number(folded)));
   const pieces = useRef<Piece[]>([]);
   /** Progress per posted frame, from the one on screen to the newest. */
-  const trail = useRef<{ frame: number; at: number; progress: number }[]>([]);
+  const trail = useRef<FoldFrame[]>([]);
   const folding = rest !== folded && !!engine && canFold(scene);
 
   useIsomorphicLayoutEffect(() => {
@@ -274,23 +284,33 @@ export function useTabBarFold(
         ? { dampingRatio: 0.9, response: 0.38, clamp: true }
         : { dampingRatio: 0.8, response: 0.42 },
     );
-    const playback = scene.controllers ? playTracks(scene, tracks, springSamples(state)) : null;
-    if (playback) frames.length = 0;
-    else placeTabs(frames[0]!.progress);
+    // Playback shows a value as long after its tick as the worker does, so what is on screen when
+    // the fold reverses is older than the newest value.
+    const newest = frames.at(-1)!;
+    const past = Array.from({ length: PAST_SAMPLES }, (_, i) =>
+      progressAt(frames, newest.at - (PAST_SAMPLES - i) * SAMPLE_MS),
+    );
+    const playback = scene.controllers
+      ? playTracks(scene, tracks, [...past, ...springSamples(state)])
+      : null;
+    if (!playback) placeTabs(frames[0]!.progress);
+    let started = false;
     let done = false;
     fold.current = (shapes, barRect, slots, now, dt) => {
+      if (playback && !started) {
+        started = true;
+        const before = now - dt * 1000;
+        if (newest.frame === 0) newest.at = before;
+        playback.startAt(before - PAST_SAMPLES * SAMPLE_MS + glide.latencyMs);
+      }
       stepSpring(state, dt);
       if (Math.abs(state.value - target) < REST.progress && Math.abs(state.velocity) < REST.speed)
         springSet(state, target);
-      const lead = scene.glideLead;
-      if (!playback && lead > 0) {
-        // No trail to follow: playback shows each tick's tabs with the glass of that tick.
-        frames.length = 1;
-        frames[0] = { frame: scene.frameOf(bar).next, at: now, progress: state.value };
-        placeTabs(springAhead(state, lead));
-      } else if (!playback && frames.at(-1)!.progress !== state.value)
+      if (playback || frames.at(-1)!.progress !== state.value)
         frames.push({ frame: scene.frameOf(bar).next, at: now, progress: state.value });
-      const moving = state.active || frames.length > 1;
+      if (playback)
+        while (frames[1] && now - frames[1].at > PAST_SAMPLES * SAMPLE_MS) frames.shift();
+      const moving = state.active || (!playback && frames.length > 1);
       // The shapes hold here until React lays the bar out at rest.
       if (!moving && !done) {
         done = true;
@@ -299,7 +319,7 @@ export function useTabBarFold(
       return { shapes: foldShapes(shapes, barRect, slots, anchor, compact, state.value), moving };
     };
     scene.requestFrame();
-    if (playback) return playback;
+    if (playback) return playback.stop;
     // On its own frames: the scene may draw fewer than the display shows.
     let follower = requestAnimationFrame(function follow(now) {
       const { shown } = scene.frameOf(bar);

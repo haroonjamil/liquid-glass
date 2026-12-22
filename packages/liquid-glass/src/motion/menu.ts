@@ -2,6 +2,7 @@ import type { Rect } from "../protocol";
 
 import {
   createSpring as spring,
+  saveSprings,
   springTo as aim,
   stepSpring as advance,
   springSet,
@@ -54,9 +55,29 @@ export function retarget(m: Morph, opening: boolean, instant: boolean) {
   aim(m.union, instant ? 0 : 20, { dampingRatio: 1, response: 0.07 });
   aim(m.label, end, opening ? BLUR_IN : { dampingRatio: 1, response: 0.114 });
   if (instant) {
-    for (const s of [m.open, m.trigger, m.kick, m.groupKick, m.round, m.scale, m.union, m.label])
-      springSet(s, s.target);
+    for (const s of channels(m)) springSet(s, s.target);
   }
+}
+
+const channels = (m: Morph) => [
+  m.open,
+  m.kick,
+  m.groupKick,
+  m.scale,
+  m.round,
+  m.label,
+  m.trigger,
+  m.union,
+];
+
+/** Remember the motion as it is; the returned function puts it back (see `forecast`). */
+export function saveMorph(m: Morph): () => void {
+  const springs = saveSprings(channels(m));
+  const { elapsed } = m;
+  return () => {
+    springs();
+    m.elapsed = elapsed;
+  };
 }
 
 export function stepMorph(m: Morph, dt: number): boolean {
@@ -97,11 +118,14 @@ export function morphFrame(
     pressed?: Rect;
     seedless: boolean;
     popover?: boolean;
+    /** Leave the content where it is laid out and only fade it in. A popover's always is. */
+    still?: boolean;
     side: "top" | "bottom" | "left" | "right";
     radius: number;
   },
 ) {
   const { panel: p, button: b, seedless } = at;
+  const still = at.still || at.popover;
   const vertical = at.side === "top" || at.side === "bottom";
   const bx = b.x + b.width / 2;
   const by = b.y + b.height / 2;
@@ -157,7 +181,7 @@ export function morphFrame(
   ty = lerp(pressY, ty, flight);
   // Keep nested popover controls at their final layout. Settle menu rows
   // while still blurred so a near-identity transform cannot move their ink.
-  const follow = at.popover ? 0 : 1 - smooth((h - 0.62) / 0.32);
+  const follow = still ? 0 : 1 - smooth((h - 0.62) / 0.32);
   return {
     panel: { x, y, width, height },
     corner: Math.min(radius, lerp(at.radius, p.width, clamp01(m.round.value)) * panelScale),
@@ -169,10 +193,10 @@ export function morphFrame(
     merge: seedless ? 0 : Math.max(0, m.union.value) * flight,
     grown: h,
     iconAlpha: seedless ? 1 - clamp01(h) : clamp01(remaining),
-    contentAlpha: clamp01(m.label.value) * (at.popover ? smooth((h - 0.18) / 0.72) : 1),
+    contentAlpha: clamp01(m.label.value) * (still ? smooth((h - 0.5) / 0.45) : 1),
     contentScale:
       1 + (m.scale.value - 1) * lerp(0.65, 0.2, clamp01((p.height - 215) / 305)) * follow,
-    blur: at.popover ? 0 : 4 * clamp01(m.scale.value - 1),
+    blur: still ? 0 : 4 * clamp01(m.scale.value - 1),
     shift: {
       x: (x + width / 2 - p.x - p.width / 2) * follow,
       y: (y + edge * height - anchor) * follow,

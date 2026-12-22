@@ -1,0 +1,509 @@
+/* The records and the player. */
+@property --mu-tone {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #555;
+}
+
+.mu {
+  --ground: #101012;
+  --bg: color-mix(in oklab, var(--mu-tone) 34%, var(--ground));
+  --fg: #fff;
+  --fg-2: rgb(255 255 255 / 0.62);
+  --line: rgb(255 255 255 / 0.1);
+  --side: 30px;
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  container: mu / inline-size;
+  color-scheme: dark;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 15px;
+  line-height: 20px;
+  transition: --mu-tone 900ms ease;
+  --lg-button-padding: 0px;
+}
+
+.mu[data-look="light"] {
+  --ground: #fafafa;
+  --bg: color-mix(in oklab, var(--mu-tone) 22%, var(--ground));
+  --fg: #111;
+  --fg-2: rgb(0 0 0 / 0.58);
+  --line: rgb(0 0 0 / 0.1);
+  color-scheme: light;
+}
+
+.mu button {
+  -webkit-tap-highlight-color: transparent;
+}
+
+.mu :is(.mu-album, .mu-song, .mu-next, .mu-now, .mu-key) {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mu :is(.mu-album, .mu-song, .mu-next, .mu-now, .mu-key, .mu-play):focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: 3px;
+}
+
+.mu h2 {
+  font-size: 32px;
+  line-height: 40px;
+  font-weight: 700;
+}
+
+.mu b {
+  font-weight: 600;
+}
+
+.mu small {
+  color: var(--fg-2);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.mu ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mu-album > :is(b, small),
+:is(.mu-now, .mu-next) > span > :is(b, small),
+.mu-song b {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* The shelf */
+.mu-page,
+.mu-record {
+  position: absolute;
+  inset: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  padding: var(--sb) var(--side) 120px;
+}
+
+.mu-page::-webkit-scrollbar,
+.mu-record::-webkit-scrollbar {
+  display: none;
+}
+
+.mu-page h2 {
+  margin-bottom: 18px;
+}
+
+.mu-shelf {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+  gap: 26px 24px;
+}
+
+.mu .mu-album {
+  min-width: 0;
+}
+
+.mu-album .mu-cover {
+  margin-bottom: 9px;
+  transition: transform var(--soft-t) var(--soft);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .mu-album:hover .mu-cover {
+    transform: scale(1.025);
+  }
+}
+
+.mu-album:active .mu-cover {
+  transform: scale(0.97);
+}
+
+.mu-cover {
+  --corner: 14px;
+  position: relative;
+  display: block;
+  aspect-ratio: 1;
+  overflow: hidden;
+  container-type: inline-size;
+}
+
+.mu-cover[data-small] {
+  --corner: 9px;
+  flex: none;
+  width: 44px;
+}
+
+.mu-cover img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.mu-type {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 7cqw;
+  color: #fff;
+  font-size: 10.5cqw;
+  line-height: 1.02;
+  letter-spacing: -0.02em;
+}
+
+.mu-type b {
+  font-weight: 800;
+  text-wrap: balance;
+}
+
+.mu-type i {
+  font-size: 5cqw;
+  font-style: normal;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+.mu-type[data-set="corner"] {
+  justify-content: space-between;
+  background: linear-gradient(
+    rgb(0 0 0 / 0.34),
+    transparent 45%,
+    transparent 70%,
+    rgb(0 0 0 / 0.3)
+  );
+}
+
+.mu-type[data-set="center"] {
+  align-items: center;
+  justify-content: center;
+  gap: 3cqw;
+  background: rgb(0 0 0 / 0.26);
+  text-align: center;
+}
+
+.mu-type[data-set="center"] b {
+  font-family: ui-serif, "New York", Georgia, serif;
+  font-size: 13cqw;
+  font-weight: 500;
+}
+
+.mu-type[data-set="band"] {
+  inset: auto 0 0;
+  gap: 1.5cqw;
+  padding: 5.5cqw 7cqw 6cqw;
+  background: #f4efe6;
+  color: #15130f;
+}
+
+.mu-none {
+  padding-top: 90px;
+  color: var(--fg-2);
+  text-align: center;
+}
+
+/* Playing */
+@keyframes mu-bar {
+  from {
+    transform: scaleY(0.25);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+
+.mu-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 11px;
+  margin-right: 6px;
+}
+
+.mu-bars i {
+  width: 3px;
+  height: 100%;
+  border-radius: 1.5px;
+  background: currentColor;
+  transform: scaleY(0.25);
+  transform-origin: bottom;
+}
+
+.mu-bars[data-moving] i {
+  animation: mu-bar 380ms ease-in-out infinite alternate;
+}
+
+.mu-bars[data-moving] i:nth-child(2) {
+  animation-duration: 520ms;
+  animation-delay: -200ms;
+}
+
+.mu-bars[data-moving] i:nth-child(3) {
+  animation-duration: 440ms;
+  animation-delay: -320ms;
+}
+
+/* An open record. Its sleeve goes over its own page, not over the player. */
+.mu-record {
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: minmax(0, 300px) minmax(0, 1fr);
+  gap: 36px;
+  align-items: start;
+  padding-top: calc(var(--sb) + 74px);
+}
+
+.mu-record-sleeve {
+  position: relative;
+  z-index: 1;
+  transform-origin: 0 0;
+}
+
+.mu-record-sleeve .mu-cover {
+  --corner: 22px;
+}
+
+.mu-record-words > p {
+  color: var(--fg-2);
+}
+
+.mu-record-keys {
+  display: flex;
+  gap: 10px;
+  margin: 16px 0 14px;
+}
+
+.mu .mu-play {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 40px;
+  padding: 0 20px 0 16px;
+  border: 0;
+  border-radius: 20px;
+  background: var(--fg);
+  color: var(--ground);
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 160ms var(--ease-out);
+}
+
+.mu .mu-play[data-quiet] {
+  background: var(--line);
+  color: inherit;
+}
+
+.mu-play:active {
+  transform: scale(0.96);
+}
+
+.mu .mu-song {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr) auto;
+  align-items: center;
+  width: 100%;
+  height: 46px;
+  border-top: 1px solid var(--line);
+}
+
+.mu-song > span {
+  color: var(--fg-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.mu .mu-song b {
+  font-weight: 500;
+}
+
+.mu .mu-song[aria-current] b {
+  font-weight: 700;
+}
+
+.mu-record-words > ol + p {
+  margin-top: 14px;
+}
+
+.mu-credit {
+  display: flex;
+  gap: 14px;
+  font-size: 13px;
+}
+
+.mu-credit a {
+  color: inherit;
+  text-underline-offset: 3px;
+}
+
+/* The controls at the top */
+.mu .mu-edge {
+  inset: 0 0 auto;
+  height: calc(var(--sb) + 84px);
+}
+
+.mu-top {
+  position: absolute;
+  top: calc(var(--sb) - 2px);
+  left: var(--side);
+  right: var(--side);
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  pointer-events: none;
+}
+
+.mu-top > * {
+  pointer-events: auto;
+}
+
+.mu .mu-round {
+  flex: none;
+  width: 44px;
+  height: 44px;
+}
+
+.mu .mu-back {
+  margin-right: auto;
+  opacity: 0;
+  transition: opacity 200ms ease;
+}
+
+.mu .mu-back[data-shown] {
+  opacity: 1;
+}
+
+.mu .mu-search {
+  width: 220px;
+  height: 44px;
+}
+
+.mu-pop {
+  font-size: 15px;
+  line-height: 20px;
+}
+
+.mu .mu-level {
+  display: grid;
+  gap: 2px;
+}
+
+.mu-level > span,
+.mu-part {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.mu .mu-pop h3 {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.mu .mu-next {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 5px 0;
+}
+
+.mu-next > span:last-child,
+.mu-now > span:last-child {
+  min-width: 0;
+}
+
+/* The player */
+.mu .mu-bar {
+  position: absolute;
+  bottom: var(--hb);
+  left: 50%;
+  display: grid;
+  grid-template-columns: auto minmax(120px, 190px) minmax(0, 1fr) 118px;
+  align-items: center;
+  gap: 18px;
+  width: min(900px, 100% - 2 * var(--side));
+  height: 64px;
+  padding: 0 22px 0 14px;
+  translate: -50% 0;
+  --lg-slider-thumb-width: 30px;
+  --lg-slider-thumb-height: 20px;
+  --lg-slider-track-height: 5px;
+  --lg-slider-height: 40px;
+}
+
+.mu-keys {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.mu .mu-key {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 44px;
+  border-radius: 14px;
+  transition: transform 180ms var(--ease-out);
+}
+
+.mu-key:active {
+  transform: scale(0.84);
+}
+
+.mu-flip {
+  transform: scaleX(-1);
+}
+
+.mu .mu-now {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+
+.mu-time {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) 40px;
+  align-items: center;
+  gap: 8px;
+  color: var(--fg-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.mu-time > span:last-child {
+  text-align: right;
+}
+
+.mu-time > div,
+.mu-volume > div {
+  color: var(--fg);
+}
+
+.mu-volume {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+
+@container mu (width < 860px) {
+  .mu .mu-bar {
+    grid-template-columns: auto minmax(110px, 170px) minmax(0, 1fr);
+  }
+
+  .mu-volume {
+    display: none;
+  }
+}

@@ -4,12 +4,14 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { preloadGlassEngine } from "@moerat/liquid-glass/react";
-import { parseRoute } from "./site";
+import { keepAnimationsFast } from "./rate";
+import { inLibrary, parseRoute } from "./site";
 import { startTheme } from "./theme";
 import "./styles.css";
 
-if (parseRoute(location.pathname).view.kind === "liquid-glass") preloadGlassEngine();
+if (inLibrary(parseRoute(location.pathname).view)) preloadGlassEngine();
 startTheme();
+keepAnimationsFast();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { ComponentId } from "./site";
+import type { ComponentId, ExampleId } from "./site";
 
 interface IconProps {
   readonly size?: number;
@@ -131,6 +131,32 @@ export function ComponentIcon({
       {RAIL_PATHS[id]}
     </Svg>
   );
+}
+
+const EXAMPLE_PATHS: Record<ExampleId, ReactNode> = {
+  photos: (
+    <>
+      <rect x="2" y="3" width="12" height="10" rx="2.25" />
+      <path d="M2.5 11 6 7.9l2.2 1.9L10.3 8l3.2 2.9M5.3 5.9h.1" />
+    </>
+  ),
+  "lock-screen": (
+    <>
+      <rect x="4" y="1.75" width="8" height="12.5" rx="2.25" />
+      <path d="M6.25 5.25h3.5M7 11.75h2" />
+    </>
+  ),
+  music: (
+    <>
+      <path d="M6 11.5V3.9l7-1.4v7.6M6 6.4l7-1.4" />
+      <circle cx="4.25" cy="11.6" r="1.75" />
+      <circle cx="11.25" cy="10.2" r="1.75" />
+    </>
+  ),
+};
+
+export function ExampleIcon({ id, size = 16 }: IconProps & { readonly id: ExampleId }) {
+  return <Svg size={size}>{EXAMPLE_PATHS[id]}</Svg>;
 }
 
 export function PlusIcon({ size = 16 }: IconProps) {

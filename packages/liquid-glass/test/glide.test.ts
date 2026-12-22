@@ -1,9 +1,13 @@
 import { expect, test } from "vite-plus/test";
+import { createSpring, springTo } from "../src/core/spring";
+import { forecastSprings } from "../src/scene/ios/forecast";
 import {
   createGlide,
   glide as config,
   glideAnimationId,
+  glideKeyframes,
   inlineGlide,
+  type GlidePlan,
 } from "../src/scene/ios/glide";
 
 interface Played {
@@ -13,6 +17,8 @@ interface Played {
   id: string;
   startTime: number;
   cancelled: boolean;
+  /** How often its keyframes were replaced while it ran. */
+  changed: number;
 }
 
 /** An element that records the animations it is handed. */
@@ -23,13 +29,23 @@ function element() {
     isConnected: true,
     played,
     animate(keyframes: Keyframe[], options: KeyframeAnimationOptions) {
-      const animation: Played & { cancel(): void } = {
+      const animation = {
         keyframes,
         duration: Number(options.duration),
         fill: options.fill ?? "none",
         id: options.id ?? "",
         startTime: NaN,
         cancelled: false,
+        changed: 0,
+        effect: {
+          setKeyframes(next: Keyframe[]) {
+            animation.keyframes = next;
+            animation.changed += 1;
+          },
+          updateTiming({ duration }: { duration: number }) {
+            animation.duration = duration;
+          },
+        },
         cancel() {
           animation.cancelled = true;
         },
@@ -102,108 +118,165 @@ function shownAt(animation: Played, time: number): number {
   return xOf(frames.at(-1)!.transform);
 }
 
-/** Ticks at 120 Hz moving 1 px each, with a rendering update after every second one. */
-function run(ticks: number, display = page()) {
+/** Px moved `ticks` ticks into the motion the tests play: 1, 3, 6, 10, ... */
+const travel = (ticks: number) => (ticks * (ticks + 1)) / 2;
+
+/** The rest of a motion through `at(tick)`, from `tick` to `end`. */
+const planned = (
+  key: string | number,
+  at: (tick: number) => number,
+  tick: number,
+  end: number,
+): GlidePlan => ({
+  key,
+  frames: () =>
+    Array.from({ length: Math.max(0, end - tick) }, (_, i) => ({ transform: x(at(tick + i + 1)) })),
+});
+
+/** Ticks at 120 Hz of a motion that lasts `end`, with a rendering update after every second one. */
+function run(ticks: number, end = 16, display = page()) {
   const glide = createGlide(display.view);
   const node = element();
-  const tick = config.tickMs;
   const start = display.now;
-  for (let i = 0; i < ticks; i += 1) {
-    glide.set(dom(node), { transform: x(i) }, start + i * tick);
+  const tick = (i: number, at = travel, key: string | number = 0) => {
+    glide.set(
+      dom(node),
+      { transform: x(at(i)) },
+      start + i * config.tickMs,
+      planned(key, at, i, end),
+    );
     if (i % 2 === 1) display.frame();
-  }
-  return { glide, node, display, start };
+  };
+  for (let i = 0; i < ticks; i += 1) tick(i);
+  return { glide, node, display, start, tick };
 }
 
 test("without playback a style is written inline and nothing more", () => {
   const node = element();
-  inlineGlide.set(dom(node), { transform: x(3), opacity: "0.5" }, 0);
+  inlineGlide.set(dom(node), { transform: x(3), opacity: "0.5" }, 0, planned(0, travel, 0, 4));
   expect(node.style).toEqual({ transform: x(3), opacity: "0.5" });
   expect(node.played).toEqual([]);
-  expect(inlineGlide.lead).toBe(0);
 });
 
 test("the inline style is the newest value on every tick", () => {
   const { node } = run(7);
-  expect(node.style.transform).toBe(x(6));
+  expect(node.style.transform).toBe(x(travel(6)));
 });
 
-test("each rendering update hands the compositor the samples, a constant time late", () => {
-  const { node, start } = run(12);
-  expect(node.played.length).toBeGreaterThan(3);
-  for (const animation of node.played) {
-    expect(animation.id).toBe(glideAnimationId);
-    expect(animation.fill).toBe("backwards");
-    const first = xOf(animation.keyframes[0]!.transform);
-    const last = xOf(animation.keyframes.at(-1)!.transform);
-    // The sample of tick i (i px) belongs to time start + i ticks, and shows `latencyMs` later.
-    expect(animation.startTime).toBeCloseTo(start + first * config.tickMs + config.latencyMs);
-    expect(animation.duration).toBeCloseTo((last - first) * config.tickMs);
-    expect(animation.keyframes[0]!.offset).toBe(0);
-    expect(animation.keyframes.at(-1)!.offset).toBe(1);
-  }
-});
-
-test("playback shows every tick's value between two rendering updates", () => {
-  const { node, start } = run(16);
-  const tick = config.tickMs;
-  // The animation handed over at a rendering update shows until the next one's takes over.
-  for (let tickIndex = 6; tickIndex < 12; tickIndex += 1) {
-    const time = start + tickIndex * tick + config.latencyMs;
-    // Handed over at the last rendering update before `time`: updates follow every second tick.
-    const update = Math.floor((time - start) / (2 * tick) + 1e-6) - 1;
-    expect(shownAt(node.played[update]!, time)).toBeCloseTo(tickIndex);
-  }
-});
-
-test("an animation and its successor agree wherever both play", () => {
-  const { node } = run(16);
-  for (let i = 1; i < node.played.length; i += 1) {
-    const before = node.played[i - 1]!;
-    const after = node.played[i]!;
-    expect(before.cancelled).toBe(true);
-    const from = after.startTime;
-    const to = before.startTime + before.duration;
-    for (let time = from; time <= to; time += 1)
-      expect(shownAt(after, time)).toBeCloseTo(shownAt(before, time));
-  }
-});
-
-test("once everything written has shown, the track and its frames stop", () => {
-  const { node, display } = run(8);
-  const made = node.played.length;
-  for (let i = 0; i < 6; i += 1) display.frame();
-  expect(node.played.length).toBe(made);
-  expect(display.pending).toBe(0);
-  // The last animation plays out: the inline style under it is the same value.
-  expect(node.played.at(-1)!.cancelled).toBe(false);
-});
-
-test("a value held and then moved stays put until the tick before the move", () => {
+test("a value whose motion isn't known is written inline and nothing more", () => {
   const display = page();
   const glide = createGlide(display.view);
   const node = element();
+  for (let i = 0; i < 6; i += 1) {
+    glide.set(dom(node), { transform: x(i) }, display.now + i * config.tickMs);
+    if (i % 2 === 1) display.frame();
+  }
+  expect(node.style.transform).toBe(x(5));
+  expect(node.played).toEqual([]);
+});
+
+test("a motion is one animation from start to end, a constant time late", () => {
+  const { node, start } = run(16);
+  expect(node.played.length).toBe(1);
+  const [animation] = node.played;
+  expect(animation).toMatchObject({ id: glideAnimationId, fill: "backwards", changed: 0 });
+  expect(animation!.startTime).toBeCloseTo(start + config.latencyMs);
+  expect(animation!.duration).toBeCloseTo(16 * config.tickMs);
+  expect(animation!.keyframes[0]!.offset).toBe(0);
+  expect(animation!.keyframes.at(-1)!.offset).toBe(1);
+  for (let i = 0; i <= 16; i += 1)
+    expect(shownAt(animation!, start + i * config.tickMs + config.latencyMs)).toBeCloseTo(
+      travel(i),
+    );
+});
+
+test("a new course changes the animation without a jump in what it shows", () => {
+  const { node, display, start, tick } = run(6);
+  const before = { ...node.played[0]! };
+  // From tick 6 on it goes back at the speed it had.
+  const back = (i: number) => (i <= 6 ? travel(i) : travel(6) - (i - 6) * 6);
+  tick(6, back, "back");
+  tick(7, back, "back");
+  expect(node.played.length).toBe(1);
+  const after = node.played[0]!;
+  expect(after.cancelled).toBe(false);
+  expect(after.changed).toBe(1);
+  // Whatever is on screen when the change lands was in both.
+  for (let time = display.now - config.tickMs; time <= start + 6 * config.tickMs + 16; time += 1)
+    expect(shownAt(after, time)).toBeCloseTo(shownAt(before, time));
+  expect(shownAt(after, start + 12 * config.tickMs + config.latencyMs)).toBeCloseTo(back(12));
+});
+
+test("motion that outlasts its plan carries on from there", () => {
+  const { node, start, tick } = run(16, 8);
+  expect(node.played.length).toBe(1);
+  expect(node.played[0]!.changed).toBeGreaterThan(0);
+  tick(16);
+  tick(17);
+  expect(shownAt(node.played[0]!, start + 14 * config.tickMs + config.latencyMs)).toBeCloseTo(
+    travel(14),
+  );
+});
+
+test("once everything planned has shown, the track and its frames stop", () => {
+  const settled: HTMLElement[] = [];
+  const display = page();
+  const glide = createGlide(display.view, (el) => settled.push(el));
+  const node = element();
   const start = display.now;
-  glide.set(dom(node), { transform: x(0) }, start);
-  display.frame();
-  // 40 ms later it moves 8 px in one tick.
-  glide.set(dom(node), { transform: x(8) }, start + 40);
-  display.frame();
-  const animation = node.played.at(-1)!;
-  const late = config.latencyMs;
-  expect(shownAt(animation, start + 40 - config.tickMs + late)).toBeCloseTo(0);
-  expect(shownAt(animation, start + 40 - config.tickMs / 2 + late)).toBeCloseTo(4);
-  expect(shownAt(animation, start + 40 + late)).toBeCloseTo(8);
+  for (let i = 0; i <= 8; i += 1) {
+    const time = start + i * config.tickMs;
+    // The last frame is at rest and has nothing ahead of it.
+    glide.set(
+      dom(node),
+      { transform: x(travel(i)) },
+      time,
+      i < 8 ? planned(0, travel, i, 8) : undefined,
+    );
+    if (i % 2 === 1) display.frame();
+  }
+  expect(node.played[0]!.cancelled).toBe(false);
+  for (let i = 0; i < 6; i += 1) display.frame();
+  expect(node.played.length).toBe(1);
+  expect(settled).toEqual([node]);
+  expect(node.style.transform).toBe(x(travel(8)));
+  expect(display.pending).toBe(0);
+});
+
+test("a motion cut short shows what was last written", () => {
+  const { glide, node, start } = run(4);
+  glide.set(dom(node), { transform: x(50) }, start + 4 * config.tickMs);
+  expect(node.played[0]!.cancelled).toBe(true);
+  expect(node.style.transform).toBe(x(50));
+});
+
+test("a new course after a pause between ticks starts from what played meanwhile", () => {
+  const { node, display, start, tick } = run(4, 30);
+  const before = { ...node.played[0]! };
+  // The page is busy for five ticks, and then the finger is somewhere else.
+  const on = (i: number) => travel(9) + (i - 9) * 2;
+  tick(9, on, "moved");
+  expect(display.now).toBeGreaterThan(start);
+  const after = node.played[0]!;
+  expect(after.changed).toBe(1);
+  // What was on screen by then, `latencyMs` behind tick 9, and up to it.
+  for (let i = 7; i <= 9; i += 1) {
+    const time = start + i * config.tickMs + config.latencyMs;
+    expect(shownAt(after, time)).toBeCloseTo(shownAt(before, time));
+  }
+  expect(shownAt(after, start + 12 * config.tickMs + config.latencyMs)).toBeCloseTo(on(12));
 });
 
 test("a cleared style plays back as no transform and full opacity", () => {
   const display = page();
   const glide = createGlide(display.view);
   const node = element();
-  glide.set(dom(node), { transform: "scale(0.9)", opacity: "0.4" }, display.now);
-  glide.set(dom(node), { transform: "", opacity: "" }, display.now + config.tickMs);
+  const rest = { transform: "", opacity: "" };
+  glide.set(dom(node), { transform: "scale(0.9)", opacity: "0.4" }, display.now, {
+    key: 0,
+    frames: () => [rest],
+  });
   display.frame();
-  expect(node.style).toEqual({ transform: "", opacity: "" });
   expect(node.played.at(-1)!.keyframes.at(-1)).toMatchObject({ transform: "none", opacity: "1" });
 });
 
@@ -211,96 +284,63 @@ test("only what changes is animated", () => {
   const display = page();
   const glide = createGlide(display.view);
   const node = element();
-  glide.set(dom(node), { transform: x(0), opacity: "1" }, display.now);
-  glide.set(dom(node), { transform: x(1), opacity: "1" }, display.now + config.tickMs);
+  glide.set(dom(node), { transform: x(0), opacity: "1" }, display.now, {
+    key: 0,
+    frames: () => [{ transform: x(1), opacity: "1" }],
+  });
   display.frame();
   for (const frame of node.played.at(-1)!.keyframes) expect("opacity" in frame).toBe(false);
 });
 
 test("the later of two writes in one tick is the tick's value", () => {
-  const display = page();
-  const glide = createGlide(display.view);
-  const node = element();
-  glide.set(dom(node), { transform: x(0) }, display.now);
-  glide.set(dom(node), { transform: x(1) }, display.now + config.tickMs);
-  glide.set(dom(node), { transform: x(2) }, display.now + config.tickMs);
+  const { glide, node, display, start } = run(1, 3);
+  const at = start + config.tickMs;
+  glide.set(dom(node), { transform: x(1) }, at, planned(0, travel, 1, 3));
+  glide.set(dom(node), { transform: x(2) }, at, planned(0, travel, 1, 3));
   display.frame();
-  const frames = node.played.at(-1)!.keyframes;
-  expect(frames.map((frame) => xOf(frame.transform))).toEqual([0, 2]);
+  expect(shownAt(node.played[0]!, at + config.latencyMs)).toBeCloseTo(2);
 });
 
 test("null ends an element's playback and leaves its styles alone", () => {
   const { glide, node, display } = run(6);
-  const last = node.played.at(-1)!;
   glide.set(dom(node), null, display.now);
-  expect(last.cancelled).toBe(true);
-  expect(node.style.transform).toBe(x(5));
-  const made = node.played.length;
+  expect(node.played[0]!.cancelled).toBe(true);
+  expect(node.style.transform).toBe(x(travel(5)));
   display.frame();
-  expect(node.played.length).toBe(made);
+  expect(node.played.length).toBe(1);
 });
 
 test("an element that left the page mid-motion is dropped", () => {
-  const { glide, node, display } = run(6);
-  glide.set(dom(node), { transform: x(6) }, display.now);
+  const { node, display } = run(6);
   node.isConnected = false;
-  const made = node.played.length;
   display.frame();
-  expect(node.played.length).toBe(made);
-  expect(node.played.at(-1)!.cancelled).toBe(true);
+  expect(node.played.length).toBe(1);
+  expect(node.played[0]!.cancelled).toBe(true);
   expect(display.pending).toBe(0);
 });
 
-test("a page painted at the display's rate gets no playback and no lead", () => {
+test("a page painted at the display's rate gets no playback", () => {
   const display = page(config.tickMs);
   const glide = createGlide(display.view);
   const node = element();
-  expect(glide.lead).toBe(config.latencyMs - config.glassMs);
-  for (let i = 0; i < 12; i += 1) {
-    glide.set(dom(node), { transform: x(i) }, display.now);
+  const step = (i: number) => {
+    glide.set(dom(node), { transform: x(travel(i)) }, display.now, planned(0, travel, i, 40));
     display.frame();
-  }
-  expect(glide.lead).toBe(0);
+  };
+  for (let i = 0; i < 12; i += 1) step(i);
   const made = node.played.length;
   for (const animation of node.played) expect(animation.cancelled).toBe(true);
-  for (let i = 12; i < 20; i += 1) {
-    glide.set(dom(node), { transform: x(i) }, display.now);
-    display.frame();
-  }
+  for (let i = 12; i < 20; i += 1) step(i);
   expect(node.played.length).toBe(made);
-  expect(node.style.transform).toBe(x(19));
+  expect(node.style.transform).toBe(x(travel(19)));
 });
 
 test("destroying cancels what is playing", () => {
   const { glide, node, display } = run(6);
   glide.destroy();
-  expect(node.played.at(-1)!.cancelled).toBe(true);
-  glide.set(dom(node), { transform: x(9) }, display.now);
+  expect(node.played[0]!.cancelled).toBe(true);
+  glide.set(dom(node), { transform: x(9) }, display.now, planned(0, travel, 6, 16));
   expect(node.style.transform).toBe(x(9));
-  expect(display.pending).toBe(0);
-});
-
-test("panel placement and opening share a timeline through a reversal", () => {
-  const display = page();
-  const node = element();
-  const settled: HTMLElement[] = [];
-  const glide = createGlide(display.view, (el) => settled.push(el));
-  const start = display.now;
-  for (const [i, n] of [1, 2, 1, 0].entries()) {
-    const time = start + i * config.tickMs;
-    glide.set(dom(node), { translate: `${n}px 0px` }, time);
-    glide.set(dom(node), { scale: String(1 - n / 10), clipPath: `inset(${n}px)` }, time);
-    if (i % 2 === 1) display.frame();
-  }
-  expect(node.played.at(0)!.cancelled).toBe(true);
-  expect(node.played.at(-1)!.keyframes.at(-1)).toMatchObject({
-    translate: "0px 0px",
-    scale: "1",
-    clipPath: "inset(0px)",
-  });
-  display.frame();
-  display.frame();
-  expect(settled).toEqual([node]);
   expect(display.pending).toBe(0);
 });
 
@@ -325,11 +365,35 @@ test("an unsupported animation start time leaves only the current inline style",
     return effect;
   };
   const glide = createGlide(display.view);
-  glide.set(dom(node), { opacity: "0.3" }, display.now);
-  glide.set(dom(node), { opacity: "0.6" }, display.now + config.tickMs);
+  glide.set(dom(node), { opacity: "0.3" }, display.now, {
+    key: 0,
+    frames: () => [{ opacity: "0.6" }],
+  });
   display.frame();
-  expect(node.played.at(0)!.cancelled).toBe(true);
-  expect(node.style.opacity).toBe("0.6");
+  expect(node.played[0]!.cancelled).toBe(true);
+  expect(node.style.opacity).toBe("0.3");
+});
+
+test("a spring takes far fewer keyframes than ticks and stays where the ticks put it", () => {
+  const moved = createSpring(0);
+  const grown = createSpring(1);
+  springTo(moved, 180, { dampingRatio: 0.7, response: 0.4 });
+  springTo(grown, 1.3, { dampingRatio: 0.6, response: 0.35 });
+  const samples = forecastSprings([moved, grown], () => ({ x: moved.value, s: grown.value })).map(
+    ({ value }, i) => ({
+      at: i * config.tickMs,
+      style: { transform: `${x(value.x)} scale(${value.s})` },
+    }),
+  );
+  const keyframes = glideKeyframes(samples)!;
+  expect(keyframes.length).toBeLessThan(samples.length / 2);
+  const animation = {
+    keyframes,
+    startTime: 0,
+    duration: samples.at(-1)!.at,
+  } as Played;
+  for (const { at, style } of samples)
+    expect(Math.abs(shownAt(animation, at) - xOf(style.transform))).toBeLessThan(0.05);
 });
 
 test("inline writes skip properties that already hold the same value", () => {

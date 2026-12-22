@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vite-plus/test";
-import { createPacer, loop } from "../src/scene/pacer";
+import { createFrameClock, createPacer, loop } from "../src/scene/pacer";
 import { createTelemetry } from "../src/scene/telemetry";
 
 const saved = {
@@ -58,12 +58,33 @@ test("iOS draws immediately after late messages without replaying missed slots",
   deliver(9);
   deliver(9);
   deliver(53);
-  expect(draws).toEqual([0, 9, 18, 71]);
+  // One frame per message however late it is, each at its own place on the 120 Hz grid.
+  const grid = draws.map((at) => (at - loop.afterVsyncMs) / (1000 / 120));
+  const due = (at: number) => Math.floor((at - loop.afterVsyncMs + loop.slackMs) / (1000 / 120));
+  expect(grid.map((frame) => Math.round(frame))).toEqual([0, 9, 18, 71].map(due));
+  for (const frame of grid) expect(frame).toBeCloseTo(Math.round(frame), 6);
   deliver(0);
   expect(queue).toHaveLength(0);
   expect(vi.getTimerCount()).toBe(1);
   pacer.destroy();
   expect(vi.getTimerCount()).toBe(0);
+});
+
+test("timers that fire early, late or on a rounded clock all draw the frame that is due", () => {
+  const clock = createFrameClock();
+  const frame = 1000 / 120;
+  const vsync = 5.2;
+  // rAF at 60 Hz, its timestamps rounded to 1 ms and now and then late.
+  for (let i = 0; i < 40; i += 1)
+    clock.see(Math.round(vsync + i * 2 * frame + (i % 7 === 0 ? 1 : 0)));
+  const due = vsync + 100 * frame + loop.afterVsyncMs;
+  const at = clock.frameAt(due);
+  expect(Math.abs(at - due)).toBeLessThan(0.6);
+  for (const late of [-0.9, 0, 1, 4, 6]) expect(clock.frameAt(due + late)).toBeCloseTo(at, 6);
+  expect(clock.frameAt(due + frame)).toBeCloseTo(at + frame, 6);
+  // The second sample of a frame belongs to that frame, so it reads input without drawing.
+  expect(clock.frameAt(clock.sampleAfter(at + 1))).toBeCloseTo(at, 6);
+  expect(clock.sampleAfter(at + 1) - at).toBeCloseTo(frame / 2, 6);
 });
 
 /** A display that runs at `hz` (default 60 Hz) when told to. */

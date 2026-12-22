@@ -1,3 +1,4 @@
+import { backdropMargin, REFLECTION_REACH } from "../core/backdrop";
 import type { Material, PreparedMotion, Shape, SurfaceFrame } from "../protocol";
 import type { Frost } from "./frost";
 import {
@@ -165,19 +166,7 @@ export function readBounds(set: ShapeSet): Box {
   let box: Box = EMPTY;
   for (const shape of set.shapes) {
     const r = shape.rect;
-    const magnify = Math.max(shape.magnify, 0.05);
-    const overshoot = magnify < 1 ? (1 / magnify - 1) * Math.max(r.width, r.height) * 0.5 : 0;
-    // Conservative bounds for outward bend and dispersion on either shoulder.
-    const size = Math.min(r.width, r.height);
-    const expansion = shape.expansion ?? shape.lift;
-    let bend = 0;
-    if (shape.role === "body") bend = Math.max(16, 0.25 * size);
-    if (shape.role === "thumb") bend = Math.abs(50 - 41 * expansion) * shape.lift;
-    if (shape.role === "lens")
-      bend = shape.selectionLens
-        ? (9 * Math.abs(expansion) + size / 19) * shape.lift
-        : (0.055 + 0.046) * size * shape.lift;
-    const margin = 4 + overshoot + bend;
+    const margin = backdropMargin(shape);
     box = union(
       box,
       fromRect(r.x - margin, r.y - margin, r.width + 2 * margin, r.height + 2 * margin),
@@ -253,7 +242,10 @@ const VARIANT_META: readonly {
 
 const VARIANT_SOURCES: readonly string[] = VARIANT_META.map(({ macro, source = glassFragment }) =>
   source
-    .replace(/^(#version 300 es\r?\n)/, `$1#define ${macro}\n`)
+    .replace(
+      /^(#version 300 es\r?\n)/,
+      `$1#define ${macro}\n#define REFLECTION_REACH ${REFLECTION_REACH.toFixed(1)}\n`,
+    )
     .replace('#include "corners.glsl"', cornerSource)
     .replace('#include "lighting.glsl"', lightingSource),
 );
@@ -741,6 +733,7 @@ export class GlassPass {
       gl.activeTexture(gl.TEXTURE0 + UNIT_BAR);
       this.bar = createTarget(gl, w, h);
       this.bound.framebuffer = undefined;
+      this.bound.scissor = false;
     }
     this.drawGlass({
       ...d,

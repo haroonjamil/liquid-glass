@@ -1,0 +1,955 @@
+/* The phone app of the Music example. It stands on the same ground as Photos: see .ph. */
+.am {
+  --rose: #ff3b5c;
+  --lg-tab-selected-color: var(--rose);
+  --line: rgb(255 255 255 / 0.13);
+  /* The bars, and the page under them. */
+  --foot: calc(var(--hb) + 150px);
+}
+
+.am[data-look="light"] {
+  --rose: #fa2d48;
+  --lg-tab-selected-color: var(--rose);
+  --line: rgb(0 0 0 / 0.12);
+}
+
+.am :is(ol, ul) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.am
+  :is(
+    .am-tile,
+    .am-tune,
+    .am-track,
+    .am-more,
+    .am-card,
+    .am-wide,
+    .am-by,
+    .am-lists button,
+    .am-people button,
+    .am-latest button,
+    .am-mini button
+  ) {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.am button:focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: 2px;
+}
+
+.am-tabs {
+  position: absolute;
+  inset: 0;
+}
+
+/* A page of the tab bar */
+.am-root {
+  padding: calc(var(--sb) + 4px) 0 var(--foot);
+}
+
+.am-root-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 44px;
+  padding: 0 20px;
+  margin-bottom: 14px;
+}
+
+.am-section {
+  padding-bottom: 26px;
+}
+
+.am .am-section > h3 {
+  padding: 0 20px;
+  margin-bottom: 10px;
+  letter-spacing: var(--tight);
+}
+
+.am-shelf {
+  display: flex;
+  gap: 12px;
+  padding: 0 20px;
+  overflow: auto hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  scroll-snap-type: x proximity;
+  scroll-padding: 0 20px;
+}
+
+.am-shelf::-webkit-scrollbar,
+.am-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.am-shelf > * {
+  flex: none;
+  scroll-snap-align: start;
+}
+
+.am-shelf[data-rows] {
+  display: grid;
+  grid-template-rows: repeat(2, auto);
+  grid-auto-columns: 160px;
+  grid-auto-flow: column;
+  gap: 18px 12px;
+}
+
+.am-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px 14px;
+  padding: 0 20px;
+}
+
+.am-grid .am-tile {
+  width: auto;
+  min-width: 0;
+}
+
+.am-grid-3 {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.am .am-none {
+  padding: 60px 40px;
+  color: var(--fg-2);
+  text-align: center;
+}
+
+/* Covers */
+.am-cover {
+  --corner: 9px;
+  position: relative;
+  flex: none;
+  display: block;
+  aspect-ratio: 1;
+  overflow: hidden;
+  background: var(--tile);
+}
+
+.am-cover img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.am .am-face {
+  --corner: 0px;
+  border-radius: 50%;
+  clip-path: none;
+}
+
+.am-tile {
+  display: block;
+  width: 160px;
+}
+
+.am-tile .am-cover {
+  margin-bottom: 7px;
+  transition: transform 180ms var(--ease-out);
+}
+
+.am-tile:active .am-cover {
+  transform: scale(0.97);
+}
+
+.am-tile-face {
+  width: 116px;
+  text-align: center !important;
+}
+
+.am :is(.am-tile, .am-tune, .am-track, .am-latest) b {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 400;
+}
+
+.am :is(.am-tile, .am-tune, .am-track, .am-latest) b > span:first-child,
+.am :is(.am-tile, .am-tune, .am-latest, .am-wide) small,
+.am-mini-song :is(b, small),
+.am-wide b {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.am :is(.am-tile, .am-tune, .am-latest, .am-wide, .am-mini) small {
+  display: block;
+  color: var(--fg-2);
+}
+
+.am-tile :is(b, small) {
+  font-size: 14px;
+  line-height: 18px;
+}
+
+.am-tile-face b {
+  justify-content: center;
+}
+
+.am-e {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 2.5px;
+  background: var(--fg-2);
+  color: var(--page, var(--bg));
+  font-size: 8.5px;
+  line-height: 12.5px;
+  font-weight: 700;
+  text-align: center;
+  letter-spacing: 0;
+}
+
+/* Top picks: the tall cover, turning into its own color where its name is. */
+.am-pick {
+  width: 244px;
+}
+
+.am-pick > small {
+  display: block;
+  margin-bottom: 7px;
+  color: var(--fg-2);
+  font-size: 14px;
+  line-height: 18px;
+}
+
+.am-card {
+  --corner: 15px;
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 325px;
+  overflow: hidden;
+  background: var(--card);
+}
+
+.am-card > img {
+  display: block;
+  width: 100%;
+}
+
+.am-card > span {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  height: 178px;
+  padding: 0 16px 15px;
+  background: linear-gradient(
+    to top,
+    var(--card) 34%,
+    color-mix(in srgb, var(--card) 88%, transparent) 46%,
+    color-mix(in srgb, var(--card) 56%, transparent) 62%,
+    color-mix(in srgb, var(--card) 22%, transparent) 79%,
+    transparent
+  );
+  color: #fff;
+  font-size: 15px;
+  line-height: 19px;
+  text-align: center;
+}
+
+.am-card[data-ink="black"] > span {
+  color: #000;
+}
+
+.am-card b {
+  font-weight: 600;
+  text-wrap: balance;
+}
+
+.am-card small {
+  font-size: 13px;
+  line-height: 17px;
+  opacity: 0.75;
+}
+
+/* New: a wide picture under its name */
+.am-wide {
+  width: calc(100% - 0px);
+  padding-top: 10px !important;
+  border-top: 1px solid var(--line) !important;
+  margin-bottom: 26px;
+}
+
+.am-wide small {
+  font-size: 13px;
+  line-height: 17px;
+}
+
+.am-wide > small:first-child {
+  font-weight: 600;
+  font-size: 11.5px;
+}
+
+.am-wide b {
+  display: block;
+  font-size: 20px;
+  line-height: 25px;
+  font-weight: 400;
+}
+
+.am-wide > small + b + small {
+  font-size: 20px;
+  line-height: 25px;
+}
+
+.am-wide .am-cover {
+  --corner: 11px;
+  aspect-ratio: 353 / 232;
+  margin-top: 9px;
+}
+
+.am-wide .am-cover img {
+  object-position: 50% 24%;
+}
+
+/* Songs with covers */
+.am-shelf > .am-tunes {
+  width: 100%;
+}
+
+.am-tunes li,
+.am-people li {
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding: 0 20px;
+}
+
+.am-shelf > .am-tunes li {
+  padding: 0;
+}
+
+.am-tunes li:not(:last-child)::after,
+.am-tracks li::after,
+.am-people li::after,
+.am-lists li::after {
+  content: "";
+  position: absolute;
+  right: 20px;
+  bottom: 0;
+  left: 80px;
+  height: 0.5px;
+  background: var(--line);
+}
+
+.am-shelf > .am-tunes li::after {
+  right: 0;
+  left: 60px;
+}
+
+.am-tune {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  height: 56px;
+}
+
+.am-tune .am-cover {
+  --corner: 6px;
+  width: 48px;
+}
+
+.am-cover-on {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgb(0 0 0 / 0.45);
+  color: #fff;
+}
+
+.am-cover-on .mu-bars {
+  margin: 0;
+}
+
+.am-tune > span:last-child {
+  min-width: 0;
+}
+
+.am-tune b {
+  font-size: 16px;
+  line-height: 21px;
+}
+
+.am-tune small {
+  font-size: 13px;
+  line-height: 17px;
+}
+
+.am-more {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 44px;
+  margin-right: -10px;
+}
+
+/* Library */
+.am .am-lists {
+  margin-bottom: 26px;
+}
+
+.am-lists li,
+.am-people li {
+  position: relative;
+}
+
+.am-lists button,
+.am-people button {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  height: 50px;
+  font-size: 20px;
+}
+
+.am .am-lists button {
+  padding: 0 20px;
+}
+
+.am-lists li::after {
+  left: 60px;
+}
+
+.am-lists svg:first-child {
+  color: var(--rose);
+}
+
+.am :is(.am-lists, .am-people) svg:last-child {
+  margin-left: auto;
+  color: var(--fg-3);
+}
+
+.am-people button {
+  height: 64px;
+  font-size: 17px;
+}
+
+.am-people .am-cover {
+  width: 48px;
+}
+
+/* A page over the others */
+.am-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.am-layer:not([inert]) > .am-sheet {
+  pointer-events: auto;
+}
+
+.am-shade {
+  position: absolute;
+  inset: 0;
+  background: #000;
+  opacity: 0;
+}
+
+.am-sheet {
+  --page: var(--bg);
+  position: absolute;
+  inset: 0;
+  outline: none;
+  transform-origin: 0 0;
+  color: var(--fg);
+}
+
+/* The glass over a page takes the page's side, whatever the app itself is in. */
+.am :is(.am-sheet, .am-top, .am-dock, .am-notice)[data-look="dark"] {
+  color-scheme: dark;
+  --fg: #fff;
+  --fg-2: rgb(255 255 255 / 0.62);
+  --fg-3: rgb(255 255 255 / 0.32);
+  --line: rgb(255 255 255 / 0.14);
+  --key: rgb(255 255 255 / 0.13);
+}
+
+.am :is(.am-sheet, .am-top, .am-dock, .am-notice)[data-look="light"] {
+  color-scheme: light;
+  --fg: #000;
+  --fg-2: rgb(0 0 0 / 0.58);
+  --fg-3: rgb(0 0 0 / 0.32);
+  --line: rgb(0 0 0 / 0.13);
+  --key: rgb(0 0 0 / 0.09);
+}
+
+.am :is(.am-top, .am-dock, .am-notice) {
+  color: var(--fg);
+}
+
+.am[data-glass="dark"] [data-lg-menu-popup] {
+  color: #fff;
+}
+
+.am[data-glass="light"] [data-lg-menu-popup] {
+  color: #000;
+}
+
+.am-frame,
+.am-page {
+  position: absolute;
+  inset: 0;
+}
+
+.am-page {
+  background: var(--page);
+}
+
+/* Rounded while it moves. */
+.am-sheet[data-loose],
+.am-sheet[data-loose] > .am-frame {
+  overflow: clip;
+  border-radius: 44px;
+}
+
+.am-sheet[data-loose] {
+  box-shadow: 0 10px 50px rgb(0 0 0 / 0.35);
+}
+
+.am-scroll {
+  position: absolute;
+  inset: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  touch-action: pan-y;
+  padding-bottom: var(--foot);
+}
+
+.am-scroll.am-root-list > h2 {
+  padding: 48px 20px 10px;
+}
+
+.am-edge {
+  inset: 0 0 auto;
+  height: calc(var(--sb) + 88px);
+}
+
+.am-bar-title {
+  position: absolute;
+  top: calc(var(--sb) + 4px);
+  left: 70px;
+  right: 116px;
+  height: 44px;
+  overflow: hidden;
+  font-weight: 600;
+  line-height: 44px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0;
+  transform: translateY(8px);
+  transition:
+    opacity 180ms ease,
+    transform 260ms var(--ease-out);
+}
+
+.am-bar-title[data-shown] {
+  opacity: 1;
+  transform: none;
+}
+
+/* The head of an album: its cover fills the width and turns into the page. */
+.am-hero {
+  position: relative;
+  aspect-ratio: 3 / 4;
+  margin-bottom: 36px;
+}
+
+.am-hero-art {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 0;
+}
+
+.am-hero-art > :is(img, video) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.am-hero-art > :is(img + img, video) {
+  opacity: 0;
+  transition: opacity 240ms ease;
+}
+
+.am-hero-art > [data-shown] {
+  opacity: 1;
+}
+
+.am-melt {
+  position: absolute;
+  /* Past the edge, or a line of the picture is left there. */
+  inset: auto 0 -1px;
+}
+
+.am-melt > * {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.am-melt > canvas + canvas {
+  opacity: 0;
+  transition: opacity 240ms ease;
+}
+
+.am-melt > canvas[data-shown] {
+  opacity: 1;
+}
+
+.am-inset {
+  --corner: 12px;
+  position: absolute;
+  top: calc(var(--sb) + 64px);
+  left: calc(50% - 124px);
+  width: 248px;
+}
+
+.am-intro {
+  position: absolute;
+  inset: auto 24px -14px;
+  text-align: center;
+}
+
+.am .am-intro h2 {
+  font-size: 21px;
+  line-height: 26px;
+  font-weight: 600;
+  text-wrap: balance;
+}
+
+.am .am-intro .am-by {
+  max-width: 100%;
+  font-size: 18px;
+  line-height: 25px;
+  text-align: center;
+}
+
+.am .am-intro p {
+  margin: 1px 0 14px;
+  color: var(--fg-2);
+  font-size: 11.5px;
+  line-height: 17px;
+  font-weight: 500;
+}
+
+.am-intro p svg {
+  vertical-align: -1.5px;
+}
+
+.am-keys {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 13px;
+}
+
+.am .am-key,
+.am .am-play {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 45px;
+  height: 45px;
+  padding: 0;
+  border: 0;
+  border-radius: 23px;
+  background: var(--key);
+  color: inherit;
+  cursor: pointer;
+  transition: transform 160ms var(--ease-out);
+}
+
+.am .am-play {
+  width: 150px;
+  background: var(--fg);
+  color: var(--page);
+  font-weight: 600;
+}
+
+.am :is(.am-key, .am-play):active {
+  transform: scale(0.94);
+}
+
+.am .am-key[aria-pressed="false"] svg {
+  opacity: 0.55;
+}
+
+.am-tracks li {
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding-right: 20px;
+}
+
+.am-tracks li::after {
+  left: 50px;
+}
+
+.am-tracks li[data-popular]::before {
+  content: "";
+  position: absolute;
+  left: 10px;
+  width: 4px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--fg-2);
+}
+
+.am-track {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 50px minmax(0, 1fr);
+  align-items: center;
+  height: 48.5px;
+}
+
+.am-track > span {
+  display: grid;
+  place-items: center;
+  padding-left: 13px;
+  color: var(--fg-2);
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+.am-track .mu-bars {
+  margin: 0;
+  color: var(--fg);
+}
+
+.am-track b {
+  font-size: 16px;
+}
+
+.am .am-about {
+  padding: 18px 20px 30px;
+  color: var(--fg-2);
+  font-size: 12.5px;
+  line-height: 17px;
+  white-space: pre-line;
+}
+
+/* An artist */
+.am-hero-artist {
+  height: 452px;
+  aspect-ratio: auto;
+  margin-bottom: 34px;
+}
+
+.am .am-hero-artist h2 {
+  margin-bottom: 14px;
+  font-size: 33px;
+  line-height: 40px;
+  font-weight: 700;
+}
+
+.am-hero-artist .am-keys {
+  gap: 22px;
+}
+
+.am .am-hero-artist .am-play {
+  width: 68px;
+  height: 68px;
+  border-radius: 34px;
+}
+
+.am-latest {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin: 0 20px 28px;
+  padding: 11px 16px 11px 11px;
+  border-radius: 26px;
+  background: var(--key);
+}
+
+.am-latest > button:first-child {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.am-latest .am-cover {
+  --corner: 13px;
+  width: 90px;
+}
+
+.am-latest button > span:last-child {
+  min-width: 0;
+}
+
+.am-latest small {
+  font-size: 13px;
+  line-height: 19px;
+}
+
+.am .am-latest b {
+  font-size: 15px;
+  line-height: 19px;
+  font-weight: 600;
+}
+
+.am .am-latest .am-key {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  background: var(--key);
+}
+
+/* The buttons over a page */
+.am-top {
+  position: absolute;
+  top: calc(var(--sb) + 4px);
+  left: 16px;
+  right: 16px;
+  z-index: 5;
+  display: flex;
+  justify-content: space-between;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 180ms ease;
+}
+
+.am-top[data-shown] {
+  opacity: 1;
+}
+
+.am-top[data-shown] > * {
+  pointer-events: auto;
+}
+
+.am .am-actions {
+  height: 44px;
+  --lg-toolbar-item-size: 44px;
+}
+
+.am .am-actions svg {
+  width: 23px;
+  height: 23px;
+}
+
+/* The bars. The player rides on the tab bar, and slips between its circles when it folds. */
+.am-dock {
+  z-index: 5;
+}
+
+.am-dock .ph-tabs {
+  width: 270.5px;
+}
+
+.am .am-mini {
+  bottom: 0;
+  left: 21px;
+  display: flex;
+  align-items: center;
+  width: calc(100% - 42px);
+  height: 48px;
+  padding: 0 8px 0 9px;
+  transform: translateY(-70px);
+  transition:
+    width var(--move-t) var(--move),
+    left var(--move-t) var(--move),
+    transform var(--move-t) var(--move);
+}
+
+.am-dock[data-folded] .am-mini {
+  left: 83px;
+  width: calc(100% - 166px);
+  transform: translateY(-7px);
+}
+
+.am-mini-song {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  height: 48px;
+}
+
+.am-mini-song .am-cover {
+  --corner: 7px;
+  width: 31px;
+}
+
+.am-mini-song > span:last-child {
+  min-width: 0;
+}
+
+.am-mini-song :is(b, small) {
+  display: block;
+  font-size: 13px;
+  line-height: 16px;
+  font-weight: 600;
+}
+
+.am-mini-song small {
+  font-size: 12px;
+  line-height: 15px;
+  font-weight: 400;
+}
+
+.am .am-mini-key {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 44px;
+}
+
+.am-mini-next {
+  transition: opacity 140ms ease;
+}
+
+.am-dock[data-folded] .am-mini-next {
+  margin-left: -38px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.am-notice {
+  bottom: calc(var(--hb) + 134px);
+  z-index: 6;
+}
+
+/* Search */
+.am .ph-search-page {
+  padding-bottom: 330px;
+}
+
+.am-grid-3 .am-tile-face .am-cover {
+  width: 100%;
+}

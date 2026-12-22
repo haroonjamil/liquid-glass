@@ -2,8 +2,9 @@ import { useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { createSpring, springSet, springTo, stepSpring } from "../core/spring";
 import { createMorph, type Morph } from "../motion/menu";
+import { forecastSprings, lookAhead } from "../scene/ios/forecast";
 import { internalScroll } from "../scene/styles";
-import { animatePanelMorph, resetTrigger, type PanelGeometry } from "./panel-morph";
+import { animatePanelMorph, holdControls, resetTrigger, type PanelGeometry } from "./panel-morph";
 import { useCalloutSurface, type GlassCalloutProps } from "./callout";
 import {
   GlassDialog,
@@ -24,6 +25,8 @@ import {
   useIsomorphicLayoutEffect,
   useMergedRef,
 } from "./hooks";
+import type { Shape } from "../protocol";
+import { fixedContainer, frameOf, intoFrame } from "./fixed-frame";
 import { placePanel } from "./menu";
 import { usePanelTransition } from "./panel-transition";
 
@@ -108,6 +111,7 @@ function Panel({
   const morphing = replaceTrigger && !!scene && !scene.error;
   const geometry = useRef<PanelGeometry | null>(null);
   const morph = useRef<Morph | null>(null);
+  const held = useRef<Shape[] | null>(null);
   const proxy = useRef<HTMLDivElement>(null);
   const faceRef = useMergedRef(proxy, dialog.setFaceHost);
   const { merged, surface } = useCalloutSurface({
@@ -118,6 +122,7 @@ function Panel({
     appearance,
     adaptive,
     ref: useMergedRef(panel, ref),
+    held,
   });
   const [portals] = useState(() => new Set<HTMLElement>());
   const [position] = useState(() => ({ x: createSpring(), y: createSpring() }));
@@ -141,6 +146,7 @@ function Panel({
     let lastX = x.value,
       lastY = y.value;
     const shifted = new Map<HTMLElement, { x: number; y: number }>();
+    const shift = (tx: number, ty: number) => (tx || ty ? `${tx}px ${ty}px` : "");
     // Keep the final layout in left/top. Only the spring's remaining distance
     // travels on the compositor, independently of the opening scale.
     const move = (el: HTMLElement, left: number, top: number, tx: number, ty: number) => {
@@ -149,7 +155,15 @@ function Panel({
       if (el.style.left !== baseX + "px") el.style.left = baseX + "px";
       if (el.style.top !== baseY + "px") el.style.top = baseY + "px";
       if (scene?.controllers && (tx || ty || shifted.has(el))) {
-        scene.glide(el, { translate: tx || ty ? `${tx}px ${ty}px` : "" });
+        scene.glide(
+          el,
+          { translate: shift(tx, ty) },
+          tx || ty
+            ? lookAhead(`${x.target}:${y.target}`, () =>
+                forecastSprings([x, y], () => [x.value - x.target, y.value - y.target] as const),
+              ).plan(({ value }) => ({ translate: shift(...value) }))
+            : undefined,
+        );
         if (tx || ty) shifted.set(el, { x: tx, y: ty });
         else shifted.delete(el);
       }
@@ -176,27 +190,35 @@ function Panel({
         );
       }
     };
+    const container = fixedContainer(node);
     let initial = true;
     let anchorBox: DOMRect | undefined;
     const layout = (trackMovement = false) => {
-      const r = source.getBoundingClientRect();
+      const seen = source.getBoundingClientRect();
       if (
         trackMovement &&
         anchorBox &&
-        r.left === anchorBox.left &&
-        r.top === anchorBox.top &&
-        r.width === anchorBox.width &&
-        r.height === anchorBox.height
+        seen.left === anchorBox.left &&
+        seen.top === anchorBox.top &&
+        seen.width === anchorBox.width &&
+        seen.height === anchorBox.height
       )
         return;
-      anchorBox = r;
-      if (r.bottom < 0 || r.right < 0 || r.top > window.innerHeight || r.left > window.innerWidth) {
+      anchorBox = seen;
+      if (
+        seen.bottom < 0 ||
+        seen.right < 0 ||
+        seen.top > window.innerHeight ||
+        seen.left > window.innerWidth
+      ) {
         node.style.visibility = "hidden";
         return;
       }
       node.style.visibility = "";
-      const vh = document.documentElement.clientHeight || window.innerHeight;
-      const preferred = side === "auto" ? (r.top > vh - r.bottom ? "top" : "bottom") : side;
+      const frame = frameOf(container);
+      const r = intoFrame(frame, seen);
+      const below = frame.height - r.y - r.height;
+      const preferred = side === "auto" ? (r.y > below ? "top" : "bottom") : side;
       const rtl = getComputedStyle(node).direction === "rtl";
       const logical =
         rtl && (preferred === "top" || preferred === "bottom") && align !== "center"
@@ -210,13 +232,13 @@ function Panel({
       const natural = Math.min(maxHeight, body.offsetHeight);
       const size = { width: node.offsetWidth, height: natural };
       const mode = replaceTrigger ? "over" : "beside";
-      let next = placePanel(r, size, preferred, logical, gap, 0, mode);
+      let next = placePanel(r, size, preferred, logical, gap, 0, mode, frame);
       if (!replaceTrigger && (next.side === "left" || next.side === "right")) {
-        const room = (next.side === "left" ? r.left : window.innerWidth - r.right) - gap - 8;
-        if (room < size.width) next = placePanel(r, size, "bottom", logical, gap, 0, mode);
+        const room = (next.side === "left" ? r.x : frame.width - r.x - r.width) - gap - 8;
+        if (room < size.width) next = placePanel(r, size, "bottom", logical, gap, 0, mode, frame);
       }
       if (!replaceTrigger && (next.side === "top" || next.side === "bottom")) {
-        const room = (next.side === "top" ? r.top : vh - r.bottom) - gap - 8;
+        const room = (next.side === "top" ? r.y : below) - gap - 8;
         if (room < natural)
           next = placePanel(
             r,
@@ -226,15 +248,16 @@ function Panel({
             gap,
             0,
             mode,
+            frame,
           );
       }
       const left = Math.round(next.left);
       const top = Math.round(next.top);
-      const ax = r.left + r.width / 2 - left;
-      const ay = r.top + r.height / 2 - top;
+      const ax = r.x + r.width / 2 - left;
+      const ay = r.y + r.height / 2 - top;
       geometry.current = {
         panel: { x: 0, y: 0, width: size.width, height: next.maxHeight },
-        button: { x: r.left - left, y: r.top - top, width: r.width, height: r.height },
+        button: { x: r.x - left, y: r.y - top, width: r.width, height: r.height },
         side: next.side,
       };
       node.style.transformOrigin = replaceTrigger && !morphing ? "0px 0px" : `${ax}px ${ay}px`;
@@ -259,6 +282,7 @@ function Panel({
     };
     layout();
     let last = performance.now();
+    const release = x.active || y.active ? holdControls(scene, node) : undefined;
     const stopMotion =
       x.active || y.active
         ? runMotion(
@@ -269,7 +293,9 @@ function Panel({
               stepSpring(x, dt);
               stepSpring(y, dt);
               paint();
-              return x.active || y.active;
+              if (x.active || y.active) return true;
+              release?.();
+              return false;
             },
             true,
           )
@@ -296,6 +322,7 @@ function Panel({
     window.addEventListener("resize", refresh);
     return () => {
       stopMotion?.();
+      release?.();
       stop?.();
       for (const [el, shift] of shifted) {
         el.style.left = parseFloat(el.style.left) + shift.x + "px";
@@ -378,9 +405,14 @@ function Panel({
     enabled: shown && !morphing,
     open,
     panel,
+    mask: clip,
     inner,
     trigger,
     geometry,
+    surface,
+    held,
+    radius,
+    arrow,
     replace: replaceTrigger,
     onClosed: () => setShown(false),
   });

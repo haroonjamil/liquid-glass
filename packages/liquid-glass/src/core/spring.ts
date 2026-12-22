@@ -64,6 +64,14 @@ export function springSet(spring: Spring, value: number): void {
   spring.active = false;
 }
 
+/** Remember springs as they are; the returned function puts them back. */
+export function saveSprings(springs: readonly Spring[]): () => void {
+  const saved = springs.map((spring) => ({ ...spring }));
+  return () => {
+    for (const [i, spring] of springs.entries()) Object.assign(spring, saved[i]);
+  };
+}
+
 /** Offset from target and velocity after `t` seconds, for a spring starting at (x0, v0). */
 export function solveSpring(
   params: SpringParams,

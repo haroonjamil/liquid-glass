@@ -7,10 +7,13 @@
  * the worker's placeholder canvases can present at 120 (`desynchronized`). So the loop runs on
  * MessageChannel + setTimeout instead, phase-locked to an empty rAF loop: rAF timestamps give
  * the display's vsync phase, and ticks are scheduled on a grid of two samples per 120 Hz frame
- * (every 4.17 ms) from that phase, 1 ms early. A tick draws only if 6.25 ms have passed since the
- * last frame (three quarters of a 120 Hz frame, so jitter never skips one), and only while at
- * most two frames are in flight (posted − presented), so the worker never queues stale frames.
- * The empty rAF loop also paces the boost that keeps ProMotion at 120 Hz.
+ * (every 4.17 ms) from 1 ms before it. The first sample of each frame draws and the second only
+ * reads input. The worker holds each frame until a set time after vsync, so frames reach the
+ * compositor at an even pace whatever they took to draw. Motion is computed for
+ * the frame's place on the grid instead of the moment its timer fired, so frames an even 8.33 ms
+ * apart on screen also hold positions an even 8.33 ms apart. At most two frames are in flight
+ * (posted − presented), so the worker never queues stale frames. The boost that keeps ProMotion at
+ * 120 Hz runs as long as the empty rAF loop does.
  *
  * With nothing moving for 400 ms the loop parks: no timers, no rAF. It wakes on any request,
  * and an IntersectionObserver tripwire wakes it as soon as the page scrolls. The boost is held
@@ -25,7 +28,17 @@ import { createTripwire } from "./tripwire";
 export const loop = {
   displayHz: 120,
   samplesPerFrame: 2,
-  leadMs: 1,
+  /**
+   * When frames are drawn, ms after vsync, and how long after that the worker shows them, if they
+   * are drawn by then. What counts is that every frame is shown in time for the same refresh: on
+   * an iPhone 15 Pro (iOS 27) those shown 0 to 5 ms after vsync all were, and of those shown 6 to
+   * 8 ms after it some came a refresh later than the others, which looks like dropped frames. So
+   * light frames wait for the middle of that time, and a heavy one has until its end.
+   */
+  afterVsyncMs: -1,
+  showAfterMs: 3,
+  /** Timers can fire a little early, and iOS rounds `performance.now()` to 1 ms. */
+  slackMs: 1.5,
   /** The boost keeps going this long after the loop parks. */
   holdMs: 1000,
   parkAfterMs: 400,
@@ -38,8 +51,44 @@ export const loop = {
 /** 1000 / 120 − (1000 / 120 / 2) / 2 = 6.25 ms. */
 export const minFrameMs = 1000 / loop.displayHz - 1000 / loop.displayHz / loop.samplesPerFrame / 2;
 
+const frameMs = 1000 / loop.displayHz;
+
 /** Time between samples on the iOS grid: 4.17 ms. */
-const sampleMs = 1000 / loop.displayHz / loop.samplesPerFrame;
+const sampleMs = frameMs / loop.samplesPerFrame;
+
+/**
+ * Where the display's frames fall on the page's clock. rAF timestamps are rounded to 1 ms and a
+ * busy page takes them late, so the phase is averaged over the last ten or so (as an angle, since
+ * it wraps around every frame).
+ */
+export function createFrameClock() {
+  let x = 0;
+  let y = 0;
+  /** The start of some frame's grid. */
+  const anchor = () => (Math.atan2(y, x) / (2 * Math.PI)) * frameMs + loop.afterVsyncMs;
+  return {
+    see(vsyncAt: number) {
+      const angle = (2 * Math.PI * (vsyncAt % frameMs)) / frameMs;
+      x = x * 0.9 + Math.cos(angle);
+      y = y * 0.9 + Math.sin(angle);
+    },
+    /** The time of the frame that is due at `now`: the same for every sample inside it. */
+    frameAt(now: number): number {
+      const from = anchor();
+      return from + Math.floor((now - from + loop.slackMs) / frameMs) * frameMs;
+    },
+    /** The first sample at or after `at`. */
+    sampleAfter(at: number): number {
+      const from = anchor();
+      return from + Math.ceil((at - from) / sampleMs) * sampleMs;
+    },
+    /** The last sample at or before `at`. */
+    sampleBefore(at: number): number {
+      const from = anchor();
+      return from + Math.floor((at - from) / sampleMs) * sampleMs;
+    },
+  };
+}
 
 export interface PacerOptions {
   /** Use the phase-locked timer loop and the boost on iOS WebKit. */
@@ -93,8 +142,9 @@ export function createPacer(options: PacerOptions): Pacer {
   let lastPollAt = -Infinity;
   let wanted = false;
   let woken = false;
-  // The empty rAF loop on iOS: vsync phase and boost pacing.
-  const vsync = { active: false, pinned: false, frame: 0, at: 0, hold: 0 };
+  // The empty rAF loop on iOS, which says where vsync is. The boost runs along with it.
+  const vsync = { active: false, pinned: false, frame: 0, hold: 0 };
+  const clock = createFrameClock();
 
   // ------------------------------------------------------------------------------------------
   // Boost and vsync (iOS)
@@ -102,8 +152,7 @@ export function createPacer(options: PacerOptions): Pacer {
 
   const onVsync = (at: number) => {
     if (!vsync.active || destroyed) return;
-    vsync.at = at;
-    boost?.pace(at);
+    clock.see(at);
     vsync.frame = requestAnimationFrame(onVsync);
   };
   const stopVsync = () => {
@@ -118,7 +167,6 @@ export function createPacer(options: PacerOptions): Pacer {
     if (vsync.active) return;
     vsync.active = true;
     boost?.start();
-    boost?.pace(performance.now());
     vsync.frame = requestAnimationFrame(onVsync);
   };
   const holdVsync = () => {
@@ -146,8 +194,9 @@ export function createPacer(options: PacerOptions): Pacer {
     if (destroyed || !running) return;
     // On rAF, use the frame's own timestamp: callbacks can run a couple of ms late after other
     // work, and measured by the clock a late tick followed by an on-time one would look closer
-    // than 6.25 ms and skip a frame. The timestamps are a whole display frame apart.
-    const now = vsyncAt ?? performance.now();
+    // than 6.25 ms and skip a frame. The timestamps are a whole display frame apart, as are the
+    // frame times of the iOS grid.
+    const now = vsyncAt ?? (gesture ? clock.frameAt(performance.now()) : performance.now());
     options.sample(now);
     if (!immediate) {
       if (wanted && now - lastDrawAt < minFrameMs && now - lastStepAt < minFrameMs) {
@@ -160,7 +209,7 @@ export function createPacer(options: PacerOptions): Pacer {
         now - lastPollAt < minFrameMs &&
         now - activeAt <= loop.parkAfterMs
       ) {
-        lastStepAt = now;
+        lastStepAt = Math.max(lastStepAt, now);
         schedule();
         return;
       }
@@ -174,7 +223,7 @@ export function createPacer(options: PacerOptions): Pacer {
       (immediate || now - lastDrawAt >= minFrameMs) &&
       options.inFlight() < loop.framesInFlight
     ) {
-      lastStepAt = now;
+      lastStepAt = Math.max(lastStepAt, now);
       const previous = lastDrawAt;
       lastDrawAt = now;
       if (options.draw(now, dt)) {
@@ -192,7 +241,7 @@ export function createPacer(options: PacerOptions): Pacer {
       activeAt = now;
     } else if (!wants && !awake) {
       // Idle time must not count as motion when something starts again.
-      lastStepAt = now;
+      lastStepAt = Math.max(lastStepAt, now);
     }
     wanted = wants;
     if (!wants && !awake && now - activeAt > loop.parkAfterMs) park();
@@ -209,21 +258,17 @@ export function createPacer(options: PacerOptions): Pacer {
   };
 
   if (channel) {
-    // Round `at` up to the next sample slot on the grid anchored at the last vsync, 1 ms early.
-    const slot = (anchor: number, at: number) =>
-      anchor + Math.ceil((at - anchor + loop.leadMs) / sampleMs) * sampleMs - loop.leadMs;
     channel.port1.addEventListener("message", () => {
       messagePending = false;
       if (destroyed || !running) return;
       const now = performance.now();
-      const next = slot(vsync.at, target + sampleMs / 2);
+      const next = clock.sampleAfter(target + sampleMs / 2);
       clearPortTimer();
       // If rendering or a busy event queue ran past a sample, read input now.
       // Rounding up again here loses a whole slot, often the one due to draw.
       // Skip older slots after a stall instead of replaying them in a burst.
       if (next <= now) {
-        target =
-          vsync.at + Math.floor((now - vsync.at + loop.leadMs) / sampleMs) * sampleMs - loop.leadMs;
+        target = clock.sampleBefore(now);
         tick();
         return;
       }

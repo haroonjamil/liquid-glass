@@ -1,19 +1,39 @@
 import { useEffect, useRef, useState } from "react";
-import type { MouseEvent, PointerEvent as ReactPointerEvent } from "react";
-import { GROUPS, neighboursOf, REGISTRY } from "../demos/registry";
-import type { Entry } from "../demos/registry";
-import { ComponentIcon } from "../icons";
+import type { MouseEvent, PointerEvent as ReactPointerEvent, ReactNode } from "react";
+import { GROUPS, REGISTRY } from "../demos/registry";
+import { EXAMPLES } from "../examples/registry";
+import { ComponentIcon, ExampleIcon } from "../icons";
 import { hrefOf, SITE } from "../site";
 import type { View } from "../site";
 import { ThemeToggle } from "./ThemeToggle";
 
 interface ComponentDockProps {
-  readonly current: Entry;
+  readonly current: View;
   readonly onNavigate: (event: MouseEvent<HTMLAnchorElement>, view: View) => void;
   readonly className?: string;
 }
 
-const ORDERED = REGISTRY.map((entry) => entry.id);
+interface Stop {
+  readonly name: string;
+  readonly icon: ReactNode;
+  readonly view: View;
+}
+
+const EXAMPLE_STOPS: readonly Stop[] = EXAMPLES.map((example) => ({
+  name: example.name,
+  icon: <ExampleIcon id={example.id} size={16} />,
+  view: { kind: "examples", id: example.id },
+}));
+const COMPONENT_GROUPS = GROUPS.map((group) => ({
+  label: group.label,
+  stops: REGISTRY.filter((entry) => entry.group === group.id).map((entry): Stop => ({
+    name: entry.name,
+    icon: <ComponentIcon id={entry.icon} size={16} />,
+    view: { kind: "liquid-glass", id: entry.id },
+  })),
+}));
+const SHEET = [{ label: "Examples", stops: EXAMPLE_STOPS }, ...COMPONENT_GROUPS];
+const COMPONENT_STOPS = COMPONENT_GROUPS.flatMap((group) => group.stops);
 // Release past this distance, or faster than this speed, and the sheet closes.
 const DISMISS_PX = 96;
 const DISMISS_VELOCITY = 0.11; // px per ms
@@ -21,15 +41,23 @@ const DISMISS_VELOCITY = 0.11; // px per ms
 /**
  * The narrow-screen way around the library: a dock pinned to the bottom of the screen, in
  * thumb reach wherever the page is scrolled. Previous and next step through the list; the
- * name opens a sheet with every component, which a downward swipe dismisses.
+ * name opens a sheet with every example and component, which a downward swipe dismisses.
  */
 export function ComponentDock({ current, onNavigate, className }: ComponentDockProps) {
   const [open, setOpen] = useState(false);
   const sheetRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const drag = useRef<{ id: number; startY: number; startT: number; dy: number } | null>(null);
-  const { prev, next } = neighboursOf(current.id);
-  const position = ORDERED.indexOf(current.id) + 1;
+  // Previous and next stay within the list the page belongs to.
+  const list = current.kind === "examples" ? EXAMPLE_STOPS : COMPONENT_STOPS;
+  const here = hrefOf(current);
+  const index = Math.max(
+    0,
+    list.findIndex((stop) => hrefOf(stop.view) === here),
+  );
+  const stop = list[index]!;
+  const prev = list[index - 1];
+  const next = list[index + 1];
 
   useEffect(() => {
     if (!open) return;
@@ -54,9 +82,9 @@ export function ComponentDock({ current, onNavigate, className }: ComponentDockP
     if (returnFocus) triggerRef.current?.focus({ preventScroll: true });
   };
 
-  const go = (event: MouseEvent<HTMLAnchorElement>, entry: Entry) => {
+  const go = (event: MouseEvent<HTMLAnchorElement>, to: Stop) => {
     setOpen(false);
-    onNavigate(event, { kind: "liquid-glass", id: entry.id });
+    onNavigate(event, to.view);
   };
 
   // Swipe-to-dismiss on the sheet's grip: tracks the finger 1:1 downward, resists upward.
@@ -89,11 +117,11 @@ export function ComponentDock({ current, onNavigate, className }: ComponentDockP
 
   return (
     <>
-      <nav className={["dock", className].filter(Boolean).join(" ")} aria-label="Components">
+      <nav className={["dock", className].filter(Boolean).join(" ")} aria-label="Liquid Glass">
         {prev ? (
           <a
             className="dock-step"
-            href={hrefOf({ kind: "liquid-glass", id: prev.id })}
+            href={hrefOf(prev.view)}
             aria-label={`Previous: ${prev.name}`}
             onClick={(event) => go(event, prev)}
           >
@@ -110,18 +138,18 @@ export function ComponentDock({ current, onNavigate, className }: ComponentDockP
           aria-expanded={open}
           onClick={() => setOpen((value) => !value)}
         >
-          <ComponentIcon id={current.icon} size={16} />
-          <span className="dock-name" key={current.id}>
-            {current.name}
+          {stop.icon}
+          <span className="dock-name" key={here}>
+            {stop.name}
           </span>
           <span className="dock-count">
-            {position}/{ORDERED.length}
+            {index + 1}/{list.length}
           </span>
         </button>
         {next ? (
           <a
             className="dock-step"
-            href={hrefOf({ kind: "liquid-glass", id: next.id })}
+            href={hrefOf(next.view)}
             aria-label={`Next: ${next.name}`}
             onClick={(event) => go(event, next)}
           >
@@ -143,7 +171,7 @@ export function ComponentDock({ current, onNavigate, className }: ComponentDockP
         className="sheet"
         role="dialog"
         aria-modal="true"
-        aria-label="Components"
+        aria-label="Examples and components"
         data-open={open ? "" : undefined}
         inert={!open}
       >
@@ -168,25 +196,28 @@ export function ComponentDock({ current, onNavigate, className }: ComponentDockP
             {SITE.name}
           </a>
           <span className="sheet-end">
-            <span className="sheet-title">Components</span>
+            <span className="sheet-title">Liquid Glass</span>
             <ThemeToggle />
           </span>
         </div>
         <div className="sheet-body">
-          {GROUPS.map((group) => (
-            <div key={group.id} className="sheet-group">
+          {SHEET.map((group) => (
+            <div key={group.label} className="sheet-group">
               <h2>{group.label}</h2>
-              {REGISTRY.filter((entry) => entry.group === group.id).map((entry) => (
-                <a
-                  key={entry.id}
-                  href={hrefOf({ kind: "liquid-glass", id: entry.id })}
-                  aria-current={entry.id === current.id ? "page" : undefined}
-                  onClick={(event) => go(event, entry)}
-                >
-                  <ComponentIcon id={entry.icon} size={16} />
-                  <span>{entry.name}</span>
-                </a>
-              ))}
+              {group.stops.map((item) => {
+                const href = hrefOf(item.view);
+                return (
+                  <a
+                    key={href}
+                    href={href}
+                    aria-current={href === here ? "page" : undefined}
+                    onClick={(event) => go(event, item)}
+                  >
+                    {item.icon}
+                    <span>{item.name}</span>
+                  </a>
+                );
+              })}
             </div>
           ))}
         </div>

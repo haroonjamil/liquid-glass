@@ -47,8 +47,8 @@ import { supportsIOSPacing, isAppleTouchDevice } from "./ios/detect";
 import { createDragPad } from "./ios/drag-pad";
 import type { DragPad, DragPadHandlers } from "./ios/drag-pad";
 import { createGlide, inlineGlide } from "./ios/glide";
-import type { GlideStyle } from "./ios/glide";
-import { createPacer } from "./pacer";
+import type { GlidePlan, GlideStyle } from "./ios/glide";
+import { createPacer, loop } from "./pacer";
 import { rankSurfaces, transformOnlyChange } from "./stacking";
 import { freshClass, injectStyles, internalScroll } from "./styles";
 import {
@@ -56,6 +56,7 @@ import {
   clipsContent,
   computedRadii,
   createSurfaceCanvas,
+  deliveredBox,
   isSurfaceVisible,
   opacityProduct,
   placeCanvas,
@@ -231,16 +232,12 @@ export interface GlassScene {
   frameOf(element: HTMLElement): { readonly next: number; readonly shown: number };
   /**
    * Write motion styles from an `animate` callback. Styles are set inline immediately.
-   * On iOS, short Web Animations let WebKit interpolate between page paints. Layout
-   * reads during playback see the displayed pose. Keep geometry that drives shapes
-   * separately. Pass null to cancel playback without clearing the inline styles.
+   * With `plan`, the rest of the motion if nothing else happens, iOS plays it in the
+   * compositor at the display's rate instead of the page's. Layout reads during playback
+   * see the displayed pose. Keep geometry that drives shapes separately. Pass null to
+   * cancel playback without clearing the inline styles.
    */
-  glide(element: HTMLElement, style: GlideStyle | null): void;
-  /**
-   * How far behind the glass `glide` shows a value, ms; 0 where it only writes the style. Motion
-   * that can be computed ahead gives `glide` its value this far ahead, and lands with the glass.
-   */
-  readonly glideLead: number;
+  glide(element: HTMLElement, style: GlideStyle | null, plan?: GlidePlan): void;
   /**
    * Resolves once every visible surface's glass is on screen and settled: the engine has loaded,
    * the capture holds everything under glass, adaptive glass has heard what is behind it, nothing
@@ -371,6 +368,8 @@ interface SurfaceRecord {
     boxes: {
       /** The canvas's pixels when the frame for this box has arrived. */
       readonly pixels: { readonly width: number; readonly height: number };
+      /** That frame. */
+      readonly frame: number;
       left: number;
       top: number;
       readonly width: number;
@@ -383,6 +382,8 @@ interface SurfaceRecord {
   labelsShown: boolean;
   /** First frame with the requested label mode, for synchronizing the native labels. */
   labelsFrom: number;
+  /** Animation frames since the worker showed that one (see `LABELS_OVERLAP`). */
+  labelsPolls: number;
   rank: number;
   handle: GlassSurfaceHandle;
 }
@@ -453,6 +454,13 @@ const OWN_STYLE_ONLY = {};
 const OPACITY_DEFER_PX = 300;
 
 /**
+ * Animation frames a bar keeps its own labels on a phone after the worker says the glass shows
+ * them: its picture can take some 50 ms more to reach the screen, and without either the labels
+ * blink. The two lie exactly over each other.
+ */
+const LABELS_OVERLAP = 7;
+
+/**
  * Glass this close (CSS px) to other glass of the same material adapts with it as one group: a
  * bar and the buttons beside it take one tone and one dimming from what is behind all of them,
  * as controls in one place on a screen should. Alone, each would follow its own small patch of
@@ -478,6 +486,9 @@ interface MediaQueryLike {
  * (and backdrop-blur) the whole final rect on the frames before glass, at the busiest moment.
  */
 const OWN_PREVIEW = "[data-lg-menu-popup],[data-lg-popover],[data-lg-dialog-popup]";
+
+/** Frames from one new control of an opening panel to the next, on iOS. */
+const ENTER_EVERY = 3;
 
 /** Whether a surface shows the CSS fallback body while waiting for its first glass frame. */
 export const previewsFallback = (element: Element, body: boolean): boolean =>
@@ -752,6 +763,8 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
   const drawnWaiters: (() => void)[] = [];
   let drawnFrame = 0;
   let presentedFrame = 0;
+  /** The last frame that brought a control of an opening panel (see `ENTER_EVERY`). */
+  let enteredAt = -Infinity;
   const releaseDrawn = () => {
     drawnFrame = 0;
     if (!destroyed && !error) telemetry.mark("liquid-glass:drawn");
@@ -1019,6 +1032,9 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       if (record.enterFrom > 0 && presentedFrame >= record.enterFrom) {
         record.enterPolls += 1;
         if (!reveal(record) && record.enterPolls < 12) waiting = true;
+      } else if (overlapping(record)) {
+        record.labelsPolls += 1;
+        if (!reveal(record)) waiting = true;
       }
       const pending = record.pendingGeometry;
       if (!pending) continue;
@@ -1030,11 +1046,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       const index =
         pending.polls > patience
           ? boxes.length - 1
-          : boxes.findLastIndex(
-              (box) =>
-                Math.abs(canvas.width - box.pixels.width) <= 1 &&
-                Math.abs(canvas.height - box.pixels.height) <= 1,
-            );
+          : deliveredBox(canvas, boxes, presentedFrame, window.devicePixelRatio || 1);
       if (index >= 0) {
         writeBox(canvas, boxes[index]!);
         boxes.splice(0, index + 1);
@@ -1064,6 +1076,16 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     return true;
   };
 
+  /** Whether glass at rest shows its labels now, and the page's own ones stay a little longer. */
+  const overlapping = (record: SurfaceRecord): boolean =>
+    record.options.steady &&
+    record.options.labelsInGlass &&
+    !record.labelsShown &&
+    record.labelsFrom > 0 &&
+    presentedFrame >= record.labelsFrom &&
+    record.labelsPolls < LABELS_OVERLAP &&
+    touchQuery.matches;
+
   // A worker message can beat the placeholder commit by several display frames.
   // Never trade readable labels for an empty canvas in that interval.
   function reveal(record: SurfaceRecord): boolean {
@@ -1076,6 +1098,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       // Internal data-lg-* changes are deliberately ignored by the capture observer.
       if (record.options.labelsInGlass) capture?.invalidate(record.element);
     }
+    if (overlapping(record)) return false;
     if (
       record.labelsShown !== record.options.labelsInGlass &&
       record.labelsFrom > 0 &&
@@ -1092,7 +1115,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     telemetry.mark("liquid-glass:first-present");
     presentedFrame = presented;
     for (const record of surfaces.values()) {
-      if (!reveal(record) && record.enterPolls < 12 && !geometryPoll)
+      if (!reveal(record) && (record.enterPolls < 12 || overlapping(record)) && !geometryPoll)
         geometryPoll = requestAnimationFrame(pollGeometry);
     }
     // Canvases resized by this frame take their new box once it reaches them (see pollGeometry).
@@ -1192,6 +1215,21 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
           scene.requestFrame();
         })
       : null;
+  resizes?.observe(root);
+
+  // What the scene is in can move or scale it with nothing in the scene itself changing.
+  let widthOnScreen = root.getBoundingClientRect().width;
+  const ancestors = new MutationObserver(() => {
+    const { width } = root.getBoundingClientRect();
+    // Labels are drawn for the size they have on screen.
+    if (width !== widthOnScreen) capture?.invalidate();
+    widthOnScreen = width;
+    visibilityEpoch += 1;
+    measureAll = true;
+    scene.requestFrame();
+  });
+  for (let el = root.parentElement; el; el = el.parentElement)
+    ancestors.observe(el, { attributes: true });
 
   const abort = new AbortController();
   const passive = { passive: true, capture: true, signal: abort.signal } as const;
@@ -1794,17 +1832,24 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       // WebKit can keep displaying a child's last canvas while its parent
       // changes shape. Recompose once the reveal ends, or immediately if the
       // control changes. Keep its anchor available to the capture list.
-      const parent = record.surfaceParent?.element;
+      const parent = record.surfaceParent;
+      const held = gesture && !!parent && parent.element.hasAttribute("data-lg-revealing");
+      // Its first picture takes a few ms, and nobody sees a panel's controls yet as it starts to
+      // open. Drawn together or on every frame they would hold up the panel itself.
+      if (held && record.enterFrom === 0) {
+        const since = sequence + 1 - Math.max(enteredAt, parent.enterFrom);
+        if (parent.enterFrom === 0 || since < ENTER_EVERY) continue;
+        enteredAt = sequence + 1;
+      }
       if (
-        gesture &&
-        parent &&
-        (parent.hasAttribute("data-lg-revealing") ||
-          (panelBoxes.has(parent) && parent.hasAttribute("data-lg-popover"))) &&
+        held &&
         record.placed &&
         !record.pendingGeometry &&
         record.sentShapes === record.shapes &&
         !record.culled &&
-        record.enterFrom === -1
+        // Once sent it is on its way. Now and then WebKit loses a canvas's first picture, though:
+        // if it is not there soon after the worker showed it, it is drawn again.
+        (record.enterFrom === -1 || (record.enterFrom > 0 && record.enterPolls < 2))
       ) {
         offscreen.push({ id: record.id, screen: record.screen, size: record.size });
         continue;
@@ -1889,8 +1934,10 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       const labelsInGlass =
         record.options.labelsInGlass &&
         (!record.options.steady || record.labelsFrom > 0 || capture.settled(record.id));
-      if (labelsInGlass !== record.labelsShown && !record.labelsFrom)
+      if (labelsInGlass !== record.labelsShown && !record.labelsFrom) {
         record.labelsFrom = sequence + 1;
+        record.labelsPolls = 0;
+      }
       if (Number.isNaN(record.opacity)) record.opacity = opacityProduct(record.element, opacities);
       record.placedBleed = record.bleed;
       const update: Mutable<SurfaceUpdate> = {
@@ -1946,6 +1993,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
             if (pending.boxes.length >= 12) pending.boxes.shift();
             pending.boxes.push({
               ...geometry,
+              frame: sequence,
               pixels: {
                 width: Math.min(8192, Math.max(1, Math.ceil(geometry.width * dpr))),
                 height: Math.min(8192, Math.max(1, Math.ceil(geometry.height * dpr))),
@@ -1966,6 +2014,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     client.frame({
       sequence,
       time: now,
+      ...(gesture && { due: performance.timeOrigin + now + loop.showAfterMs }),
       viewport,
       scroll,
       surfaces: frames,
@@ -2241,6 +2290,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       enterPolls: 0,
       labelsShown: false,
       labelsFrom: 0,
+      labelsPolls: 0,
       rank: 0,
       handle,
     };
@@ -2327,16 +2377,13 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       const waiting = surfaces.get(element)?.pendingGeometry;
       return { next: sequence + 1, shown: waiting ? -1 : presentedFrame };
     },
-    glide(element, style) {
+    glide(element, style, plan) {
       if (motionQuery.matches && glide !== inlineGlide) {
         glide.set(element, null, 0);
         inlineGlide.set(element, style, 0);
         return;
       }
-      glide.set(element, style, Number.isNaN(motionAt) ? performance.now() : motionAt);
-    },
-    get glideLead() {
-      return motionQuery.matches ? 0 : glide.lead;
+      glide.set(element, style, Number.isNaN(motionAt) ? performance.now() : motionAt, plan);
     },
     drawn() {
       if (destroyed || error) return Promise.resolve();
@@ -2393,6 +2440,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       unsubscribeBackdrop?.();
       client?.dispose();
       mutations.disconnect();
+      ancestors.disconnect();
       resizes?.disconnect();
       activity.destroy();
       abort.abort();
