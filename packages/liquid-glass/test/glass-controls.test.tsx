@@ -24,7 +24,7 @@ import {
   GlassSelectOption,
 } from "../src/react";
 
-import { GlassSwitch } from "../src/react";
+import { GlassSlider, GlassSwitch } from "../src/react";
 import * as engine from "../src/react/engine";
 import { morphScale } from "../src/react/group";
 import { SceneContext } from "../src/react/hooks";
@@ -409,4 +409,22 @@ test("a controlled compact bar requests expansion without changing selection", (
   expect(requested).toEqual([false]);
   expect(changes).toEqual([]);
   expect(document.querySelectorAll("[role=tab]")).toHaveLength(1);
+});
+
+test("slider progress custom properties live on fill and thumb, leaving the slider root unmutated", () => {
+  const slider = (value: number) => <GlassSlider value={value} min={0} max={100} />;
+  render(slider(25));
+  const host = get("[data-lg-slider]");
+  const fill = get("[data-lg-slider-fill]");
+  const thumb = get("[data-lg-slider-thumb]");
+  expect(host.style.getPropertyValue("--lg-slider-fraction")).toBe("");
+  expect(fill.style.getPropertyValue("--lg-slider-fraction")).toBe("0.25");
+  expect(thumb.style.getPropertyValue("--lg-slider-fraction")).toBe("0.25");
+  expect(fill.style.getPropertyValue("--_lg-progress")).toBe(
+    "var(--_lg-position,var(--lg-slider-fraction))",
+  );
+  act(() => root.render(slider(75)));
+  expect(host.getAttribute("style")).toBeNull();
+  expect(fill.style.getPropertyValue("--lg-slider-fraction")).toBe("0.75");
+  expect(thumb.style.getPropertyValue("--lg-slider-fraction")).toBe("0.75");
 });

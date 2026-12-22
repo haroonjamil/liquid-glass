@@ -59,11 +59,11 @@ export interface GlassSliderProps extends Omit<
   specular?: boolean;
 }
 
-/**
- * A horizontal slider whose thumb follows the finger and lifts into a glass lens while held.
- * The thumb is the focusable `role="slider"`: arrows step, Page Up/Down step by a tenth of the
- * range, Home and End go to the ends.
- */
+type SliderStyle = CSSProperties & {
+  "--_lg-progress"?: string;
+  "--lg-slider-fraction"?: number;
+  "--lg-slider-fill"?: string;
+};
 export function GlassSlider({
   value: valueProp,
   defaultValue,
@@ -224,16 +224,27 @@ export function GlassSlider({
           moving: frame.moving,
         };
       }
-      if (root && applied.current.position !== position) {
+      if (applied.current.position !== position) {
         applied.current.position = position;
-        if (position === null) root.style.removeProperty("--_lg-position");
-        else root.style.setProperty("--_lg-position", String(position));
+        if (position === null) {
+          fill.current?.style.removeProperty("--_lg-position");
+          thumb?.style.removeProperty("--_lg-position");
+        } else {
+          const next = String(position);
+          fill.current?.style.setProperty("--_lg-position", next);
+          thumb?.style.setProperty("--_lg-position", next);
+        }
       }
-      if (root && applied.current.pull !== frame.pull) {
+      if (applied.current.pull !== frame.pull) {
         applied.current.pull = frame.pull;
-        root.style.setProperty("--_lg-pull", `${frame.pull}px`);
+        const pullPx = `${frame.pull}px`;
+        track.current?.style.setProperty("--_lg-pull", pullPx);
+        thumb?.style.setProperty("--_lg-pull", pullPx);
         const strain = Math.abs(frame.pull) / engine.slider.pullLimit;
-        root.style.setProperty("--_lg-thickness", String(1 - strain * engine.slider.trackSqueeze));
+        track.current?.style.setProperty(
+          "--_lg-thickness",
+          String(1 - strain * engine.slider.trackSqueeze),
+        );
       }
       const opacity = 1 - frame.progress;
       if (face.current && opacity !== applied.current.face) {
@@ -391,17 +402,24 @@ export function GlassSlider({
     onValueCommit?.(snapped);
   };
 
+  const progressStyle: SliderStyle | undefined = fixed
+    ? undefined
+    : {
+        "--_lg-progress": "var(--_lg-position,var(--lg-slider-fraction))",
+        "--lg-slider-fraction": fraction,
+      };
+  const rootStyle: SliderStyle | undefined = tint
+    ? {
+        ...style,
+        "--lg-slider-fill": tint,
+      }
+    : style;
+
   return (
     <div
       {...props}
       ref={rootRef}
-      style={
-        {
-          ...style,
-          "--lg-slider-fraction": fixed ? undefined : fraction,
-          ...(tint ? { "--lg-slider-fill": tint } : {}),
-        } as CSSProperties
-      }
+      style={rootStyle}
       data-lg-slider=""
       data-disabled={disabled || undefined}
       onPointerDown={(event) => {
@@ -434,7 +452,7 @@ export function GlassSlider({
       }}
     >
       <div ref={track} data-lg-slider-track="">
-        <div ref={fill} data-lg-slider-fill="" />
+        <div ref={fill} data-lg-slider-fill="" style={progressStyle} />
       </div>
       {ticks && step > 0 && (max - min) / step <= 40 && (
         <div data-lg-slider-ticks="" aria-hidden="true">
@@ -447,6 +465,7 @@ export function GlassSlider({
         {fixed && <div ref={thumbRef} data-lg-thumb-stage="" aria-hidden="true" />}
         <div
           ref={fixed ? setKnob : thumbRef}
+          style={progressStyle}
           data-lg-ignore={fixed ? "" : undefined}
           role="slider"
           tabIndex={disabled ? -1 : 0}
