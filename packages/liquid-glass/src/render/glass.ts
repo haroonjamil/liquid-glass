@@ -13,7 +13,7 @@ import {
   type Target,
   uniforms,
 } from "./gl";
-import { type Box, fromRect, union, EMPTY } from "./rect";
+import { type Box, expand, fromRect, union, EMPTY } from "./rect";
 import cornerSource from "./shaders/corners.glsl?raw";
 import fullscreenVertex from "./shaders/fullscreen.vert.glsl?raw";
 import glassFragment from "./shaders/glass.frag.glsl?raw";
@@ -181,7 +181,16 @@ export function readBounds(set: ShapeSet): Box {
       fromRect(r.x - margin, r.y - margin, r.width + 2 * margin, r.height + 2 * margin),
     );
   }
-  return box;
+  // At a point d outside every box the first distance is at least d. If the
+  // group so far reaches e past its boxes, smooth-min(d - e, d, k) gives the
+  // worst new distance. The outer refraction starts at that merged contour,
+  // so its read needs this extra room even when frost has no speculative margin.
+  let extra = 0;
+  for (let i = 1; i < set.bodyEnd; i += 1) {
+    const k = set.merge[i] ?? 0;
+    if (k > extra) extra += (k - extra) ** 2 / (4 * k);
+  }
+  return extra > 0 ? expand(box, extra) : box;
 }
 
 /**

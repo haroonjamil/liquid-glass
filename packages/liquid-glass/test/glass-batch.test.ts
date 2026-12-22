@@ -102,6 +102,16 @@ test("backdrop bounds include outer refraction and switch displacement during re
   expect(readBounds(draw([thumb], {}).set)).toEqual([-margin, -margin, 40 + margin, 40 + margin]);
 });
 
+test("the outer refraction starts at the merged contour, including successive merges", () => {
+  const body = { ...shape(0), merge: 64 };
+  const bounds = (...shapes: Shape[]) => readBounds(draw(shapes, {}).set);
+  // Two equal distances move the zero contour out by k/4. The next merge
+  // with the same shape adds (64 - 16)^2 / (4 * 64) = 9 more pixels.
+  expect(bounds(body, body)).toEqual([-36, -36, 76, 76]);
+  expect(bounds(body, body, body)).toEqual([-45, -45, 85, 85]);
+  expect(bounds(body, { ...body, merge: 0 })).toEqual([-20, -20, 60, 60]);
+});
+
 test("a batch of glass sets shared state once and uploads only the shapes drawn", () => {
   const recording = recordingGl();
   const glass = new GlassPass(recording.gl);
