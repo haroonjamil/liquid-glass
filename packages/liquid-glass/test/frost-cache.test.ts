@@ -46,9 +46,28 @@ test("glass moving inside what was frosted blurs nothing, and moving out blurs o
   cache.ensure("page", page, 8, 1.4, [[100, 100, 200, 150]], VIEW);
   cache.ensure("page", page, 8, 1.4, [[150, 100, 250, 150]], VIEW);
   expect(passes()).toHaveLength(0);
-  // A new backdrop blurs everything it needs again.
-  cache.ensure("page", source("b"), 8, 1.4, [[100, 100, 200, 150]], VIEW);
-  expect(passes().at(-1)).toEqual([11, 11, 72, 56]);
+});
+
+test("changing backdrops keep bilinear neighbours and resume prefetching once still", () => {
+  const { cache, source, passes } = setup();
+  const blur = (signature: string, x: number) => {
+    cache.ensure("page", source(signature), 8, 1.4, [[x, 100, x + 100, 150]], VIEW);
+    return passes();
+  };
+  blur("a", 100);
+  for (const signature of ["b", "c"]) {
+    // The read covers columns 31..62 and rows 31..46. One more on each side for
+    // bilinear interpolation, then seven taps on each axis for the Gaussian.
+    expect(blur(signature, 100)).toEqual([
+      [23, 23, 48, 32],
+      [30, 23, 34, 32],
+      [30, 30, 34, 18],
+    ]);
+  }
+  expect(blur("c", 100)).toHaveLength(0);
+  // Column 63 was the apron. Moving into it must also prepare column 64.
+  expect(blur("c", 103).length).toBeGreaterThan(0);
+  expect(blur("c", 130)).toHaveLength(0);
 });
 
 test("glass far apart shares one frost texture, blurred only around each", () => {

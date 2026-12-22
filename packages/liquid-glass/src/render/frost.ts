@@ -172,6 +172,7 @@ export class FrostCache {
       this.free(id, entry);
       entry = undefined;
     }
+    const changed = entry !== undefined && entry.signature !== source.signature;
     if (!entry) {
       const blurred = createTarget(gl, width, height);
       const scaled = sigma / cell;
@@ -197,13 +198,25 @@ export class FrostCache {
       this.entries.set(id, entry);
     }
     entry.usedAt = this.frame;
-    if (entry.signature !== source.signature) entry.valid = [];
+    if (changed) entry.valid = [];
     entry.signature = source.signature;
     for (const box of need) {
       if (isEmpty(box)) continue;
       const cells = toCells(box, cell, entry);
-      if (isEmpty(cells) || uncovered(entry.valid, cells).length === 0) continue;
-      this.fill(entry, source, box, viewport);
+      if (isEmpty(cells)) continue;
+      // Bilinear sampling can reach either neighbour of an edge cell. Keep that apron
+      // even when a later frame moves within the cells computed on a scrolling frame.
+      const read = intersect(expand(cells, 1), [0, 0, width, height]);
+      if (!uncovered(entry.valid, read).length) continue;
+      // A new signature discards all speculative work. Resume prefetching on a miss
+      // against a still backdrop, when nearby cells can actually be reused.
+      const wanted = changed ? read : toCells(expand(box, MARGIN), cell, entry);
+      this.fill(
+        entry,
+        source,
+        intersect(wanted, safeCells(entry, source, box, viewport)),
+        viewport,
+      );
     }
     return entry.frost;
   }
@@ -233,15 +246,9 @@ export class FrostCache {
   private fill(
     entry: Entry,
     source: FrostSource,
-    need: Box,
+    wanted: Box,
     viewport: { width: number; height: number },
   ): void {
-    const region = intersect(expand(need, MARGIN), [0, 0, viewport.width, viewport.height]);
-    if (isEmpty(region)) return;
-    const wanted = intersect(
-      toCells(region, entry.cell, entry),
-      safeCells(entry, source, need, viewport),
-    );
     if (isEmpty(wanted)) return;
     let pieces = uncovered(entry.valid, wanted);
     if (!pieces.length) return;
