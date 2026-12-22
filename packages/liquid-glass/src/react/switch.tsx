@@ -9,7 +9,7 @@ import type {
 import type { Appearance, MaterialKind } from "../protocol";
 import type { SwitchMachine } from "../motion/switch";
 import { forecast, lookAhead } from "../scene/ios/forecast";
-import { placeThumb, thumbTransform, useThumbStage } from "./thumb-stage";
+import { placeThumb, thumbRoom, thumbTransform, useThumbStage } from "./thumb-stage";
 import {
   capturePointer,
   chain,
@@ -103,7 +103,7 @@ export function GlassSwitch({
     specular,
     body: false,
     lensHeight: Math.ceil(thumbSize.height * 1.7),
-    overhang: Math.ceil(thumbSize.width * 0.62 + (fixed ? 12 : 0)),
+    ...thumbRoom(thumbSize, fixed ? 12 : 0),
     labelsInGlass: undefined,
     bleed: undefined,
     floating: undefined,

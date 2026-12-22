@@ -1,7 +1,8 @@
 import { expect, test } from "vite-plus/test";
 import type { Radii, Shape } from "../src/protocol";
 import type { GlassSurfaceHandle } from "../src/scene/scene";
-import { createThumbMachine } from "../src/motion/thumb";
+import { thumbRoom } from "../src/react/thumb-stage";
+import { thumbLensRect, createThumbMachine } from "../src/motion/thumb";
 import { sameShapes, shape } from "../src/motion/shape";
 import { createSurfaceMotion, sameSurfaceOptions } from "../src/react/hooks";
 import type { MotionStep } from "../src/react/hooks";
@@ -228,6 +229,7 @@ test("a surface's first update is skipped only when its options are unchanged", 
   expect(sameSurfaceOptions(options, { ...options, radius: [4, 4, 8, 8] })).toBe(true);
   expect(sameSurfaceOptions(options, { ...options, radius: [4, 4, 8, 9] })).toBe(false);
   expect(sameSurfaceOptions(options, { ...options, overhang: 7 })).toBe(false);
+  expect(sameSurfaceOptions(options, { ...options, overhangY: 7 })).toBe(false);
   expect(sameSurfaceOptions(options, { ...options, material: "regular" })).toBe(false);
   expect(sameSurfaceOptions(options, { ...options, specular: true })).toBe(false);
   expect(sameSurfaceOptions(options, { ...options, shadowLift: 1 })).toBe(false);
@@ -247,4 +249,30 @@ test("a scene's first configure is skipped only when its options are unchanged",
   expect(sameSceneOptions(options, { ...options, appearance: "dark" })).toBe(false);
   expect(sameSceneOptions(options, { ...options, backdrop: "#000" })).toBe(false);
   expect(sameSceneOptions(options, { ...options, specular: true })).toBe(false);
+});
+
+test("thumbs need room for pull along the track alone, even on an interrupted lift", () => {
+  for (const kind of ["slider", "switch"] as const) {
+    for (const hz of [30, 60, 120]) {
+      for (const size of [
+        { width: 37, height: 24 },
+        { width: 60, height: 44 },
+        { width: 120, height: 65 },
+      ]) {
+        const { overhang, overhangY } = thumbRoom(size, kind === "slider" ? 14 : 12);
+        expect(overhangY).toBeLessThan(overhang);
+        const thumb = createThumbMachine({ kind });
+        let past = 0;
+        for (let i = 0; i < hz * 4; i++) {
+          const now = (i * 1000) / hz;
+          if (i % 19 === 0) thumb.press(now);
+          if (i % 19 === 8) thumb.release(now);
+          const raised = thumb.advance(1 / hz, now, i % 9 < 5 ? 500 : -500, size);
+          const rect = thumbLensRect(size, raised, false, kind);
+          past = Math.max(past, -rect.y, rect.y + rect.height - size.height);
+        }
+        expect(past).toBeLessThanOrEqual(overhangY);
+      }
+    }
+  }
 });

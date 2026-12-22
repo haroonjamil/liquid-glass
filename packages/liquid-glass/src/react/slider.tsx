@@ -5,7 +5,7 @@ import type { Appearance, MaterialKind } from "../protocol";
 import { snapValue, valueAt, valueFraction } from "../motion/range";
 import type { SliderRange } from "../motion/range";
 import { forecast, lookAhead } from "../scene/ios/forecast";
-import { placeThumb, sliderFill, thumbTransform, useThumbStage } from "./thumb-stage";
+import { placeThumb, sliderFill, thumbRoom, thumbTransform, useThumbStage } from "./thumb-stage";
 import {
   capturePointer,
   fitFace,
@@ -137,7 +137,7 @@ export function GlassSlider({
     specular,
     body: false,
     lensHeight: Math.ceil(thumbSize.height * 1.7),
-    overhang: Math.ceil(thumbSize.width * 0.62 + (fixed ? 14 : 0)),
+    ...thumbRoom(thumbSize, fixed ? 14 : 0),
     labelsInGlass: undefined,
     bleed: undefined,
     floating: undefined,

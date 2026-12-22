@@ -123,6 +123,7 @@ export function GlassToolbar({
     labelsInGlass: undefined,
     bleed: undefined,
     overhang: undefined,
+    overhangY: undefined,
     lensHeight: undefined,
   });
   const mergedRef = useMergedRef<HTMLDivElement>(surfaceRef, ref);

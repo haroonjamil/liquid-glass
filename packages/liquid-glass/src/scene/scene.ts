@@ -126,6 +126,8 @@ export interface SurfaceOptions {
   readonly bleed?: number;
   /** How far shapes may reach outside the element (press growth, a lifted lens), px. */
   readonly overhang?: number;
+  /** Room above and below instead of the all-around `overhang`, px. */
+  readonly overhangY?: number;
   /** The height of the tallest lifted lens the surface shows, so its shadow ring fits. */
   readonly lensHeight?: number;
   /** Glass floating above content (menus, popovers, dialogs): panel look and deeper shadow. */
@@ -275,6 +277,7 @@ interface SurfaceRecord {
     labelsInGlass: boolean;
     bleed: number | null;
     overhang: number;
+    overhangY: number | undefined;
     lensHeight: number;
     floating: boolean;
     appearance: Appearance | null;
@@ -342,6 +345,7 @@ interface SurfaceRecord {
   };
   /** How far the surface draws past its border box: shadow, overhanging shapes. */
   reach: number;
+  reachY: number;
   /** The reach per side, trimmed where it would make the page scroll further. */
   bleed: Bleed;
   /** The bleed the canvas was last placed with: its box may reach the viewport with it. */
@@ -1374,11 +1378,12 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
     // it (read after the flush, if it turns out it does).
     const s = record.screen;
     const far = OPACITY_DEFER_PX + record.reach;
+    const farY = OPACITY_DEFER_PX + record.reachY;
     record.opacity =
       s.x + s.width < -far ||
-      s.y + s.height < -far ||
+      s.y + s.height < -farY ||
       s.x > lastViewportWidth + far ||
-      s.y > lastViewportHeight + far
+      s.y > lastViewportHeight + farY
         ? NaN
         : restingBox
           ? 1
@@ -1525,8 +1530,10 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       const deepest = adapts
         ? adaptMaterial(roomy, { luma: 0, contrast: 1, bright: 0, detail: 1 }, tone)
         : roomy;
-      record.reach =
-        record.options.bleed ?? materialReach(deepest, lensHeight) + Math.ceil(overhang);
+      const shadow = materialReach(deepest, lensHeight);
+      record.reach = record.options.bleed ?? shadow + Math.ceil(overhang);
+      record.reachY =
+        record.options.bleed ?? shadow + Math.ceil(record.options.overhangY ?? overhang);
     }
     return record.material;
   };
@@ -1877,21 +1884,21 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
           };
         surfaceMaterial = specular.material;
       }
-      const reach = record.reach;
+      const { reach, reachY } = record;
       const scaleX = record.size.width > 0 ? record.screen.width / record.size.width : 1;
       const scaleY = record.size.height > 0 ? record.screen.height / record.size.height : 1;
       let right = reach;
-      let bottom = reach;
+      let bottom = reachY;
       if (record.style?.position !== "fixed") {
         const room = (page.clientWidth - (record.screen.x + record.screen.width)) / (scaleX || 1);
         if (trimRight) right = Math.min(reach, Math.max(0, Math.floor(room)));
         reached = Math.max(reached, (reach - Math.max(0, room)) * scaleX);
         const below =
           (page.clientHeight - (record.screen.y + record.screen.height)) / (scaleY || 1);
-        if (trimBottom) bottom = Math.min(reach, Math.max(0, Math.floor(below)));
-        reachedBottom = Math.max(reachedBottom, (reach - Math.max(0, below)) * scaleY);
+        if (trimBottom) bottom = Math.min(reachY, Math.max(0, Math.floor(below)));
+        reachedBottom = Math.max(reachedBottom, (reachY - Math.max(0, below)) * scaleY);
       }
-      let bleed: Bleed = [reach, right, bottom, reach];
+      let bleed: Bleed = [reachY, right, bottom, reach];
       if (record.room) {
         // Offsets are whole px, so a canvas kept through a fold and back can be a pixel off.
         if (record.room.every((side, i) => side >= bleed[i]! - 1)) bleed = record.room;
@@ -2132,6 +2139,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
         if ("tint" in next) o.tint = next.tint ?? null;
         if ("bleed" in next) o.bleed = next.bleed ?? null;
         if ("overhang" in next) o.overhang = next.overhang ?? 0;
+        if ("overhangY" in next) o.overhangY = next.overhangY;
         if ("lensHeight" in next) {
           o.lensHeight = next.lensHeight ?? 0;
           motionDirty = true;
@@ -2219,6 +2227,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
         labelsInGlass: surfaceOptions.labelsInGlass ?? false,
         bleed: surfaceOptions.bleed ?? null,
         overhang: surfaceOptions.overhang ?? 0,
+        overhangY: surfaceOptions.overhangY,
         lensHeight: surfaceOptions.lensHeight ?? 0,
         floating: surfaceOptions.floating ?? false,
         appearance: surfaceOptions.appearance ?? null,
@@ -2276,6 +2285,7 @@ export function createGlassScene(options: GlassSceneOptions = {}): GlassScene {
       },
       tintCache: { raw: null, dynamic: false, rgba: null, tone: null, frame: -1 },
       reach: 0,
+      reachY: 0,
       bleed: [0, 0, 0, 0],
       placedBleed: [0, 0, 0, 0],
       room: null,

@@ -55,6 +55,19 @@ export function pressScale(width: number, height = 0): number {
   return flexSize(width, height).scale;
 }
 
+/** Farthest vertical edge of a centred shape carried by a pressing platter, from its centre. */
+export function pressedHalfHeight(width: number, height: number, half: number, travel: number) {
+  const { scale, threshold } = flexSize(width, height);
+  const pull = (length: number) =>
+    Math.min(config.pullLimit / Math.max(1, length), travel / threshold);
+  const dy = pull(height);
+  // A tracking step overshoots by 8.1% (damping .625). Leave 25% for a full
+  // reversal and recoil. Strain can also rebound from a horizontal pull.
+  const sy = 1 + 1.25 * (scale - 1 + dy) + 0.25 * pull(width);
+  // The press scales the translation as well as the shape.
+  return (half + 1.25 * dy * height) * sy;
+}
+
 export function createPressMachine(options: PressOptions = {}): PressMachine {
   let width = 0,
     height = 0;

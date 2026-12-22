@@ -119,12 +119,18 @@ export function GlassGroup({
   const extent = useRef(0);
   const reach = () => {
     let overhang = 0;
+    let overhangY = 0;
     let lensHeight = 0;
     for (const member of members.current.values()) {
       overhang = Math.max(overhang, member.options.overhang ?? 0);
+      overhangY = Math.max(overhangY, member.options.overhangY ?? member.options.overhang ?? 0);
       lensHeight = Math.max(lensHeight, member.options.lensHeight ?? 0);
     }
-    return { overhang: Math.max(overhang + 2, extent.current), lensHeight };
+    return {
+      overhang: Math.max(overhang + 2, extent.current),
+      overhangY: Math.max(overhangY + 2, extent.current),
+      lensHeight,
+    };
   };
   /**
    * The look: the group's own, else the first member's that sets one, so a group made by a

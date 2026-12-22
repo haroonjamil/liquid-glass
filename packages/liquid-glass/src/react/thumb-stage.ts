@@ -6,6 +6,13 @@ import { useIsomorphicLayoutEffect } from "./hooks";
 
 type Size = { width: number; height: number };
 
+/** Only the long axis follows a pull. Across it even a 1.5x lift spring
+ * (1 + .6 * 1.5) stretched by Flex (1.4) fits inside three thumb heights. */
+export function thumbRoom(size: Size, pull: number) {
+  const overhang = Math.ceil(size.width * 0.62 + pull);
+  return { overhang, overhangY: Math.min(overhang, Math.ceil(size.height)) };
+}
+
 // On iOS the surface spans the travel. Measure the separate, untransformed knob
 // only on resize. Its DOM box still owns focus and pointer hit testing.
 export function useThumbStage(scene: GlassScene | null, initial: Size) {

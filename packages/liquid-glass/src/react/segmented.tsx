@@ -127,6 +127,8 @@ export function GlassSegmented({
   });
   const [lensHeight, setLensHeight] = useState(0);
   const [overhang, setOverhang] = useState(0);
+  const [overhangY, setOverhangY] = useState(0);
+  const [fullRoom, setFullRoom] = useState(false);
   // A regular tab bar has a panel's shadow, but follows nearby controls as the page scrolls.
   const floatingControl = floating && (material ?? scene?.material) === "regular";
   const {
@@ -142,6 +144,7 @@ export function GlassSegmented({
     bleed,
     lensHeight,
     overhang,
+    overhangY: fullRoom ? undefined : overhangY,
     body: true,
     floating: floating && !floatingControl,
     shadowLift: floatingControl ? 1 : 0,
@@ -167,11 +170,26 @@ export function GlassSegmented({
   const wake = useSurfaceMotion(
     surface,
     "lens",
-    (now, dt) => {
+    (now, dt, handle) => {
       const machine = machineRef.current;
       const layout = layoutRef.current?.layout;
       if (!machine || !layout || !engine) return { shapes: [], moving: false };
       const frame = machine.advance(dt, now);
+      // A folded bar can pull further than its expanded platter. A moving
+      // ancestor or a pointer added during the drag can also take a gesture
+      // past one screen. Restore the full margin once, before posting the
+      // first such frame, and keep it through recoil and subsequent presses.
+      if (
+        !fullRoom &&
+        overhangY > 0 &&
+        overhangY < overhang &&
+        [frame.bar, frame.lens].some(
+          (r) => r.y < -overhangY || r.y + r.height > layout.bar.height + overhangY,
+        )
+      ) {
+        handle.update({ overhangY: undefined });
+        setFullRoom(true);
+      }
       const shapes = engine.lensShapes(frame, {
         bar: radius,
         segment: segmentRadius ?? null,
@@ -240,9 +258,31 @@ export function GlassSegmented({
       else if (valueRef.current !== null && index !== machineRef.current.selected)
         machineRef.current.select(index, !fold?.current);
     }
-    const room = engine.lensRoom(layout, floating ? "tabBar" : "segmented");
+    // A captured mouse can leave the screen. Only bound travel on touch-only
+    // screens, in the same local px as pointIn, even in a scaled ancestor.
+    let travel = Infinity;
+    if (
+      floating &&
+      window.matchMedia?.("(pointer: coarse)").matches &&
+      !window.matchMedia("(any-pointer: fine)").matches
+    ) {
+      const rect = bar.getBoundingClientRect();
+      travel =
+        Math.max(
+          (Math.max(window.screen.width, window.innerWidth) * layout.bar.width) / rect.width,
+          (Math.max(window.screen.height, window.innerHeight) * layout.bar.height) / rect.height,
+        ) || Infinity;
+    }
+    const room = engine.lensRoom(layout, floating ? "tabBar" : "segmented", travel);
     setLensHeight(room.lensHeight);
     setOverhang(room.overhang);
+    // Folding changes the platter's press preset. Keep the expanded canvas
+    // through the fold and back, just as the scene keeps its width.
+    setOverhangY((previous) =>
+      previous && fold && bar.hasAttribute("data-minimized")
+        ? previous
+        : Math.min(room.overhang, room.overhangY),
+    );
     wake();
     return machineRef.current;
   }, [bar, measure, wake, engine, floating, fold, tabBar]);

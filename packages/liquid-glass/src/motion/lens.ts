@@ -9,7 +9,7 @@ import { lens as config, lensHover } from "./constants";
 import { rubberBand } from "../core/rubber-band";
 import { createDeform } from "./deform";
 import { createLensLift } from "./lift";
-import { createPressMachine } from "./press";
+import { createPressMachine, pressedHalfHeight } from "./press";
 import { tabAt } from "./selection";
 import { shape } from "./shape";
 
@@ -429,17 +429,27 @@ function pillRadii(bar: Rect, pill: Rect, barRadii: Radii, segment: RadiusSpec |
 export function lensRoom(
   layout: LensLayout,
   profile: LensProfile,
-): { lensHeight: number; overhang: number } {
+  travel = Infinity,
+): { lensHeight: number; overhang: number; overhangY: number } {
   const pill = Math.max(0, ...layout.segments.map((s) => s.height));
   const bar = layout.bar;
   const floating = profile === "tabBar";
 
   const lensHeight = pill + 16;
+  // faceAt interpolates both edges between segments. The large lift is critical
+  // (+16), and Flex targets at most 1.15 + (1.15 - .75) / 3. Allow 1.4
+  // through its spring, including a reversal from the opposite soft limit.
+  const centre = bar.y + bar.height / 2;
+  let half = bar.height / 2;
+  for (const s of layout.segments)
+    half = Math.max(half, Math.abs(s.y + s.height / 2 - centre) + (s.height + 16) * 0.7);
+  if (floating) half = pressedHalfHeight(bar.width, bar.height, half, travel);
   const widest = Math.max(0, ...layout.segments.map((s) => s.width)) + (floating ? 16 : 24);
   // Allow for the Flex translation and scaling as well as end overscroll.
   const overhang = Math.max((lensHeight * 1.4 - bar.height) / 2, widest * 0.26 + 12);
   return {
     lensHeight: Math.ceil(lensHeight),
+    overhangY: Math.ceil(half - bar.height / 2),
     overhang: Math.ceil(overhang + (floating ? 66 : 12)),
   };
 }

@@ -182,3 +182,75 @@ test("a moving highlight reaches toward the next tool without passing it", () =>
   expect(mid.x + mid.width).toBeLessThan(100);
   expect(machine.advance(1).rect).toEqual({ ...box, x: 72 });
 });
+
+test("the lens reserves height for vertical motion independently of horizontal travel", () => {
+  const room = lensRoom(layout, "tabBar", 900);
+  expect(room.overhangY).toBeLessThan(room.overhang / 2);
+  expect(lensRoom(layout, "tabBar").overhangY).toBeGreaterThan(room.overhangY);
+  expect(lensRoom(layout, "segmented").overhangY).toBeLessThan(room.overhangY);
+});
+
+for (const hz of [30, 60, 120]) {
+  test(`lens room contains the vertical extremes through pulls and reversals at ${hz} Hz`, () => {
+    for (const profile of ["segmented", "tabBar"] as const) {
+      for (const [width, height, count] of [
+        [40, 32, 1],
+        [62, 62, 1],
+        [110, 40, 2],
+        [120, 44, 2],
+        [191, 62, 2],
+        [213, 48, 3],
+        [320, 32, 4],
+        [430, 80, 5],
+        [800, 160, 3],
+      ] as const) {
+        const bar = { x: 0, y: 0, width, height };
+        const segments = Array.from({ length: count }, (_, i) => ({
+          x: (i * width) / count + 2,
+          width: width / count - 4,
+          y: 2 + i,
+          height: height - 4 - i,
+        }));
+        const measured = { bar, segments, dpr: 3 };
+        for (const travel of [480, 900, 1400, Infinity]) {
+          const machine = createLensMachine(measured, 0, { profile });
+          const room = lensRoom(measured, profile, travel);
+          const distance = Math.min(travel, 100000);
+          let now = 0;
+          let past = 0;
+          const step = (ms: number) => {
+            const end = now + ms;
+            while (now < end) {
+              const frame = machine.advance(1 / hz, (now += 1000 / hz));
+              for (const r of [frame.bar, frame.pill, frame.lens, frame.hoverPill])
+                if (r) past = Math.max(past, -r.y, r.y + r.height - height);
+            }
+          };
+          machine.hover(count - 1);
+          step(200);
+          for (const hold of [40, 160, 300]) {
+            const origin = { x: width / count / 2, y: height / 2 };
+            machine.press(0, origin, now);
+            for (const [x, y] of [
+              [0, 1],
+              [0, -1],
+              [1, 0],
+              [-1, 0],
+              [1, 1],
+              [-1, -1],
+              [-1, 1],
+              [1, -1],
+            ] as const) {
+              machine.move({ x: origin.x + distance * x, y: origin.y + distance * y });
+              step(hold);
+            }
+            machine.release(false, now);
+            step(hold);
+          }
+          step(1000);
+          expect(past).toBeLessThanOrEqual(room.overhangY);
+        }
+      }
+    }
+  });
+}

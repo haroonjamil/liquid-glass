@@ -38,7 +38,7 @@ import { sliderFill } from "../src/react/thumb-stage";
 import { resolveMaterial } from "../src/core/material";
 import { arrangeShapes } from "../src/render/glass";
 import type { Shape } from "../src/protocol";
-import type { GlassScene } from "../src/scene/scene";
+import type { GlassScene, SurfaceOptions } from "../src/scene/scene";
 import { createTelemetry } from "../src/scene/telemetry";
 import { supportsIOSPacing } from "../src/scene/ios/detect";
 import { createDragPad, type DragPadHandlers } from "../src/scene/ios/drag-pad";
@@ -68,6 +68,7 @@ function controls(children: ReactNode, controllers = true, reducedMotion = true)
   const steps = new Set<Parameters<GlassScene["animate"]>[0]>();
   const shapes = new Map<HTMLElement, readonly Shape[]>();
   const frames = { next: 1, shown: 0 };
+  const options = new Map<HTMLElement, SurfaceOptions>();
   const scene: GlassScene = {
     root: document.body,
     material: "regular",
@@ -84,7 +85,8 @@ function controls(children: ReactNode, controllers = true, reducedMotion = true)
       }
     },
     frameOf: () => frames,
-    addSurface(element) {
+    addSurface(element, initial) {
+      options.set(element, initial ?? {});
       return {
         id: 1,
         element,
@@ -98,7 +100,9 @@ function controls(children: ReactNode, controllers = true, reducedMotion = true)
         setShapes(next) {
           shapes.set(element, next);
         },
-        update() {},
+        update(next) {
+          options.set(element, { ...options.get(element), ...next });
+        },
         remove() {
           shapes.delete(element);
         },
@@ -150,6 +154,7 @@ function controls(children: ReactNode, controllers = true, reducedMotion = true)
   };
   return {
     pads,
+    options,
     shapes,
     played,
     tick,
@@ -1174,4 +1179,40 @@ test("touchend samples a last scroll between ticks, cancellation never commits i
   expect(moves).toEqual([30]);
   expect(results).toEqual([true, false]);
   pad.destroy();
+});
+
+test("a pull beyond the measured screen restores the full margin through recoil", () => {
+  const c = controls(null, true, false);
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(pointer: coarse)" }));
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(260);
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(62);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return this.hasAttribute("data-lg-tabbar")
+      ? new DOMRect(0, 0, 260, 62)
+      : new DOMRect(4, 4, 80, 54);
+  });
+  c.render(
+    <GlassTabBar value="a">
+      <GlassTab value="a" label="Home" icon="H" />
+    </GlassTabBar>,
+  );
+  const bar = get("[data-lg-tabbar]");
+  const pad = c.pads.get(bar)!;
+  const room = c.options.get(bar)!;
+  expect(room.overhangY).toBeLessThan(room.overhang!);
+  act(() => {
+    pad.down({ x: 40, y: 30 });
+    pad.move({ x: 40, y: 500 });
+  });
+  c.settle();
+  expect(c.options.get(bar)?.overhangY).toBe(room.overhangY);
+  act(() => pad.move({ x: 40, y: 50000 }));
+  c.settle();
+  expect(c.options.get(bar)?.overhangY).toBeUndefined();
+  act(() => pad.up(false));
+  c.settle();
+  expect(c.options.get(bar)?.overhangY).toBeUndefined();
+  c.unmount();
 });

@@ -109,6 +109,7 @@ export function GlassSurface<T extends ElementType = "div">(props: GlassSurfaceP
     specular,
     body: true,
     overhang: undefined,
+    overhangY: undefined,
     lensHeight: undefined,
   });
   const element = render && isValidElement<AnyProps>(render) ? render : null;

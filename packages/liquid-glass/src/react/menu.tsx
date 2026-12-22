@@ -723,6 +723,7 @@ function MenuPanel({
     labelsInGlass: false,
     bleed: undefined,
     overhang: undefined,
+    overhangY: undefined,
     lensHeight: undefined,
   });
   const mergedRef = useMergedRef<HTMLDivElement>(panel, surfaceRef, ref);
