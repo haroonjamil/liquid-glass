@@ -170,8 +170,12 @@ export class DisplayList {
       this.builtGeneration === atlas.generation;
     for (const item of patch.upsert) {
       const previous = this.items.get(item.key);
-      if (previous) this.bump(previous.owner, previous);
-      this.bump(item.owner, item);
+      const grown = previous ? resizedFlat(previous, item) : null;
+      if (grown) for (const strip of grown) this.bump(item.owner, item, strip);
+      else {
+        if (previous) this.bump(previous.owner, previous);
+        this.bump(item.owner, item);
+      }
       this.items.set(item.key, item);
       this.anchors.delete(item.key);
       if (item.owner !== 0) {
@@ -524,8 +528,11 @@ export class DisplayList {
     return this.slots;
   }
 
-  /** A change to an owner's items; for the page, `item` says where (null or none: anywhere). */
-  private bump(owner: number, item: Item | null = null): void {
+  /**
+   * A change to an owner's items; for the page, `item` says where (null or none: anywhere), or
+   * `box` when only part of it changed.
+   */
+  private bump(owner: number, item: Item | null = null, box: Box | null = null): void {
     if (owner !== 0) {
       this.ownerVersions.set(owner, (this.ownerVersions.get(owner) ?? 0) + 1);
       return;
@@ -536,7 +543,7 @@ export class DisplayList {
     let y0 = 0;
     let x1 = 0;
     let y1 = 0;
-    if (item) [x0, y0, x1, y1] = paintedBox(item);
+    if (item) [x0, y0, x1, y1] = box ?? paintedBox(item);
     this.damage.push({
       version: this.pageVersion,
       scroller,
@@ -904,6 +911,47 @@ function paintedBox(item: Item): Box {
         Math.max(Math.abs(shadow.x), Math.abs(shadow.y)) + shadow.blur + Math.max(0, shadow.spread),
       );
   return [x - reach, y - reach, x + width + reach, y + height + reach];
+}
+
+/**
+ * Where a page item of one flat color changed when it only grew or shrank to the right or
+ * downwards; null for any other change. A page's own background is resized with the viewport,
+ * which a phone does as its toolbars fold away in the middle of a scroll.
+ */
+function resizedFlat(before: Item, after: Item): Box[] | null {
+  if (before.kind !== "box" || after.kind !== "box" || after.owner !== 0) return null;
+  const a = before.rect;
+  const b = after.rect;
+  if (
+    a.x !== b.x ||
+    a.y !== b.y ||
+    before.owner !== after.owner ||
+    before.order !== after.order ||
+    before.scroller !== after.scroller ||
+    before.clip !== after.clip ||
+    before.opacity !== after.opacity ||
+    before.fill.some((channel, index) => channel !== after.fill[index]) ||
+    !isPlain(before) ||
+    !isPlain(after)
+  )
+    return null;
+  const right = Math.max(a.width, b.width);
+  const bottom = Math.max(a.height, b.height);
+  const strips: Box[] = [];
+  if (a.width !== b.width)
+    strips.push([b.x + Math.min(a.width, b.width), b.y, b.x + right, b.y + bottom]);
+  if (a.height !== b.height)
+    strips.push([b.x, b.y + Math.min(a.height, b.height), b.x + right, b.y + bottom]);
+  return strips;
+}
+
+/** Whether a box is its fill alone: square corners, no border, no shadow. */
+function isPlain(box: Item & { kind: "box" }): boolean {
+  return (
+    box.shadows.length === 0 &&
+    box.radii.every((radius) => radius === 0) &&
+    box.border.every((width) => width === 0)
+  );
 }
 
 /** Where a box paints nothing but its fill, in capture coordinates; empty if nowhere. */

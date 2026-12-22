@@ -229,3 +229,15 @@ test("glass stacked on glass follows the glass below, not the scroll position", 
   expect(drawn(30, [glass(1, 270), glass(2, 281)])).toEqual([2]);
   expect(drawn(30, [glass(1, 271), glass(2, 281)])).toEqual([1, 2]);
 });
+
+test("a viewport resized by folding toolbars redraws only the glass at its edge", () => {
+  const root = (height: number) => box(9, 0, height, { order: 0, scroller: FIXED });
+  const { drawn, display } = setup([1, 2], { upsert: [root(600), ...picture] });
+  const at = (y: number) => [glass(1, 300 - y), glass(2, 500 - y)];
+  drawn(0, at(0));
+  display({ upsert: [root(630)], scrollers: [] });
+  expect(drawn(10, at(10))).toEqual([2]);
+  // Another color is another picture everywhere.
+  display({ upsert: [{ ...root(630), fill: [0, 1, 0, 1] }], scrollers: [] });
+  expect(drawn(10, at(10))).toEqual([1, 2]);
+});
