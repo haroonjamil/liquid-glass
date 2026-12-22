@@ -138,8 +138,9 @@ export function GlassButton({
           ring.current.style.transform ||
           s.element === s.element.ownerDocument.activeElement)
       ) {
-        ring.current.style.borderRadius =
-          transform && shapes[0] ? ringRadius(frame.body, shapes[0].radii) : "";
+        const nextRadius = transform && shapes[0] ? ringRadius(frame.body, shapes[0].radii) : "";
+        if (ring.current.style.borderRadius !== nextRadius)
+          ring.current.style.borderRadius = nextRadius;
         glideStyle(scene, ring.current, { transform });
       }
       if (resting) s.element.removeAttribute("data-lg-press");
@@ -361,7 +362,8 @@ export function useActionPress(disabled = false, kind: "action" | "surface" | "r
         if (playback) scene.glide(node, { transform });
         else if (transform && node.style.getPropertyValue("--_lg-action-transform") !== transform)
           node.style.setProperty("--_lg-action-transform", transform);
-        else if (!transform) node.style.removeProperty("--_lg-action-transform");
+        else if (!transform && node.style.getPropertyValue("--_lg-action-transform"))
+          node.style.removeProperty("--_lg-action-transform");
         if (!machine.pressed && !frame.moving) stop.current?.();
         return frame.moving;
       },

@@ -66,8 +66,12 @@ export function usePanelTransition({
       glideStyle(scene, node, { transform: v === 1 ? "" : transform, opacity: String(opacity) });
       const source = trigger.current;
       if (replace && source) {
-        source.toggleAttribute("data-lg-hidden", opacity === 1);
-        source.style.setProperty("--_lg-source-opacity", String(1 - opacity));
+        const hide = opacity === 1;
+        if (source.hasAttribute("data-lg-hidden") !== hide)
+          source.toggleAttribute("data-lg-hidden", hide);
+        const sourceOpacity = String(1 - opacity);
+        if (source.style.getPropertyValue("--_lg-source-opacity") !== sourceOpacity)
+          source.style.setProperty("--_lg-source-opacity", sourceOpacity);
       }
     },
     {

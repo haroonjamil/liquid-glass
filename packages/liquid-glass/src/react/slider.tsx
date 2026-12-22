@@ -157,10 +157,11 @@ export function GlassSlider({
   useIsomorphicLayoutEffect(() => {
     latest.current = shown;
   }, [latest, shown]);
-  const applied = useRef<{ face: number; position: number | null; pull: number }>({
+  const applied = useRef<{ face: number; position: number | null; pull: number; fill: string }>({
     face: NaN,
     position: null,
     pull: 0,
+    fill: "",
   });
   // The rail's width, kept by a resize observer rather than read every frame.
   const railWidth = useRef(0);
@@ -194,16 +195,18 @@ export function GlassSlider({
               : "",
           });
         }
+        let fillTransform = applied.current.fill;
         if (fill.current) {
           const filled = sliderFill(width + stretch, half, progress);
+          fillTransform = `scaleX(${filled / (length + stretch)})`;
           // The fill is also the texture under the glass. An animation over it
           // would make capture sample a position from an earlier tick.
-          fill.current.style.transform = `scaleX(${filled / (length + stretch)})`;
+          if (fillTransform !== applied.current.fill) fill.current.style.transform = fillTransform;
         }
         const opacity = 1 - frame.progress;
         if (face.current && opacity !== applied.current.face)
           scene.glide(face.current, { opacity: String(opacity) });
-        applied.current = { position, face: opacity, pull: frame.pull };
+        applied.current = { position, face: opacity, pull: frame.pull, fill: fillTransform };
         const base = dir === 1 ? 0 : width;
         const travel =
           dir * (progress * width + frame.pull * (engine.slider.drift + engine.slider.stretch / 2));
@@ -241,7 +244,10 @@ export function GlassSlider({
       if (s.size.height !== thumbSize.height || s.size.width !== thumbSize.width)
         setThumbSize(s.size);
       const shapes = engine.thumbShapes(s.size, frame, false, "slider");
-      fitFace(face.current, s.size, shapes);
+      // While the glass lens is live and the DOM face is fully transparent, skip updating its
+      // layout inset each frame; it is re-fitted as soon as the face fades back in on release.
+      if (opacity > 0 || !s.element.hasAttribute("data-lg-entered"))
+        fitFace(face.current, s.size, shapes);
       return { shapes, moving: frame.moving };
     },
     "still",

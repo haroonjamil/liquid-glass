@@ -77,11 +77,14 @@ interface Track {
 }
 
 export const writeInline = (element: HTMLElement, style: GlideStyle) => {
-  if (style.transform !== undefined) element.style.transform = style.transform;
-  if (style.opacity !== undefined) element.style.opacity = style.opacity;
-  if (style.translate !== undefined) element.style.translate = style.translate;
-  if (style.scale !== undefined) element.style.scale = style.scale;
-  if (style.clipPath !== undefined) element.style.clipPath = style.clipPath;
+  const s = element.style;
+  if (style.transform !== undefined && s.transform !== style.transform)
+    s.transform = style.transform;
+  if (style.opacity !== undefined && s.opacity !== style.opacity) s.opacity = style.opacity;
+  if (style.translate !== undefined && s.translate !== style.translate)
+    s.translate = style.translate;
+  if (style.scale !== undefined && s.scale !== style.scale) s.scale = style.scale;
+  if (style.clipPath !== undefined && s.clipPath !== style.clipPath) s.clipPath = style.clipPath;
 };
 
 /** Styles written inline and nothing more: everywhere the page paints every display frame. */

@@ -331,3 +331,33 @@ test("an unsupported animation start time leaves only the current inline style",
   expect(node.played.at(0)!.cancelled).toBe(true);
   expect(node.style.opacity).toBe("0.6");
 });
+
+test("inline writes skip properties that already hold the same value", () => {
+  let writes = 0;
+  let transform = "";
+  let opacity = "1";
+  const node = element();
+  Object.defineProperties(node.style, {
+    transform: {
+      get: () => transform,
+      set: (v: string) => {
+        writes += 1;
+        transform = v;
+      },
+    },
+    opacity: {
+      get: () => opacity,
+      set: (v: string) => {
+        writes += 1;
+        opacity = v;
+      },
+    },
+  });
+  const target = dom(node);
+  inlineGlide.set(target, { transform: "", opacity: "1" }, 0);
+  expect(writes).toBe(0);
+  inlineGlide.set(target, { transform: "scale(1.1)", opacity: "1" }, 16);
+  expect(writes).toBe(1);
+  inlineGlide.set(target, { transform: "scale(1.1)", opacity: "0.5" }, 32);
+  expect(writes).toBe(2);
+});
