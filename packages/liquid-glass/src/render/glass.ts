@@ -173,16 +173,24 @@ export function readBounds(set: ShapeSet): Box {
       fromRect(r.x - margin, r.y - margin, r.width + 2 * margin, r.height + 2 * margin),
     );
   }
-  // At a point d outside every box the first distance is at least d. If the
-  // group so far reaches e past its boxes, smooth-min(d - e, d, k) gives the
-  // worst new distance. The outer refraction starts at that merged contour,
-  // so its read needs this extra room even when frost has no speculative margin.
+  // The outer refraction starts at the merged contour, so its read needs this extra room even
+  // when frost has no speculative margin.
+  const extra = meltReach(set);
+  return extra > 0 ? expand(box, extra) : box;
+}
+
+/**
+ * How far bodies that melt together can bulge past all their boxes, local CSS px. At a point d
+ * outside every box the first distance is at least d. If the group so far reaches e past its
+ * boxes, smooth-min(d - e, d, k) gives the worst new distance.
+ */
+export function meltReach(set: ShapeSet): number {
   let extra = 0;
   for (let i = 1; i < set.bodyEnd; i += 1) {
     const k = set.merge[i] ?? 0;
     if (k > extra) extra += (k - extra) ** 2 / (4 * k);
   }
-  return extra > 0 ? expand(box, extra) : box;
+  return extra;
 }
 
 /**

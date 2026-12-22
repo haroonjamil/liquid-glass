@@ -155,26 +155,25 @@ const boxDraft = (key: number, x: number): BoxDraft => ({
   shadows: [],
 });
 
-const rootRecord = (drafts: BoxDraft[]): ElementRecord =>
-  ({
-    kind: "element",
-    el: {} as Element,
-    parent: null,
-    input: {} as ElementRecord["input"],
-    state: "drawn",
-    rect: { x: 0, y: 0, width: 100, height: 100 },
-    boxScroller: 0,
-    drafts,
-    children: [],
-    layered: false,
-    context: true,
-    z: 0,
-    top: false,
-    fixed: false,
-    scroller: 0,
-    clip: 0,
-    value: null,
-  }) as ElementRecord;
+const rootRecord = (drafts: BoxDraft[]): ElementRecord => ({
+  kind: "element",
+  el: {} as Element,
+  parent: null,
+  input: {} as ElementRecord["input"],
+  state: "drawn",
+  rect: { x: 0, y: 0, width: 100, height: 100 },
+  boxScroller: 0,
+  drafts,
+  children: [],
+  layered: false,
+  context: true,
+  z: 0,
+  top: false,
+  fixed: false,
+  scroller: 0,
+  clip: 0,
+  value: null,
+});
 
 test("Ledger preserves paint order without walking the tree on non-structural updates", () => {
   const ledger = new Ledger(new BitmapStore(() => {}));
@@ -187,7 +186,7 @@ test("Ledger preserves paint order without walking the tree on non-structural up
   const initial = ledger.take().upsert;
   expect(initial.map((item) => item.key)).toEqual([1, 2]);
   const [orderA, orderB] = initial.map((item) => item.order);
-  expect(orderA).toBeLessThan(orderB!);
+  expect(orderA).toBeLessThan(orderB);
 
   // Non-structural replacement: same key, updated geometry, root has a getter that throws if walked.
   const a2 = boxDraft(1, 5);

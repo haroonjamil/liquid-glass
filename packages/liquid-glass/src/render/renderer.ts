@@ -29,6 +29,7 @@ import {
   arrangeShapes,
   frostGamma,
   GlassPass,
+  meltReach,
   readBounds,
   variantOf,
   warmOrder,
@@ -265,6 +266,13 @@ interface Plan {
   readonly reach: Box;
   /** Screen CSS px the surface's canvas covers. */
   readonly footprint: Box;
+  /**
+   * The part of `footprint` that glass over this one can see it in: its shapes with what they
+   * cast, and what lies on it. A canvas also has room for what may come (a press that stretches a
+   * button, the deepest shadow it can take), often many times what it shows. Counting that as
+   * drawn would stack glass that is nowhere near it on top of it, with a backdrop of its own.
+   */
+  readonly ink: Box;
   /** Frost sigma rounded to half px (0: none). */
   readonly sigma: number;
   readonly gamma: number;
@@ -676,7 +684,8 @@ export class Renderer {
     for (const surface of frame.surfaces) {
       const slot = this.slots.get(surface.id);
       if (!slot) continue;
-      const plan = planSurface(surface, this.factsFor(surface), view, dpr);
+      const facts = this.factsFor(surface);
+      const plan = planSurface(surface, facts, this.list.ownerSpan(surface.id), view, dpr);
       if (isEmpty(plan.footprint) && isEmpty(plan.paint)) continue;
       planned.add(surface.id);
       // What was never drawn is drawn at once: it may show any moment.
@@ -724,7 +733,7 @@ export class Renderer {
         const below = plans[other];
         if (!below || isHidden(below)) continue;
         if (below.surface.rank >= plan.surface.rank || below.level < level) continue;
-        if (intersects(below.footprint, plan.paint) || intersects(plan.footprint, below.paint))
+        if (intersects(below.ink, plan.paint) || intersects(plan.ink, below.paint))
           level = below.level + 1;
       }
       plan.level = level;
@@ -759,7 +768,7 @@ export class Renderer {
       }
       const lower = (groups[level - 1] ?? []).filter((plan) => !isHidden(plan));
       const mine = need[level] ?? [];
-      if (!lower.some((plan) => mine.some((box) => intersects(plan.footprint, box)))) {
+      if (!lower.some((plan) => mine.some((box) => intersects(plan.ink, box)))) {
         levels.push(below);
         continue;
       }
@@ -775,7 +784,7 @@ export class Renderer {
       hash.begin();
       hash.pair(below.lo, below.hi);
       for (const plan of lower)
-        if (reaches(plan.footprint, layer.valid, mine)) hash.pair(plan.selfLo, plan.selfHi);
+        if (reaches(plan.ink, layer.valid, mine)) hash.pair(plan.selfLo, plan.selfHi);
       hash.finish();
       levels.push({
         key: `layer${level}`,
@@ -936,7 +945,7 @@ export class Renderer {
       const above = wanted[index + 1] ?? [];
       let region: Region = above;
       for (const plan of groups[index] ?? []) {
-        const composed = !isHidden(plan) && reaches(plan.footprint, [], above);
+        const composed = !isHidden(plan) && reaches(plan.ink, [], above);
         if (!composed && !active.has(plan)) continue;
         region = withBox(region, plan.paint);
         const level = levels[index];
@@ -1430,7 +1439,7 @@ export class Renderer {
     const prepared: { plan: Plan; labels: Job["labels"]; frost: Frost | null }[] = [];
     for (const plan of lower) {
       if (isHidden(plan)) continue;
-      if (!regions.some(({ region }) => intersects(plan.footprint, region))) continue;
+      if (!regions.some(({ region }) => intersects(plan.ink, region))) continue;
       const slot = this.slots.get(plan.surface.id);
       prepared.push({
         plan,
@@ -1460,10 +1469,10 @@ export class Renderer {
       // program/framebuffer ping-pong between surfaces.
       let disjoint = true;
       for (let a = 0; a < prepared.length && disjoint; a += 1) {
-        const fa = prepared[a]!.plan.footprint;
+        const fa = prepared[a]!.plan.ink;
         if (!intersects(fa, region)) continue;
         for (let b = a + 1; b < prepared.length; b += 1) {
-          const fb = prepared[b]!.plan.footprint;
+          const fb = prepared[b]!.plan.ink;
           if (intersects(fb, region) && intersects(fa, fb)) {
             disjoint = false;
             break;
@@ -1473,7 +1482,7 @@ export class Renderer {
       if (disjoint) {
         const owners: number[] = [];
         for (const { plan, labels, frost } of prepared) {
-          if (!intersects(plan.footprint, region)) continue;
+          if (!intersects(plan.ink, region)) continue;
           const surface = plan.surface;
           const [kx, ky] = plan.scale;
           gpu.glass.draw({
@@ -1483,7 +1492,7 @@ export class Renderer {
             targetWidth: this.sceneWidth,
             targetHeight: this.sceneHeight,
             scissor: toPixels(
-              intersect(plan.footprint, region),
+              intersect(plan.ink, region),
               scale,
               this.sceneWidth,
               this.sceneHeight,
@@ -1515,7 +1524,7 @@ export class Renderer {
         }
       } else {
         for (const { plan, labels, frost } of prepared) {
-          if (!intersects(plan.footprint, region)) continue;
+          if (!intersects(plan.ink, region)) continue;
           const surface = plan.surface;
           const [kx, ky] = plan.scale;
           gpu.glass.draw({
@@ -1525,7 +1534,7 @@ export class Renderer {
             targetWidth: this.sceneWidth,
             targetHeight: this.sceneHeight,
             scissor: toPixels(
-              intersect(plan.footprint, region),
+              intersect(plan.ink, region),
               scale,
               this.sceneWidth,
               this.sceneHeight,
@@ -1974,7 +1983,13 @@ function finishGpu(gl: GL, starting: Starting): Gpu {
   }
 }
 
-function planSurface(surface: SurfaceFrame, facts: Facts, view: Box, dpr: number): Plan {
+function planSurface(
+  surface: SurfaceFrame,
+  facts: Facts,
+  span: Box | null,
+  view: Box,
+  dpr: number,
+): Plan {
   const scale = surfaceScale(surface);
   const reads = toScreen(surface, scale, facts.shapes.read);
   const read = intersect(reads, view);
@@ -1994,6 +2009,7 @@ function planSurface(surface: SurfaceFrame, facts: Facts, view: Box, dpr: number
   );
   const limit = 8192;
   return {
+    ink: span ? intersect(toScreen(surface, scale, union(facts.draw, span)), footprint) : footprint,
     surface,
     facts,
     set: facts.shapes.set,
@@ -2024,9 +2040,7 @@ const isHidden = (plan: Plan): boolean => plan.surface.opacity <= 0;
 
 /** Whether `lower` can show in what `plan` reads. */
 const isUnder = (lower: Plan, plan: Plan): boolean =>
-  !isHidden(lower) &&
-  lower.surface.rank < plan.surface.rank &&
-  intersects(lower.footprint, plan.paint);
+  !isHidden(lower) && lower.surface.rank < plan.surface.rank && intersects(lower.ink, plan.paint);
 
 const shapesOnScreen = ({ surface, scale, facts }: Plan): Box =>
   toScreen(surface, scale, facts.shapes.inside);
@@ -2102,11 +2116,31 @@ function materialFacts(material: Material): MaterialFacts {
     frostReach: frostReach(sigma),
     shadowReach:
       shadow && shadow.color[3] > 0
-        ? 1.5 * shadow.blur +
+        ? shadowFade(shadow) +
           Math.max(Math.abs(shadow.x), Math.abs(shadow.y)) +
           Math.max(0, shadow.spread)
         : 0,
   };
+}
+
+/** A quarter of a step of the 8 bits a pixel holds: ink this faint leaves it as it was. */
+const FAINTEST = 0.25 / 255;
+
+/**
+ * How far past its edge a shadow still changes a pixel, CSS px. Three sigma at most, and much
+ * less for a faint one: resting glass casts 1 to 4% of black.
+ */
+function shadowFade(shadow: BoxShadow): number {
+  const sigma = shadow.blur / 2;
+  // As the shader has it (`gaussianEdge` in glass.frag.glsl).
+  const left = (x: number) => {
+    const a = x * Math.SQRT1_2;
+    const t = 1 + a * (0.278393 + a * (0.230389 + a * (0.000972 + a * 0.078108)));
+    return 0.5 / (t * t * t * t);
+  };
+  let sigmas = 0;
+  while (sigmas < 3 && shadow.color[3] * left(sigmas) > FAINTEST) sigmas += 0.125;
+  return sigmas * sigma;
 }
 
 function shapeFacts(surface: SurfaceFrame): ShapeFacts {
@@ -2175,7 +2209,7 @@ function changeBoxes(set: ShapeSet, shadowReach: number): Box[] {
 
 /** Local CSS px a surface's shader touches: shapes plus shadow, hairline and lens ring. */
 function localDrawBounds(set: ShapeSet, shadowReach: number): Box {
-  const reach = Math.max(3, shadowReach);
+  const reach = Math.max(3, shadowReach) + meltReach(set);
   let box: Box = EMPTY;
   set.shapes.forEach((shape, index) => {
     let extra = reach;
@@ -2222,19 +2256,19 @@ function byDrawState(a: Job, b: Job): number {
 }
 
 /**
- * Whether a lower surface's `footprint` can draw where a layer holds pixels (`valid`) or will
+ * Whether a lower surface's `ink` can draw where a layer holds pixels (`valid`) or will
  * compose this frame (each box of `need` and the MARGIN around it, see `ensureLayer`).
  */
-function reaches(footprint: Box, valid: Region, need: Region): boolean {
-  if (isEmpty(footprint)) return false;
-  for (const box of valid) if (intersects(footprint, box)) return true;
+function reaches(ink: Box, valid: Region, need: Region): boolean {
+  if (isEmpty(ink)) return false;
+  for (const box of valid) if (intersects(ink, box)) return true;
   for (const box of need) {
     if (isEmpty(box)) continue;
     if (
-      footprint[0] < box[2] + MARGIN &&
-      box[0] - MARGIN < footprint[2] &&
-      footprint[1] < box[3] + MARGIN &&
-      box[1] - MARGIN < footprint[3]
+      ink[0] < box[2] + MARGIN &&
+      box[0] - MARGIN < ink[2] &&
+      ink[1] < box[3] + MARGIN &&
+      box[1] - MARGIN < ink[3]
     )
       return true;
   }

@@ -107,8 +107,8 @@ function shownAt(animation: Played, time: number): number {
   const offset = local / animation.duration;
   const frames = animation.keyframes;
   for (let i = 1; i < frames.length; i += 1) {
-    const a = frames[i - 1]!;
-    const b = frames[i]!;
+    const a = frames[i - 1];
+    const b = frames[i];
     const from = a.offset ?? 0;
     const to = b.offset ?? 1;
     if (offset > to) continue;
@@ -180,25 +180,23 @@ test("a motion is one animation from start to end, a constant time late", () => 
   expect(node.played.length).toBe(1);
   const [animation] = node.played;
   expect(animation).toMatchObject({ id: glideAnimationId, fill: "backwards", changed: 0 });
-  expect(animation!.startTime).toBeCloseTo(start + config.latencyMs);
-  expect(animation!.duration).toBeCloseTo(16 * config.tickMs);
-  expect(animation!.keyframes[0]!.offset).toBe(0);
-  expect(animation!.keyframes.at(-1)!.offset).toBe(1);
+  expect(animation.startTime).toBeCloseTo(start + config.latencyMs);
+  expect(animation.duration).toBeCloseTo(16 * config.tickMs);
+  expect(animation.keyframes[0].offset).toBe(0);
+  expect(animation.keyframes.at(-1)!.offset).toBe(1);
   for (let i = 0; i <= 16; i += 1)
-    expect(shownAt(animation!, start + i * config.tickMs + config.latencyMs)).toBeCloseTo(
-      travel(i),
-    );
+    expect(shownAt(animation, start + i * config.tickMs + config.latencyMs)).toBeCloseTo(travel(i));
 });
 
 test("a new course changes the animation without a jump in what it shows", () => {
   const { node, display, start, tick } = run(6);
-  const before = { ...node.played[0]! };
+  const before = { ...node.played[0] };
   // From tick 6 on it goes back at the speed it had.
   const back = (i: number) => (i <= 6 ? travel(i) : travel(6) - (i - 6) * 6);
   tick(6, back, "back");
   tick(7, back, "back");
   expect(node.played.length).toBe(1);
-  const after = node.played[0]!;
+  const after = node.played[0];
   expect(after.cancelled).toBe(false);
   expect(after.changed).toBe(1);
   // Whatever is on screen when the change lands was in both.
@@ -210,10 +208,10 @@ test("a new course changes the animation without a jump in what it shows", () =>
 test("motion that outlasts its plan carries on from there", () => {
   const { node, start, tick } = run(16, 8);
   expect(node.played.length).toBe(1);
-  expect(node.played[0]!.changed).toBeGreaterThan(0);
+  expect(node.played[0].changed).toBeGreaterThan(0);
   tick(16);
   tick(17);
-  expect(shownAt(node.played[0]!, start + 14 * config.tickMs + config.latencyMs)).toBeCloseTo(
+  expect(shownAt(node.played[0], start + 14 * config.tickMs + config.latencyMs)).toBeCloseTo(
     travel(14),
   );
 });
@@ -235,7 +233,7 @@ test("once everything planned has shown, the track and its frames stop", () => {
     );
     if (i % 2 === 1) display.frame();
   }
-  expect(node.played[0]!.cancelled).toBe(false);
+  expect(node.played[0].cancelled).toBe(false);
   for (let i = 0; i < 6; i += 1) display.frame();
   expect(node.played.length).toBe(1);
   expect(settled).toEqual([node]);
@@ -246,18 +244,18 @@ test("once everything planned has shown, the track and its frames stop", () => {
 test("a motion cut short shows what was last written", () => {
   const { glide, node, start } = run(4);
   glide.set(dom(node), { transform: x(50) }, start + 4 * config.tickMs);
-  expect(node.played[0]!.cancelled).toBe(true);
+  expect(node.played[0].cancelled).toBe(true);
   expect(node.style.transform).toBe(x(50));
 });
 
 test("a new course after a pause between ticks starts from what played meanwhile", () => {
   const { node, display, start, tick } = run(4, 30);
-  const before = { ...node.played[0]! };
+  const before = { ...node.played[0] };
   // The page is busy for five ticks, and then the finger is somewhere else.
   const on = (i: number) => travel(9) + (i - 9) * 2;
   tick(9, on, "moved");
   expect(display.now).toBeGreaterThan(start);
-  const after = node.played[0]!;
+  const after = node.played[0];
   expect(after.changed).toBe(1);
   // What was on screen by then, `latencyMs` behind tick 9, and up to it.
   for (let i = 7; i <= 9; i += 1) {
@@ -298,13 +296,13 @@ test("the later of two writes in one tick is the tick's value", () => {
   glide.set(dom(node), { transform: x(1) }, at, planned(0, travel, 1, 3));
   glide.set(dom(node), { transform: x(2) }, at, planned(0, travel, 1, 3));
   display.frame();
-  expect(shownAt(node.played[0]!, at + config.latencyMs)).toBeCloseTo(2);
+  expect(shownAt(node.played[0], at + config.latencyMs)).toBeCloseTo(2);
 });
 
 test("null ends an element's playback and leaves its styles alone", () => {
   const { glide, node, display } = run(6);
   glide.set(dom(node), null, display.now);
-  expect(node.played[0]!.cancelled).toBe(true);
+  expect(node.played[0].cancelled).toBe(true);
   expect(node.style.transform).toBe(x(travel(5)));
   display.frame();
   expect(node.played.length).toBe(1);
@@ -315,7 +313,7 @@ test("an element that left the page mid-motion is dropped", () => {
   node.isConnected = false;
   display.frame();
   expect(node.played.length).toBe(1);
-  expect(node.played[0]!.cancelled).toBe(true);
+  expect(node.played[0].cancelled).toBe(true);
   expect(display.pending).toBe(0);
 });
 
@@ -338,7 +336,7 @@ test("a page painted at the display's rate gets no playback", () => {
 test("destroying cancels what is playing", () => {
   const { glide, node, display } = run(6);
   glide.destroy();
-  expect(node.played[0]!.cancelled).toBe(true);
+  expect(node.played[0].cancelled).toBe(true);
   glide.set(dom(node), { transform: x(9) }, display.now, planned(0, travel, 6, 16));
   expect(node.style.transform).toBe(x(9));
   expect(display.pending).toBe(0);
@@ -370,7 +368,7 @@ test("an unsupported animation start time leaves only the current inline style",
     frames: () => [{ opacity: "0.6" }],
   });
   display.frame();
-  expect(node.played[0]!.cancelled).toBe(true);
+  expect(node.played[0].cancelled).toBe(true);
   expect(node.style.opacity).toBe("0.3");
 });
 

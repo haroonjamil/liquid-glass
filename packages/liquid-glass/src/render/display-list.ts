@@ -108,6 +108,8 @@ export class DisplayList {
   private readonly ownerVersions = new Map<number, number>();
   private readonly anchors = new Map<number, Anchor>();
   private readonly waitingAnchor = new Set<number>();
+  /** What each surface's items cover (see `ownerSpan`); null after any of them changed. */
+  private spans: Map<number, Box | null> | null = null;
   /** Which owners draw each bitmap, so a new frame of a bitmap invalidates only them. */
   private bitmapOwners = new Map<number, Set<number>>();
 
@@ -465,6 +467,36 @@ export class DisplayList {
     return out;
   }
 
+  /**
+   * What `owner`'s items cover, in its own CSS px, `EMPTY` for none: a badge can hang over the
+   * edge of a button. Null when it can't be told: something scrolls in the surface, or an item
+   * hasn't got its anchor yet.
+   */
+  ownerSpan(owner: number): Box | null {
+    if (this.ownerScrollers(owner).length) return null;
+    if (!this.spans) {
+      const spans = (this.spans = new Map<number, Box | null>());
+      for (const item of this.items.values()) {
+        if (item.owner === 0) continue;
+        const known = spans.get(item.owner);
+        if (known === null) continue;
+        const anchor = this.anchors.get(item.key);
+        if (!anchor) {
+          spans.set(item.owner, null);
+          continue;
+        }
+        const [x, y, sx, sy] = anchor;
+        const [x0, y0, x1, y1] = paintedBox(item);
+        spans.set(
+          item.owner,
+          union(known ?? EMPTY, [(x0 - x) / sx, (y0 - y) / sy, (x1 - x) / sx, (y1 - y) / sy]),
+        );
+      }
+    }
+    const span = this.spans.get(owner);
+    return span === undefined ? EMPTY : span;
+  }
+
   /** Index of the scroller whose movement an owner's surface already shows by moving. */
   ownerBaseScroller(owner: number): number {
     this.ensureTables();
@@ -537,6 +569,7 @@ export class DisplayList {
    */
   private bump(owner: number, item: Item | null = null, box: Box | null = null): void {
     if (owner !== 0) {
+      this.spans = null;
       this.ownerVersions.set(owner, (this.ownerVersions.get(owner) ?? 0) + 1);
       return;
     }
