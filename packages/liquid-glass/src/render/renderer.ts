@@ -99,6 +99,16 @@ const DIRECT_AREA = 200_000;
  */
 const UNDER_GLASS_MS = 400;
 /**
+ * Glass that is wholly transparent is brought up to date at least this often, ms, one placeholder
+ * a frame, and once nothing changes any more. Glass waits like that to be faded in (a button for
+ * when something is selected, a bar for when another folds away), over a page that scrolls:
+ * nobody sees it, yet it would cost as much as all the glass that shows. It is current within a
+ * frame of showing, as glass always is.
+ */
+const HIDDEN_MS = 400;
+/** A frame of its own for them waits this long, ms, for one the page sends to go along with. */
+const HIDDEN_ALONE_MS = 50;
+/**
  * How long nothing may have been drawn, ms, before placeholders that were handed a canvas larger
  * than they are get one of their own size (see `handOver`).
  */
@@ -137,6 +147,9 @@ interface Slot {
   stillLo: number;
   stillHi: number;
   drawnAt: number;
+  /** The last frame it was brought up to date with, and when (see `HIDDEN_MS`). */
+  seenFrame: number;
+  seenAt: number;
   /** The glass below it when it was drawn: each surface's shapes, CSS px from its own origin. */
   under: Map<number, Box>;
   labels: Target | null;
@@ -426,6 +439,8 @@ export class Renderer {
       stillLo: NaN,
       stillHi: NaN,
       drawnAt: -Infinity,
+      seenFrame: NaN,
+      seenAt: -Infinity,
       under: new Map(),
       labels: null,
       labelSignature: "",
@@ -555,9 +570,9 @@ export class Renderer {
     return gpu.meter.collect();
   }
 
-  /** Frames drawn that the GPU has not finished (see `Backlog`). Never waits. */
-  get unfinished(): number {
-    return this.gpu?.backlog.count(performance.now()) ?? 0;
+  /** Whether the GPU is far enough along with the last frame to draw another (see `Backlog`). */
+  get ready(): boolean {
+    return this.gpu?.backlog.ready(performance.now()) ?? true;
   }
 
   get lost(): boolean {
@@ -652,14 +667,37 @@ export class Renderer {
     const plans: Plan[] = [];
     const planned = this.planned;
     planned.clear();
+    // Of the glass nobody sees that is behind, whose turn it is, and who comes after.
+    let turn: { readonly plan: Plan; readonly slot: Slot } | null = null;
+    let next = Infinity;
     for (const surface of frame.surfaces) {
       const slot = this.slots.get(surface.id);
       if (!slot) continue;
       const plan = planSurface(surface, this.factsFor(surface), view, dpr);
       if (isEmpty(plan.footprint) && isEmpty(plan.paint)) continue;
-      plans.push(plan);
       planned.add(surface.id);
+      // What was never drawn is drawn at once: it may show any moment.
+      if (isHidden(plan) && !Number.isNaN(slot.signatureLo)) {
+        if (slot.seenFrame === frame.sequence) continue;
+        if (turn && turn.slot.seenAt <= slot.seenAt) next = Math.min(next, slot.seenAt);
+        else {
+          if (turn) next = Math.min(next, turn.slot.seenAt);
+          turn = { plan, slot };
+        }
+        continue;
+      }
+      slot.seenFrame = frame.sequence;
+      slot.seenAt = now;
+      plans.push(plan);
     }
+    if (turn) {
+      if (turn.slot.seenAt + HIDDEN_MS <= now) {
+        turn.slot.seenFrame = frame.sequence;
+        turn.slot.seenAt = now;
+        plans.push(turn.plan);
+      } else next = turn.slot.seenAt;
+    }
+    const hiddenDue = next === Infinity ? 0 : Math.max(HIDDEN_ALONE_MS, next + HIDDEN_MS - now);
     for (const [id, slot] of this.slots) if (!planned.has(id)) forget(slot);
     plans.sort((a, b) => a.surface.rank - b.surface.rank || a.surface.id - b.surface.id);
     for (const plan of plans) {
@@ -681,7 +719,8 @@ export class Renderer {
       let level = 0;
       for (let other = 0; other < index; other += 1) {
         const below = plans[other];
-        if (!below || below.surface.rank >= plan.surface.rank || below.level < level) continue;
+        if (!below || isHidden(below)) continue;
+        if (below.surface.rank >= plan.surface.rank || below.level < level) continue;
         if (intersects(below.footprint, plan.paint) || intersects(plan.footprint, below.paint))
           level = below.level + 1;
       }
@@ -715,7 +754,7 @@ export class Renderer {
         });
         continue;
       }
-      const lower = groups[level - 1] ?? [];
+      const lower = (groups[level - 1] ?? []).filter((plan) => !isHidden(plan));
       const mine = need[level] ?? [];
       if (!lower.some((plan) => mine.some((box) => intersects(plan.footprint, box)))) {
         levels.push(below);
@@ -817,6 +856,7 @@ export class Renderer {
       if (slot.signatureLo === plan.lo && slot.signatureHi === plan.hi) return false;
       if (
         !this.desynchronized ||
+        isHidden(plan) ||
         plan.sigma <= 0 ||
         slot.stillLo !== plan.stillLo ||
         slot.stillHi !== plan.stillHi
@@ -833,6 +873,7 @@ export class Renderer {
       if (due(waiting[0]!.slot) <= 0) dirty.push(waiting.shift()!.plan);
       if (waiting[0]) timings.held = Math.max(1, due(waiting[0].slot));
     }
+    if (hiddenDue) timings.held = timings.held ? Math.min(timings.held, hiddenDue) : hiddenDue;
     // Once nothing moves, placeholders drawn larger than they are get their own size.
     const settling = dirty.length === 0 && now - this.drewAt >= SETTLE_MS;
     if (settling)
@@ -892,7 +933,7 @@ export class Renderer {
       const above = wanted[index + 1] ?? [];
       let region: Region = above;
       for (const plan of groups[index] ?? []) {
-        const composed = reaches(plan.footprint, [], above);
+        const composed = !isHidden(plan) && reaches(plan.footprint, [], above);
         if (!composed && !active.has(plan)) continue;
         region = withBox(region, plan.paint);
         const level = levels[index];
@@ -1384,6 +1425,7 @@ export class Renderer {
     // only for the surfaces drawn into it.
     const prepared: { plan: Plan; labels: Job["labels"]; frost: Frost | null }[] = [];
     for (const plan of lower) {
+      if (isHidden(plan)) continue;
       if (!regions.some(({ region }) => intersects(plan.footprint, region))) continue;
       const slot = this.slots.get(plan.surface.id);
       prepared.push({
@@ -1988,8 +2030,12 @@ function planSurface(surface: SurfaceFrame, facts: Facts, view: Box, dpr: number
   };
 }
 
+/** Whether a surface is wholly transparent: it shows nowhere, neither itself nor under others. */
+const isHidden = (plan: Plan): boolean => plan.surface.opacity <= 0;
+
 /** Whether `lower` can show in what `plan` reads. */
 const isUnder = (lower: Plan, plan: Plan): boolean =>
+  !isHidden(lower) &&
   lower.surface.rank < plan.surface.rank && intersects(lower.footprint, plan.paint);
 
 const shapesOnScreen = ({ surface, scale, facts }: Plan): Box =>

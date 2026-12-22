@@ -2,6 +2,12 @@ import type { GL } from "./gl";
 
 /** A frame the GPU has not finished in this long no longer holds back the next. */
 const GIVE_UP_MS = 200;
+/**
+ * How long before the GPU is expected to finish a frame the next may be drawn, ms: it takes about
+ * this long to get there, and to notice. Waiting for the end instead would leave the GPU idle in
+ * between, and miss refreshes on one that only just keeps up.
+ */
+const LEAD_MS = 4;
 
 /**
  * The frames handed to the GPU and not finished yet.
@@ -13,6 +19,9 @@ const GIVE_UP_MS = 200;
  */
 export class Backlog {
   private readonly frames: { readonly sync: WebGLSync; readonly at: number }[] = [];
+  /** When the GPU was last seen to have finished a frame, and how long that took it. */
+  private finishedAt = -Infinity;
+  private took = 0;
 
   constructor(private readonly gl: GL) {}
 
@@ -24,6 +33,14 @@ export class Backlog {
     this.frames.push({ sync, at: now });
     // A fence is only reached once it has been sent to the GPU.
     gl.flush();
+  }
+
+  /** Whether to draw the next frame now, or hold it back and ask again. Never waits. */
+  ready(now: number): boolean {
+    const count = this.count(now);
+    const first = this.frames[0];
+    if (count !== 1 || !first) return count === 0;
+    return now >= Math.max(first.at, this.finishedAt) + this.took - LEAD_MS;
   }
 
   /** Frames the GPU still has to finish. Never waits. */
@@ -39,6 +56,8 @@ export class Backlog {
         break;
       gl.deleteSync(first.sync);
       frames.shift();
+      this.took = now - Math.max(first.at, this.finishedAt);
+      this.finishedAt = now;
     }
     return frames.length;
   }
@@ -46,5 +65,7 @@ export class Backlog {
   clear(): void {
     for (const { sync } of this.frames) this.gl.deleteSync(sync);
     this.frames.length = 0;
+    this.finishedAt = -Infinity;
+    this.took = 0;
   }
 }

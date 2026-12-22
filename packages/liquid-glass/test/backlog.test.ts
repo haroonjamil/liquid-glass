@@ -64,3 +64,19 @@ test("a lost context has nothing to finish", () => {
   lose();
   expect(backlog.count(1)).toBe(0);
 });
+
+test("the next frame may start just before the last is expected to finish", () => {
+  const { backlog, finish } = setup();
+  backlog.add(0);
+  // Nothing is known yet: one frame may queue behind another, a third may not.
+  expect(backlog.ready(5)).toBe(true);
+  backlog.add(5);
+  expect(backlog.ready(6)).toBe(false);
+  finish(0);
+  // The first took 25 ms; the second started when it ended, at 25.
+  expect(backlog.ready(25)).toBe(false);
+  expect(backlog.ready(45)).toBe(false);
+  expect(backlog.ready(46)).toBe(true);
+  finish(1);
+  expect(backlog.ready(50)).toBe(true);
+});

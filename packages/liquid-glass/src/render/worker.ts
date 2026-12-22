@@ -295,9 +295,9 @@ function schedule(): void {
 
 function draw(): void {
   if (!latest) return;
-  if (renderer && !renderer.lost && renderer.unfinished > 0) {
-    // The GPU is behind: this frame waits for it, and gives way to any newer one meanwhile. One
-    // frame at a time costs hardly any throughput and is what keeps glass with the finger.
+  if (renderer && !renderer.lost && !renderer.ready) {
+    // The GPU is behind: this frame waits for it, and gives way to any newer one meanwhile. It
+    // costs hardly any throughput and is what keeps glass with the finger.
     timer = setTimeout(() => {
       timer = undefined;
       draw();
