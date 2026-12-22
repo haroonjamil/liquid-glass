@@ -306,12 +306,20 @@ export interface GlassDraw {
 interface GlassProgram {
   readonly program: WebGLProgram;
   readonly u: Record<(typeof UNIFORMS)[number], WebGLUniformLocation | null>;
-  /** Uniform values the program holds from the last draw of a batch that set them. */
+  /** Uniforms belong to the linked program. Other passes can change bindings between
+   * batches, but only draws using this program can change these values. */
   readonly held: HeldUniforms;
 }
 
 /** Uniform values a program holds; NaN or null: unknown, so the next draw sets them. */
 interface HeldUniforms {
+  readonly box: Float32Array;
+  readonly radii: Float32Array;
+  readonly splits: Float32Array;
+  readonly shape: Float32Array;
+  readonly tint: Float32Array;
+  readonly light: Float32Array;
+  readonly smoothing: Float32Array;
   pixel: number;
   opacity: number;
   frosted: number;
@@ -332,6 +340,13 @@ interface HeldUniforms {
 
 function unknownUniforms(): HeldUniforms {
   return {
+    box: new Float32Array(MAX_SHAPES * 4).fill(Number.NaN),
+    radii: new Float32Array(MAX_SHAPES * 4).fill(Number.NaN),
+    splits: new Float32Array(MAX_SHAPES * 4).fill(Number.NaN),
+    shape: new Float32Array(MAX_SHAPES * 4).fill(Number.NaN),
+    tint: new Float32Array(MAX_SHAPES * 4).fill(Number.NaN),
+    light: new Float32Array(MAX_SHAPES).fill(Number.NaN),
+    smoothing: new Float32Array(MAX_SHAPES).fill(Number.NaN),
     pixel: Number.NaN,
     opacity: Number.NaN,
     frosted: Number.NaN,
@@ -351,23 +366,17 @@ function unknownUniforms(): HeldUniforms {
   };
 }
 
-function forgetUniforms(held: HeldUniforms): void {
-  held.pixel = Number.NaN;
-  held.opacity = Number.NaN;
-  held.frosted = Number.NaN;
-  held.frostGamma = Number.NaN;
-  held.labeled = Number.NaN;
-  held.labelMap0 = Number.NaN;
-  held.labelMap1 = Number.NaN;
-  held.labelMap2 = Number.NaN;
-  held.labelMap3 = Number.NaN;
-  held.bodyEnd = Number.NaN;
-  held.lensEnd = Number.NaN;
-  held.pillEnd = Number.NaN;
-  held.lensKind = Number.NaN;
-  held.material = null;
-  held.materialLo = undefined;
-  held.materialHi = undefined;
+/**
+ * Compare exactly the packed floats the shader will read. A shorter upload leaves
+ * the trailing array elements alone, both here and in the GL program.
+ */
+function changed(held: Float32Array, data: Float32Array, count: number): boolean {
+  for (let i = 0; i < count; i += 1) {
+    if (Object.is(held[i], data[i])) continue;
+    for (; i < count; i += 1) held[i] = data[i]!;
+    return true;
+  }
+  return false;
 }
 
 /** Whether two materials set the same material uniforms (see the end of `GlassPass.draw`). */
@@ -622,7 +631,6 @@ export class GlassPass {
     bound.backdrop = null;
     bound.frost = null;
     bound.labels = null;
-    for (const glass of this.programs) if (glass) forgetUniforms(glass.held);
   }
 
   draw(d: GlassDraw): void {
@@ -926,13 +934,16 @@ export class GlassPass {
       held.pillEnd = count;
     }
     if (count > 0) {
-      gl.uniform4fv(u.uBox, box, 0, count * 4);
-      gl.uniform4fv(u.uRadii, radii, 0, count * 4);
-      gl.uniform4fv(u.uSplits, splits, 0, count * 4);
-      gl.uniform4fv(u.uShape, shapeData, 0, count * 4);
-      gl.uniform4fv(u.uShapeTint, tint, 0, count * 4);
-      gl.uniform1fv(u.uShapeLight, this.light, 0, count);
-      gl.uniform1fv(u.uSmoothing, this.smoothing, 0, count);
+      if (changed(held.box, box, count * 4)) gl.uniform4fv(u.uBox, box, 0, count * 4);
+      if (changed(held.radii, radii, count * 4)) gl.uniform4fv(u.uRadii, radii, 0, count * 4);
+      if (changed(held.splits, splits, count * 4)) gl.uniform4fv(u.uSplits, splits, 0, count * 4);
+      if (changed(held.shape, shapeData, count * 4))
+        gl.uniform4fv(u.uShape, shapeData, 0, count * 4);
+      if (changed(held.tint, tint, count * 4)) gl.uniform4fv(u.uShapeTint, tint, 0, count * 4);
+      if (changed(held.light, this.light, count))
+        gl.uniform1fv(u.uShapeLight, this.light, 0, count);
+      if (changed(held.smoothing, this.smoothing, count))
+        gl.uniform1fv(u.uSmoothing, this.smoothing, 0, count);
     }
 
     const opacity = Math.min(1, Math.max(0, d.opacity));

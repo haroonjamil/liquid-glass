@@ -130,7 +130,8 @@ test("a batch of glass sets shared state once and uploads only the shapes drawn"
   const tints = recording
     .named("uniform4fv")
     .filter((call) => recording.uniformName(call.args[0]) === "uShapeTint");
-  expect(tints.map((call) => call.args[3])).toEqual([4, 4, 4]);
+  // The third shape is also untinted, so only its position changes.
+  expect(tints.map((call) => call.args[3])).toEqual([4, 4]);
   // A shape without a tint after one with: its slot is cleared, not left as it was.
   const last = tints.at(-1)?.args[1] as Float32Array;
   expect(Array.from(last.subarray(0, 4))).toEqual([0, 0, 0, 0]);
@@ -168,14 +169,53 @@ test("a batch sets a material once for surfaces whose materials are equal copies
   glass.endBatch();
   expect(bezels()).toEqual([12, 20, 20]);
   expect(recording.named("drawArrays")).toHaveLength(4);
-  // A new batch knows nothing of what the last one set.
+  // A new batch still updates a material that differs from the last one.
   glass.beginBatch();
   glass.draw(draw([shape(0)], page, structuredClone(material)));
   glass.endBatch();
   expect(bezels()).toEqual([12, 20, 20, 12]);
 });
 
-test("draws outside a batch set everything each time", () => {
+test("each linked program keeps its own shape and material uniforms across batches", () => {
+  const recording = recordingGl();
+  const glass = new GlassPass(recording.gl);
+  const batch = (shapes: Shape[], style = material) => {
+    recording.calls.length = 0;
+    glass.beginBatch();
+    glass.draw(draw(shapes, {}, structuredClone(style)));
+    glass.endBatch();
+    return recording.calls
+      .filter((call) => call.name.startsWith("uniform"))
+      .map((call) => recording.uniformName(call.args[0]));
+  };
+  batch([shape(0)]);
+  batch([shape(1), shape(2)], { ...material, bezel: 20 });
+  expect(batch([shape(0)])).toEqual(["uFragToLocal", "uLocalToBackdrop"]);
+  expect(batch([shape(1)])).toEqual(["uFragToLocal", "uLocalToBackdrop", "uBox"]);
+  expect(batch([{ ...shape(1), light: 0.5 }])).toEqual([
+    "uFragToLocal",
+    "uLocalToBackdrop",
+    "uShapeLight",
+  ]);
+  const changed = batch([shape(1), shape(2)], { ...material, bezel: 12 });
+  expect(changed).toContain("uOptics");
+  expect(changed).not.toContain("uBox");
+});
+
+test("reusing a shape array after a shorter upload updates changed tail elements", () => {
+  const recording = recordingGl();
+  const glass = new GlassPass(recording.gl);
+  const third = shape(100, [1, 0, 0, 1]);
+  glass.draw(draw([shape(0), shape(50), third], {}));
+  glass.draw(draw([shape(0), shape(50)], {}));
+  recording.calls.length = 0;
+  glass.draw(draw([shape(0), shape(50), shape(100)], {}));
+  const uploads = recording.named("uniform4fv");
+  expect(uploads.map((call) => recording.uniformName(call.args[0]))).toEqual(["uShapeTint"]);
+  expect(uploads[0]?.args[3]).toBe(12);
+});
+
+test("draws outside a batch restore context bindings each time", () => {
   const recording = recordingGl();
   const glass = new GlassPass(recording.gl);
   recording.calls.length = 0;
