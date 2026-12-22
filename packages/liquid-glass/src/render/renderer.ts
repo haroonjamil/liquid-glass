@@ -64,8 +64,9 @@ import {
  *    no lower surface overlaps what it reads, it simply reuses the level below.
  * 3. Frost for frosted surfaces, cached per backdrop.
  * 4. Glass for every surface whose inputs changed, into a region of the shared GL canvas, then
- *    `drawImage` into its placeholder canvas. A surface's inputs are its own frame and the page
- *    and lower surfaces only where it reads, so an unchanged placeholder is never re-presented.
+ *    `drawImage` into its placeholder canvas (large ones on iOS are handed the GL canvas's
+ *    pixels instead, see `DIRECT_AREA`). A surface's inputs are its own frame and the page and
+ *    lower surfaces only where it reads, so an unchanged placeholder is never re-presented.
  */
 
 /** Extra CSS px repainted around what glass reads, so small moves reuse the backdrop. */
@@ -77,6 +78,31 @@ const SHRINK_AFTER_FRAMES = 60;
 // WebKit snapshots the whole shared buffer even for a small moving lens.
 // Retire a panel-sized buffer after a sustained run of much smaller draws.
 const IOS_SHRINK_AFTER_FRAMES = 12;
+/**
+ * On iOS a placeholder of at least this many device px is presented without a copy: its glass is
+ * drawn alone, into a GL canvas of exactly its size, and that canvas's pixels are handed over.
+ * WebKit copies a whole 2D placeholder on every commit, 4 to 11 ms for a menu, longer than the
+ * 8.3 ms a frame at 120 Hz has; a handover commits in 1 ms whatever the size. Smaller ones still
+ * share one snapshot: for them a pass and a snapshot each would cost more than the copy.
+ */
+const DIRECT_AREA = 200_000;
+/**
+ * On iOS a change in the glass under a frosted placeholder that its blur hides can wait this
+ * long, ms, and then takes turns, one placeholder a frame. The button that opened a popover would
+ * otherwise redraw the popover, and with it the glass inside it, on every frame of its own
+ * spring: a handful of large placeholders, in the time the button needs to move smoothly.
+ * Whatever else changes a placeholder is drawn at once.
+ */
+const UNDER_GLASS_MS = 400;
+/**
+ * How long nothing may have been drawn, ms, before placeholders that were handed a canvas larger
+ * than they are get one of their own size (see `handOver`).
+ */
+const SETTLE_MS = 300;
+/** As many handovers in one frame are worth resizing the GL canvas for (see `tighten`). */
+const TIGHTEN_FROM = 3;
+/** The blur hides glass under it that moved less than this many sigma. */
+const HIDDEN_SHIFT = 0.5;
 
 export interface Timings {
   redrawn?: number[];
@@ -88,14 +114,27 @@ export interface Timings {
   /** Of `surfaces`, how many were redrawn only in part, and the device px redrawn in all. */
   partial: number;
   pixels: number;
+  /** Ms until what was left for later is due (`UNDER_GLASS_MS`, `SETTLE_MS`), 0 if nothing was. */
+  held: number;
 }
 
 interface Slot {
   readonly canvas: OffscreenCanvas;
-  readonly context: OffscreenCanvasRenderingContext2D;
+  /** What presents it, picked when it is first drawn: glass is copied into `context`, or ... */
+  context: OffscreenCanvasRenderingContext2D | null;
+  /** ... handed over whole to `direct` (see `DIRECT_AREA`). */
+  direct: ImageBitmapRenderingContext | null;
+  /** Whether it shows a picture larger than itself (see `handOver`). */
+  stretched: boolean;
   /** Hash of the inputs of what the placeholder shows (NaN: nothing); equal inputs skip drawing. */
   signatureLo: number;
   signatureHi: number;
+  /** The same without the glass below it, and when it was drawn (see `UNDER_GLASS_MS`). */
+  stillLo: number;
+  stillHi: number;
+  drawnAt: number;
+  /** The glass below it when it was drawn: each surface's shapes, screen CSS px. */
+  under: Map<number, Box>;
   labels: Target | null;
   labelSignature: string;
   /** What the placeholder shows, in parts, so a frame redraws only the part that changed. */
@@ -134,9 +173,17 @@ interface Copy {
   readonly canvasHeight: number;
 }
 
+/** What the GL canvas held at some point of a frame, and where that goes. */
+interface Picture {
+  readonly bitmap: ImageBitmap;
+  readonly copies: readonly Copy[];
+}
+
 /** One surface to draw into the GL canvas: where, from which backdrop, with which frost. */
 interface Job {
   readonly plan: Plan;
+  /** Drawn over the whole GL canvas, whatever its size, instead of px for px at (x, y). */
+  readonly fill: boolean;
   readonly x: number;
   readonly y: number;
   readonly region: Box;
@@ -212,6 +259,9 @@ interface Plan {
   hi: number;
   backdropLo: number;
   backdropHi: number;
+  /** What its placeholder shows, leaving out the glass below it. */
+  stillLo: number;
+  stillHi: number;
 }
 
 interface Layer {
@@ -274,6 +324,8 @@ export class Renderer {
   private readonly recentHeights = new Float64Array(SHRINK_AFTER_FRAMES);
   private recentCount = 0;
   private recentNext = 0;
+  /** When a frame last drew anything. */
+  private drewAt = -Infinity;
   private readonly maxTexture: number;
   private readonly maxCanvas: number;
   /** Scratch reused by every frame (one frame renders at a time). */
@@ -282,7 +334,8 @@ export class Renderer {
   private readonly spots = new Map<Plan, [number, number]>();
   private readonly frostNeed = new Map<string, Box[]>();
   private readonly frosts = new Map<string, Frost>();
-  private readonly copies: Copy[] = [];
+  /** What the last frame drew and `present` has yet to show. */
+  private readonly pictures: Picture[] = [];
   private readonly jobs: Job[] = [];
   private readonly sortedJobs: Job[] = [];
   private readonly textureOrder = new Map<WebGLTexture, number>();
@@ -349,24 +402,45 @@ export class Renderer {
 
   attach(id: number, canvas: OffscreenCanvas): void {
     this.detach(id);
-    // Every surface is drawn into one GL canvas and copied out by region. Alternatives measured
-    // earlier: bitmaprenderer placeholders fed by a GL canvas resized to each
-    // surface cost about 1 ms per resize in Chromium and a readback per surface in Gecko; cropping
-    // one snapshot with createImageBitmap is slower everywhere; drawing the GL canvas itself into
-    // each placeholder resolves it once per surface. WebKit copies every placeholder on commit
-    // whatever its context, so there the number of placeholders updated per frame is what counts.
-    const context = canvas.getContext("2d", { alpha: true, desynchronized: this.desynchronized });
-    if (!context) throw new Error("Cannot present glass without a worker 2D canvas");
-    this.slots.set(id, {
+    const slot: Slot = {
       canvas,
-      context,
+      context: null,
+      direct: null,
+      stretched: false,
       signatureLo: NaN,
       signatureHi: NaN,
+      stillLo: NaN,
+      stillHi: NaN,
+      drawnAt: -Infinity,
+      under: new Map(),
       labels: null,
       labelSignature: "",
       shown: null,
       compositeOp: "source-over",
-    });
+    };
+    // A canvas keeps the kind of context it first gets: on iOS that waits for its size.
+    if (!this.desynchronized) this.open(slot, 0);
+    this.slots.set(id, slot);
+  }
+
+  /**
+   * Give a placeholder of `area` device px its context, if it has none yet.
+   *
+   * Most are drawn into the shared GL canvas and copied out by region. Alternatives measured
+   * earlier: bitmaprenderer placeholders fed by a GL canvas resized to each surface cost about
+   * 1 ms per resize in Chromium and a readback per surface in Gecko; cropping one snapshot with
+   * createImageBitmap is slower everywhere; drawing the GL canvas itself into each placeholder
+   * resolves it once per surface. On iOS large ones are worth the resize (see `DIRECT_AREA`).
+   */
+  private open(slot: Slot, area: number): void {
+    if (slot.context || slot.direct) return;
+    const { canvas } = slot;
+    const direct = () => (slot.direct = canvas.getContext("bitmaprenderer", { alpha: true }));
+    if (this.desynchronized && area >= DIRECT_AREA && direct()) return;
+    slot.context = canvas.getContext("2d", { alpha: true, desynchronized: this.desynchronized });
+    // One attached again (after a lost GL context) may have been a direct one.
+    if (slot.context || (this.desynchronized && direct())) return;
+    throw new Error("Cannot present glass without a worker 2D canvas");
   }
 
   detach(id: number): void {
@@ -471,7 +545,46 @@ export class Renderer {
     return this.gpu === null || this.gl.isContextLost();
   }
 
-  render(frame: FrameMessage): Timings {
+  /**
+   * Draw a frame and show it, or with `hold` leave showing it to `present`, so that drawing can
+   * start at once and still reach the screen on time.
+   */
+  render(frame: FrameMessage, hold = false): Timings {
+    const timings = this.draw(frame);
+    if (!hold) timings.copy += this.present();
+    return timings;
+  }
+
+  /** Show what the last frame drew, all of it at once. Returns ms spent. */
+  present(): number {
+    if (!this.pictures.length) return 0;
+    const started = performance.now();
+    for (const { bitmap, copies } of this.pictures) {
+      for (const copy of copies) {
+        const { slot, canvasWidth, canvasHeight } = copy;
+        if (slot.canvas.width !== canvasWidth || slot.canvas.height !== canvasHeight) {
+          slot.canvas.width = canvasWidth;
+          slot.canvas.height = canvasHeight;
+          // Resizing resets the 2D context state back to "source-over".
+          slot.compositeOp = "source-over";
+        }
+        if (slot.direct) slot.direct.transferFromImageBitmap(bitmap);
+        else this.copy(bitmap, copy);
+      }
+      bitmap.close();
+    }
+    this.pictures.length = 0;
+    return performance.now() - started;
+  }
+
+  /** Never show what the last frame drew. */
+  private discard(): void {
+    for (const { bitmap } of this.pictures) bitmap.close();
+    this.pictures.length = 0;
+  }
+
+  private draw(frame: FrameMessage): Timings {
+    this.discard();
     const timings: Timings = {
       underlay: 0,
       frost: 0,
@@ -480,6 +593,7 @@ export class Renderer {
       surfaces: 0,
       partial: 0,
       pixels: 0,
+      held: 0,
     };
     const gpu = this.gpu;
     if (!gpu || this.gl.isContextLost()) return timings;
@@ -495,7 +609,8 @@ export class Renderer {
     const ph = Math.max(1, Math.round(vh * scale));
     if (pw !== this.sceneWidth || ph !== this.sceneHeight) this.resizeScene(pw, ph);
     const view: Box = [0, 0, vw, vh];
-    let started = performance.now();
+    const now = performance.now();
+    let started = now;
 
     const viewport = { width: vw, height: vh };
 
@@ -626,12 +741,25 @@ export class Renderer {
     // A lower surface enters as its own final hash, so this is one step per surface however deep
     // the glass is stacked.
     for (const plan of plans) {
+      const stamp = this.list.pageStamp(plan.paint, this.lastOffsets);
+      if (this.desynchronized && plan.sigma > 0) {
+        const { screen } = plan.surface;
+        hash.begin();
+        hash.exact(stamp);
+        hash.pair(plan.selfLo, plan.selfHi);
+        for (const side of [screen.x, screen.y, screen.width, screen.height, plan.dpr])
+          hash.exact(side);
+        hash.exact(this.sceneWidth);
+        hash.exact(this.sceneHeight);
+        hash.finish();
+        plan.stillLo = hash.lo;
+        plan.stillHi = hash.hi;
+      }
       hash.begin();
-      hash.exact(this.list.pageStamp(plan.paint, this.lastOffsets));
+      hash.exact(stamp);
       for (const lower of plans) {
         if (lower === plan) break;
-        if (lower.surface.rank < plan.surface.rank && intersects(lower.footprint, plan.paint))
-          hash.pair(lower.lo, lower.hi);
+        if (isUnder(lower, plan)) hash.pair(lower.lo, lower.hi);
       }
       hash.finish();
       const readLo = hash.lo;
@@ -659,6 +787,7 @@ export class Renderer {
       plan.lo = hash.lo;
       plan.hi = hash.hi;
     }
+    const waiting: { readonly plan: Plan; readonly slot: Slot }[] = [];
     const dirty = plans.filter((plan) => {
       const slot = this.slots.get(plan.surface.id);
       if (!slot) return false;
@@ -667,8 +796,29 @@ export class Renderer {
         forget(slot);
         return false;
       }
-      return slot.signatureLo !== plan.lo || slot.signatureHi !== plan.hi;
+      if (slot.signatureLo === plan.lo && slot.signatureHi === plan.hi) return false;
+      if (
+        !this.desynchronized ||
+        plan.sigma <= 0 ||
+        slot.stillLo !== plan.stillLo ||
+        slot.stillHi !== plan.stillHi
+      )
+        return true;
+      // Only glass under it changed.
+      if (shiftUnder(plan, plans, slot.under) > HIDDEN_SHIFT) return true;
+      waiting.push({ plan, slot });
+      return false;
     });
+    if (waiting.length) {
+      waiting.sort((a, b) => a.slot.drawnAt - b.slot.drawnAt);
+      const due = (slot: Slot) => slot.drawnAt + UNDER_GLASS_MS - now;
+      if (due(waiting[0]!.slot) <= 0) dirty.push(waiting.shift()!.plan);
+      if (waiting[0]) timings.held = Math.max(1, due(waiting[0].slot));
+    }
+    // Once nothing moves, placeholders drawn larger than they are get their own size.
+    const settling = dirty.length === 0 && now - this.drewAt >= SETTLE_MS;
+    if (settling)
+      for (const plan of plans) if (this.slots.get(plan.surface.id)?.stretched) dirty.push(plan);
     // The device px of each dirty placeholder that differ from what it shows: often much less
     // than all of it (a lens moving in a still bar; glass moving with its shadow unchanged), and
     // sometimes nothing (only its opacity changed, which CSS applies). Only that is drawn, sent
@@ -676,32 +826,43 @@ export class Renderer {
     const regions = this.regions;
     regions.clear();
     const drawn: Plan[] = [];
+    // Those of `drawn` that share the GL canvas; the others get it to themselves in turn.
+    const packed: Plan[] = [];
     for (const plan of dirty) {
       const slot = this.slots.get(plan.surface.id);
       if (!slot) continue;
       const region = this.changedRegion(plan, slot);
-      if (isEmpty(region)) {
+      if (isEmpty(region) && !settling) {
         slot.signatureLo = plan.lo;
         slot.signatureHi = plan.hi;
         continue;
       }
-      regions.set(plan, region);
+      this.open(slot, plan.width * plan.height);
       drawn.push(plan);
+      // A handover replaces the whole placeholder.
+      if (slot.direct) regions.set(plan, [0, 0, plan.width, plan.height]);
+      else {
+        regions.set(plan, region);
+        packed.push(plan);
+      }
     }
     timings.surfaces = drawn.length;
     if (frame.trace) timings.redrawn = drawn.map((plan) => plan.surface.id);
     // Nothing on screen changed: no GL work, no snapshot of the GL canvas, no placeholder commits.
     if (!drawn.length) {
+      this.settleLater(timings, now);
       this.sweep(gpu);
       return timings;
     }
+    if (!settling) this.fit(drawn, now - this.drewAt < SETTLE_MS);
+    this.drewAt = now;
     // Let drivers compile the visible variants together, overlapping backdrop preparation.
     for (const plan of drawn) if (plan.set.shapes.length) gpu.glass.prepare(plan.set);
     gpu.painter.sync(this.list, this.atlas, this.list.clipVersion);
     gpu.painter.setFrame(offsets, this.scrollVersion, () =>
       this.ownerTable(frame.surfaces, offsets),
     );
-    const spots = this.place(drawn, regions);
+    const spots = this.place(packed, regions, packed.length < drawn.length);
     // Used only when the dirty surfaces don't all fit the GL canvas at once (then spots is empty).
     const overflow = new Packer(this.canvas.width, this.canvas.height);
 
@@ -730,14 +891,14 @@ export class Renderer {
       }
       return frost;
     };
-    const copies = this.copies;
-    copies.length = 0;
+    let copies: Copy[] = [];
     // Every backdrop and frost is made first, then every surface is drawn into the GL canvas in
     // one go, then what is behind them is measured. Each switch between render targets ends a
     // pass on the GPU, and a pass on a target costs loading and storing it, so drawing surface
     // by surface (frost, canvas, measure, frost, canvas, measure) paid for the canvas each time.
     const jobs = this.jobs;
     jobs.length = 0;
+    const alone: { readonly job: Job; readonly slot: Slot }[] = [];
     this.textureOrder.clear();
 
     // Levels above the highest dirty surface are not needed this frame.
@@ -776,13 +937,16 @@ export class Renderer {
         timings.pixels += width * height;
         const frost = frostFor(plan, level);
         started = performance.now();
-        let spot = spots.get(plan) ?? overflow.place(width, height);
+        const { direct } = slot;
+        let spot = direct
+          ? ([0, 0] as [number, number])
+          : (spots.get(plan) ?? overflow.place(width, height));
         if (!spot) {
           // More than the GL canvas holds: present what is drawn so far and start over at its top.
           this.drawJobs(gpu, jobs, viewport);
           jobs.length = 0;
-          timings.copy += this.copy(copies);
-          copies.length = 0;
+          timings.copy += this.take(copies);
+          copies = [];
           overflow.reset();
           spot = overflow.place(width, height);
         }
@@ -790,8 +954,9 @@ export class Renderer {
         const labels = this.labelsFor(gpu, plan, slot, scale);
         // The placeholder's origin in the GL canvas, so that `region` lands on `spot`.
         const origin = [spot[0] - region[0], spot[1] - region[1]] as const;
-        jobs.push({
+        const job: Job = {
           plan,
+          fill: direct !== null,
           x: origin[0],
           y: origin[1],
           region,
@@ -800,30 +965,62 @@ export class Renderer {
           labels,
           backdropKey: this.textureKey(target.texture),
           frostKey: frost ? this.textureKey(frost.texture) : -1,
-        });
+        };
         slot.signatureLo = plan.lo;
         slot.signatureHi = plan.hi;
-        copies.push({
-          slot,
-          x: spot[0],
-          y: spot[1],
-          width,
-          height,
-          dx: region[0],
-          dy: region[1],
-          canvasWidth: plan.width,
-          canvasHeight: plan.height,
-        });
+        slot.stillLo = plan.stillLo;
+        slot.stillHi = plan.stillHi;
+        slot.drawnAt = now;
+        if (this.desynchronized && plan.sigma > 0) {
+          slot.under.clear();
+          for (const lower of plans)
+            if (isUnder(lower, plan)) slot.under.set(lower.surface.id, shapesOnScreen(lower));
+        }
+        if (direct) alone.push({ job, slot });
+        else {
+          jobs.push(job);
+          copies.push({
+            slot,
+            x: spot[0],
+            y: spot[1],
+            width,
+            height,
+            dx: region[0],
+            dy: region[1],
+            canvasWidth: plan.width,
+            canvasHeight: plan.height,
+          });
+        }
         timings.glass += performance.now() - started;
       }
     }
     this.drawJobs(gpu, jobs, viewport);
     gl.disable(gl.SCISSOR_TEST);
-    timings.copy += this.copy(copies);
+    timings.copy += this.take(copies);
+    const area = ({ job }: { readonly job: Job }) => job.plan.width * job.plan.height;
+    alone.sort((a, b) => area(b) - area(a));
+    // Resizing the canvas waits for what was just drawn into it, so the least goes first.
+    if (settling) alone.reverse();
+    alone.forEach(({ job, slot }, index) => {
+      if (settling) this.resize(job.plan.width, job.plan.height);
+      else this.tighten(alone.slice(index).map((next) => next.job.plan));
+      timings.copy += this.handOver(gpu, job, slot, viewport);
+    });
+    this.settleLater(timings, now);
     gpu.meter.flush();
     gl.disable(gl.SCISSOR_TEST);
     this.sweep(gpu);
     return timings;
+  }
+
+  /** Have the last frame drawn again when stretched placeholders are due (see `SETTLE_MS`). */
+  private settleLater(timings: Timings, now: number): void {
+    for (const slot of this.slots.values()) {
+      if (!slot.stretched || slot.shown === null) continue;
+      const due = Math.max(1, this.drewAt + SETTLE_MS - now);
+      timings.held = timings.held ? Math.min(timings.held, due) : due;
+      return;
+    }
   }
 
   /**
@@ -832,6 +1029,7 @@ export class Renderer {
    */
   reset(): void {
     const gl = this.gl;
+    this.discard();
     for (const slot of this.slots.values()) deleteTarget(gl, slot.labels);
     this.slots.clear();
     this.kept.clear();
@@ -848,6 +1046,7 @@ export class Renderer {
     this.compactedAt = -Infinity;
     this.recentCount = 0;
     this.recentNext = 0;
+    this.drewAt = -Infinity;
     this.list.reset();
     this.atlas.reset();
     if (this.gpu) {
@@ -859,6 +1058,7 @@ export class Renderer {
 
   dispose(): void {
     const gl = this.gl;
+    this.discard();
     if (this.gpu) {
       this.gpu.painter.dispose();
       this.gpu.frost.dispose();
@@ -1341,11 +1541,11 @@ export class Renderer {
   /**
    * Draw the job's `region` (device px of the placeholder) of a surface's glass into the GL
    * canvas, with the placeholder's origin at the job's (x, y) there (outside the canvas when
-   * only a part is drawn).
+   * only a part is drawn), or stretched over all of it (see `handOver`).
    */
   private drawPlaceholder(
     gpu: Gpu,
-    { plan, x, y, region, backdrop, frost, labels }: Job,
+    { plan, fill, x, y, region, backdrop, frost, labels }: Job,
     viewport: { readonly width: number; readonly height: number },
   ): void {
     const surface = plan.surface;
@@ -1373,6 +1573,9 @@ export class Renderer {
       region,
     );
     if (isEmpty(local)) return;
+    // Canvas px per device px of the placeholder. The shader works in CSS px, whatever the scale.
+    const sx = fill ? this.canvas.width / width : 1;
+    const sy = fill ? canvasHeight / height : 1;
     gpu.glass.draw({
       surface,
       set: plan.set,
@@ -1380,12 +1583,17 @@ export class Renderer {
       targetWidth: this.canvas.width,
       targetHeight: canvasHeight,
       scissor: [
-        x + local[0],
-        canvasHeight - y - local[3],
-        x + local[2],
-        canvasHeight - y - local[1],
+        x + Math.floor(local[0] * sx),
+        canvasHeight - y - Math.ceil(local[3] * sy),
+        x + Math.ceil(local[2] * sx),
+        canvasHeight - y - Math.floor(local[1] * sy),
       ],
-      fragToLocal: [1 / dpr, -1 / dpr, -x / dpr - left, (canvasHeight - y) / dpr - top],
+      fragToLocal: [
+        1 / (sx * dpr),
+        -1 / (sy * dpr),
+        -x / dpr - left,
+        (canvasHeight / sy - y) / dpr - top,
+      ],
       pixel: 1 / dpr,
       backdrop: backdrop.texture,
       viewport,
@@ -1398,38 +1606,97 @@ export class Renderer {
     });
   }
 
-  /** Copy drawn regions of the GL canvas into their placeholders. Returns ms spent. */
-  private copy(copies: readonly Copy[]): number {
+  /**
+   * Take what is in the GL canvas now, for `copies`. Returns ms spent. One snapshot serves every
+   * placeholder: drawing the canvas itself into each would make the browser resolve its whole
+   * drawing buffer once per surface.
+   */
+  private take(copies: readonly Copy[]): number {
     if (!copies.length) return 0;
     const started = performance.now();
-    // One snapshot of the GL canvas for every placeholder: drawing the canvas itself into each
-    // would make the browser resolve its whole drawing buffer once per surface.
-    const frame = this.canvas.transferToImageBitmap();
-    for (const { slot, x, y, width, height, dx, dy, canvasWidth, canvasHeight } of copies) {
-      const context = slot.context;
-      if (slot.canvas.width !== canvasWidth || slot.canvas.height !== canvasHeight) {
-        slot.canvas.width = canvasWidth;
-        slot.canvas.height = canvasHeight;
-        // Resizing resets the 2D context state back to "source-over".
+    this.pictures.push({ bitmap: this.canvas.transferToImageBitmap(), copies });
+    return performance.now() - started;
+  }
+
+  /** Copy a drawn region into its placeholder. */
+  private copy(from: ImageBitmap, copy: Copy): void {
+    const { slot, x, y, width, height, dx, dy, canvasWidth, canvasHeight } = copy;
+    const context = slot.context;
+    if (!context) return;
+    if (width === canvasWidth && height === canvasHeight) {
+      if (slot.compositeOp !== "copy") {
+        context.globalCompositeOperation = "copy";
+        slot.compositeOp = "copy";
+      }
+    } else {
+      // "copy" would clear the rest of the placeholder: replace only this region.
+      if (slot.compositeOp !== "source-over") {
+        context.globalCompositeOperation = "source-over";
         slot.compositeOp = "source-over";
       }
-      if (width === canvasWidth && height === canvasHeight) {
-        if (slot.compositeOp !== "copy") {
-          context.globalCompositeOperation = "copy";
-          slot.compositeOp = "copy";
-        }
-      } else {
-        // "copy" would clear the rest of the placeholder: replace only this region.
-        if (slot.compositeOp !== "source-over") {
-          context.globalCompositeOperation = "source-over";
-          slot.compositeOp = "source-over";
-        }
-        context.clearRect(dx, dy, width, height);
-      }
-      context.drawImage(frame, x, y, width, height, dx, dy, width, height);
+      context.clearRect(dx, dy, width, height);
     }
-    frame.close();
-    return performance.now() - started;
+    context.drawImage(from, x, y, width, height, dx, dy, width, height);
+  }
+
+  private resize(width: number, height: number): void {
+    const { canvas } = this;
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== height) canvas.height = height;
+  }
+
+  /**
+   * Make the GL canvas large enough for each surface of this frame that is handed over, and, while
+   * things are `moving`, for what it already had room for: not all of it is drawn every frame.
+   */
+  private fit(drawn: readonly Plan[], moving: boolean): void {
+    let { width, height } = this.canvas;
+    let widest = 0;
+    let highest = 0;
+    for (const plan of drawn) {
+      if (!this.slots.get(plan.surface.id)?.direct) continue;
+      widest = Math.max(widest, plan.width);
+      highest = Math.max(highest, plan.height);
+    }
+    if (widest <= width && highest <= height) return;
+    if (!moving) width = height = 0;
+    this.resize(Math.max(width, widest), Math.max(height, highest));
+  }
+
+  /**
+   * Make the GL canvas smaller for the rest of a frame's handovers where that is worth a resize:
+   * a panel that opens with several controls in it needs a buffer for each at once.
+   */
+  private tighten(plans: readonly Plan[]): void {
+    if (plans.length < TIGHTEN_FROM) return;
+    const width = Math.max(...plans.map((plan) => plan.width));
+    const height = Math.max(...plans.map((plan) => plan.height));
+    if (width * height * 2 < this.canvas.width * this.canvas.height) this.resize(width, height);
+  }
+
+  /**
+   * Draw one surface over the whole GL canvas and take that. Returns ms spent.
+   *
+   * CSS scales whatever a placeholder shows to the placeholder's box, so its picture may be of
+   * any size as long as it has at least the pixels the box has on screen. That matters when a
+   * button moves along with a panel: a canvas resized to one and then the other costs WebKit new
+   * buffers and a copy of what the old ones held, 15 to 25 ms a frame, while shading some more
+   * pixels costs the GPU half a millisecond.
+   */
+  private handOver(
+    gpu: Gpu,
+    job: Job,
+    slot: Slot,
+    viewport: { readonly width: number; readonly height: number },
+  ): number {
+    const { width, height } = this.canvas;
+    slot.stretched = width !== job.plan.width || height !== job.plan.height;
+    // Stay this size as long as these keep coming.
+    this.recentCount = 0;
+    this.drawJobs(gpu, [job], viewport);
+    this.gl.disable(this.gl.SCISSOR_TEST);
+    const whole = { x: 0, y: 0, dx: 0, dy: 0, width, height };
+    return this.take([{ slot, ...whole, canvasWidth: width, canvasHeight: height }]);
   }
 
   /**
@@ -1438,9 +1705,15 @@ export class Renderer {
    * engines (Gecko reads it back), so it is kept close to what the dirty surfaces need: it grows
    * at once, and shrinks after a run of smaller frames. Resizing
    * reallocates the drawing buffer, so it is not done every frame. Empty when they don't fit
-   * even the largest canvas: the caller then packs as it goes and copies when full.
+   * even the largest canvas: the caller then packs as it goes and copies when full. With
+   * `besideDirect`, a surface is handed over this frame too: the canvas has room for it (see
+   * `fit`), and never shrinks below that.
    */
-  private place(plans: readonly Plan[], regions: Map<Plan, Box>): Map<Plan, [number, number]> {
+  private place(
+    plans: readonly Plan[],
+    regions: Map<Plan, Box>,
+    besideDirect: boolean,
+  ): Map<Plan, [number, number]> {
     const spots = this.spots;
     spots.clear();
     if (!plans.length) return spots;
@@ -1497,9 +1770,9 @@ export class Renderer {
       }
     }
     oversized ||= this.recentCount >= SHRINK_AFTER_FRAMES && areaNow > 2 * keepWidth * keepHeight;
-    if (!oversized && pack(this.canvas.width, this.canvas.height)) return spots;
-    this.canvas.width = Math.max(width, keepWidth);
-    this.canvas.height = Math.max(height, keepHeight);
+    if ((besideDirect || !oversized) && pack(this.canvas.width, this.canvas.height)) return spots;
+    this.canvas.width = Math.max(width, keepWidth, besideDirect ? this.canvas.width : 0);
+    this.canvas.height = Math.max(height, keepHeight, besideDirect ? this.canvas.height : 0);
     if (!pack(this.canvas.width, this.canvas.height)) spots.clear();
     return spots;
   }
@@ -1596,7 +1869,45 @@ function planSurface(surface: SurfaceFrame, facts: Facts, view: Box, dpr: number
     hi: 0,
     backdropLo: 0,
     backdropHi: 0,
+    stillLo: 0,
+    stillHi: 0,
   };
+}
+
+/** Whether `lower` can show in what `plan` reads. */
+const isUnder = (lower: Plan, plan: Plan): boolean =>
+  lower.surface.rank < plan.surface.rank && intersects(lower.footprint, plan.paint);
+
+const shapesOnScreen = ({ surface, scale, facts }: Plan): Box =>
+  toScreen(surface, scale, facts.shapes.inside);
+
+/**
+ * How far the glass under `plan` has moved since it was as in `before`, in sigmas of what blurs
+ * it: the frost of `plan`, or of a panel in between that it lies on.
+ */
+function shiftUnder(plan: Plan, plans: readonly Plan[], before: Map<number, Box>): number {
+  const own = shapesOnScreen(plan);
+  let shift = 0;
+  let count = 0;
+  for (const lower of plans) {
+    if (!isUnder(lower, plan)) continue;
+    count += 1;
+    const was = before.get(lower.surface.id);
+    if (!was) return Infinity;
+    const is = shapesOnScreen(lower);
+    let sigma = plan.sigma;
+    for (const between of plans)
+      if (
+        between.sigma > sigma &&
+        isUnder(lower, between) &&
+        isUnder(between, plan) &&
+        contains(shapesOnScreen(between), own)
+      )
+        sigma = between.sigma;
+    for (let side = 0; side < 4; side += 1)
+      shift = Math.max(shift, Math.abs(is[side]! - was[side]!) / sigma);
+  }
+  return count === before.size ? shift : Infinity;
 }
 
 /** A box in the surface's local CSS px on screen. */
@@ -1676,6 +1987,8 @@ function shapeFacts(surface: SurfaceFrame): ShapeFacts {
 function forget(slot: Slot): void {
   slot.signatureLo = NaN;
   slot.signatureHi = NaN;
+  slot.stillLo = NaN;
+  slot.stillHi = NaN;
   slot.shown = null;
 }
 

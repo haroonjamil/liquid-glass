@@ -18,6 +18,15 @@ const scope = globalThis as unknown as DedicatedWorkerGlobalScope;
 
 /** Slightly under a 120 Hz period, so timing jitter never makes the worker skip a refresh. */
 const MIN_GAP_MS = 6.25;
+/**
+ * Held on iOS and never touched. WebKit reports every canvas that is resized and every bitmap
+ * that is handed over to the garbage collector at its full size, several MB a frame, and collects
+ * once what was reported passes the size of the heap. This worker's heap is so small that it
+ * collected on nearly every frame of a moving menu, 2 to 4 ms each, for nothing. A buffer this
+ * size counts as heap, so it collects a few times a second at most; as nothing is ever written
+ * to it, it takes address space but no memory.
+ */
+const BALLAST_BYTES = 256 * 1024 * 1024;
 const TELEMETRY_EVERY_MS = 250;
 /** How often startup asks whether its shaders have linked, where it can without waiting. */
 const START_POLL_MS = 2;
@@ -48,10 +57,16 @@ let renderer: Renderer | null = null;
 let canvas: OffscreenCanvas | null = null;
 let desynchronized = false;
 let telemetry = false;
+let ballast: ArrayBuffer | null = null;
 let epoch = 0;
 let latest: FrameMessage | null = null;
 let timer: ReturnType<typeof setTimeout> | undefined;
+/** Draws the last frame again when it left something for later (see `Timings.held`). */
+let heldTimer: ReturnType<typeof setTimeout> | undefined;
 let lastDraw = -Infinity;
+/** Shows the frame that is drawn and waits for its moment (see `FrameMessage.due`). */
+let show: (() => void) | null = null;
+let showTimer: ReturnType<typeof setTimeout> | undefined;
 let startTimer: ReturnType<typeof setTimeout> | undefined;
 let warmTimer: ReturnType<typeof setTimeout> | undefined;
 /** Whether this scene has presented a frame (warming starts after it). */
@@ -142,6 +157,13 @@ function start(options: { desynchronized: boolean; telemetry: boolean; epoch?: n
   if (typeof OffscreenCanvas === "undefined") {
     fail("OffscreenCanvas is not available in workers here, so glass cannot be drawn");
     return;
+  }
+  if (desynchronized && !ballast) {
+    try {
+      ballast = new ArrayBuffer(BALLAST_BYTES);
+    } catch {
+      // Without the room for it, frames are only less even.
+    }
   }
   canvas = new OffscreenCanvas(256, 256);
   const gl = canvas.getContext("webgl2", { ...CONTEXT, desynchronized });
@@ -237,9 +259,12 @@ function reset(nextEpoch: number): void {
   epoch = nextEpoch;
   if (timer) clearTimeout(timer);
   timer = undefined;
+  clearTimeout(heldTimer);
   if (readbackTimer) clearTimeout(readbackTimer);
   readbackTimer = undefined;
   latest = null;
+  show = null;
+  clearTimeout(showTimer);
   lastDraw = -Infinity;
   if (warmTimer) clearTimeout(warmTimer);
   warmTimer = undefined;
@@ -253,7 +278,8 @@ function reset(nextEpoch: number): void {
 }
 
 function schedule(): void {
-  if (timer) return;
+  // One frame at a time: the next is drawn once this one is shown.
+  if (timer || show) return;
   const wait = lastDraw + MIN_GAP_MS - performance.now();
   if (wait <= 0) {
     draw();
@@ -269,12 +295,13 @@ function draw(): void {
   const frame = latest;
   latest = null;
   if (!frame) return;
+  clearTimeout(heldTimer);
   const started = performance.now();
   lastDraw = started;
   let timings: Timings | null = null;
   if (renderer && !renderer.lost) {
     try {
-      timings = renderer.render(frame);
+      timings = renderer.render(frame, frame.due !== undefined);
     } catch (error) {
       fail(messageOf(error));
     }
@@ -282,6 +309,36 @@ function draw(): void {
   scheduleReadback();
   // Acknowledging a blank frame would hide the CSS body and native labels.
   if (!timings || renderer?.lost) return;
+  const drawn = timings;
+  const spent = performance.now() - started;
+  const wait = frame.due === undefined ? 0 : frame.due - performance.timeOrigin - performance.now();
+  if (wait < 1) {
+    finish(frame, drawn, spent);
+    return;
+  }
+  show = () => {
+    show = null;
+    finish(frame, drawn, spent);
+    if (latest) schedule();
+  };
+  showTimer = setTimeout(() => show?.(), wait);
+}
+
+/** Show a drawn frame and tell the page. `spent` is how long drawing it took. */
+function finish(frame: FrameMessage, timings: Timings, spent: number): void {
+  const started = performance.now();
+  try {
+    timings.copy += renderer?.present() ?? 0;
+  } catch (error) {
+    fail(messageOf(error));
+    return;
+  }
+  if (timings.held) {
+    heldTimer = setTimeout(() => {
+      latest ??= { ...frame, due: undefined };
+      schedule();
+    }, timings.held);
+  }
   post({
     type: "presented",
     sequence: frame.sequence,
@@ -295,7 +352,7 @@ function draw(): void {
   }
   if (telemetry) {
     probeCommit();
-    count("worker.present", performance.now() - started);
+    count("worker.present", spent + performance.now() - started);
     count("worker.underlay", timings.underlay);
     count("worker.frost", timings.frost);
     count("worker.glass", timings.glass, timings.surfaces);
@@ -336,6 +393,9 @@ function setTelemetry(enabled: boolean): void {
 
 function dispose(): void {
   if (timer) clearTimeout(timer);
+  show = null;
+  clearTimeout(showTimer);
+  clearTimeout(heldTimer);
   if (startTimer) clearTimeout(startTimer);
   if (warmTimer) clearTimeout(warmTimer);
   if (telemetryTimer) clearTimeout(telemetryTimer);
@@ -343,6 +403,7 @@ function dispose(): void {
   renderer?.dispose();
   renderer = null;
   canvas = null;
+  ballast = null;
   scope.close();
 }
 

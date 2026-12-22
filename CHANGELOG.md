@@ -9,8 +9,10 @@
 - Added an opt-in FPS readout to demo previews and per-surface worker redraw timestamps
   via `scene.telemetry.subscribeFrames()`.
 - Restored the liquid morph on iOS for menus, selects and popovers with `replaceTrigger`.
-  Labels and the trigger face now follow the glass frames reported by the worker.
-  Standard popovers, dialogs and action sheets use Web Animations.
+  Only the glass moves: labels and controls fade in where they are, clipped to the glass frames
+  reported by the worker. Standard popovers open the same way, as live glass growing from the
+  trigger with its tip, and so do submenus and centered dialogs. Action sheets slide as a
+  Web Animation.
 - Folding tab labels now use a single set of keyframes on iOS. The demo measures the
   bar separately for minimize, expand and touch input.
 - Late iOS input samples run without waiting for another timer. The worker releases
@@ -21,8 +23,22 @@
   now draw their moving lenses on fixed canvases. Desktop Safari keeps its native frame loop.
 - Added `scene.glide()` for DOM motion between page paints, including press feedback
   and moving knobs on iOS.
-- Reduced iOS layout work during menu and popover transitions. Submenus scale the rendered
-  panel as a unit, and slider thumbs follow touch input directly.
+- Made motion on iPhone more even. The hidden scroll meant to keep the display at 120 Hz held up
+  the glass four times a second, so it is gone; a one-pixel animation keeps the rate by itself.
+  The worker shows every frame at the same point of the refresh cycle, and hands large panels
+  over without copying them. Content that moves with the glass now moves in time with it.
+- Fixed glass on iPhone that kept its old width for more than half a second while a wide surface
+  changed size, and tab bar labels that blinked as they went into the glass. Images loaded with
+  `crossorigin` are captured without decoding them an extra time on the main thread.
+- `scene.glide()` takes a plan of the motion to come, which iOS plays as one animation.
+- Reduced iOS layout work during menu and popover transitions. The menu under a stacked submenu is
+  no longer drawn again on every frame as it steps back, nor are the controls in a popover that
+  opens or moves. Slider thumbs follow touch input directly.
+- Scenes inside a scaled or transformed ancestor work: menus and popovers open at their trigger and
+  stay inside that ancestor, and labels in the glass are no longer cut off or left behind when the
+  scale changes.
+- A checked item in `GlassMenuActions` sits on a tile, as on iOS, instead of having a checkmark.
+- `GlassSearchField` no longer draws a focus ring by default. `focusRing` turns it on.
 
 ## 0.1.0
 

@@ -1,5 +1,5 @@
 import { clamp } from "../core/geometry";
-import { createSpring, springSet, springTo, stepSpring } from "../core/spring";
+import { createSpring, saveSprings, springSet, springTo, stepSpring } from "../core/spring";
 
 // UiUi FlexInteraction (LiquidLens variant). The velocity filter differentiates
 // successive samples of the drawn centre, including the previous frame's drift.
@@ -72,6 +72,14 @@ export function createDeform() {
   return {
     advance,
     reset,
+    save() {
+      const springs = saveSprings(channels);
+      const before = { position, velocity, acceleration, sampled, elapsed };
+      return () => {
+        springs();
+        ({ position, velocity, acceleration, sampled, elapsed } = before);
+      };
+    },
     get sx() {
       return width.value;
     },

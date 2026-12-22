@@ -2,13 +2,15 @@ import {
   contentBlur,
   morphFrame,
   retarget,
+  saveMorph,
   setFilter,
   stepMorph,
   type Morph,
 } from "../motion/menu";
 import type { Rect, Rgba } from "../protocol";
 import type { GlassScene, GlassSurfaceHandle } from "../scene/scene";
-import { pressBodies, prefersReducedMotion, runMotion } from "./hooks";
+import { forecast, lookAhead, type Ahead } from "../scene/ios/forecast";
+import { glideStyle, pressAhead, pressBodies, prefersReducedMotion, runMotion } from "./hooks";
 
 export type PanelGeometry = Pick<Parameters<typeof morphFrame>[1], "panel" | "button" | "side">;
 
@@ -71,6 +73,81 @@ export function syncFaceProxy(host: HTMLElement | null, button: Rect, trigger: H
   else host.removeAttribute("data-size");
 }
 
+/**
+ * Whether an opening morph is as good as done. The label spring has a long, subpixel tail. Don't
+ * redraw overlapping glass underneath a submenu while the last fractions of a pixel settle.
+ */
+const isOpen = (state: Morph) =>
+  Math.abs(state.open.value - 1) < 0.00015 &&
+  Math.abs(state.open.velocity) < 0.004 &&
+  Math.abs(state.scale.value - 1) < 0.0005 &&
+  Math.abs(state.scale.velocity) < 0.01 &&
+  Math.abs(state.kick.value) < 0.0003 &&
+  Math.abs(state.round.value) < 0.001;
+
+/** Whether the content is where it rests, near enough to take its transform off. */
+const isStill = (view: MorphView) =>
+  Math.abs(view.contentScale - 1) < 0.0005 &&
+  Math.abs(view.shift.x) < 0.05 &&
+  Math.abs(view.shift.y) < 0.05;
+
+// Never quite nothing: WebKit does not hand an animation with a singular scale to the compositor.
+const iconTransformOf = (view: MorphView) =>
+  `translate3d(${view.tx}px,${view.ty}px,0) scale(${Math.max(0.01, view.buttonScale)},${Math.max(0.01, view.buttonScaleY)})`;
+
+/**
+ * Holds back what the page paints until the glass drawn with it is on screen: the worker shows a
+ * frame a little after its tick. Gives the newest value whose glass is up, or nothing if no new
+ * one is.
+ */
+export function createGlassFollower<T>() {
+  const pending: { frame: number; value: T }[] = [];
+  let visible = false;
+  return {
+    /** Whether the worker has shown any of these frames yet. */
+    get visible() {
+      return visible;
+    },
+    push(scene: GlassScene, surface: GlassSurfaceHandle, value: T): T | undefined {
+      const { next, shown } = scene.frameOf(surface.element);
+      // The pacer can step the springs without posting a frame while the worker is busy, so
+      // several values can have the same frame. Only the last can ever appear on the canvas.
+      if (pending.at(-1)?.frame === next) pending.pop();
+      pending.push({ frame: next, value });
+      let latest: T | undefined;
+      while (pending[0] && pending[0].frame <= shown) latest = pending.shift()!.value;
+      visible ||= latest !== undefined;
+      return latest;
+    },
+  };
+}
+
+/** How many motions are holding each panel's controls. */
+const holds = new WeakMap<Element, number>();
+
+/**
+ * While a panel moves or changes shape on iOS, its glass controls keep the pictures they have:
+ * drawing each of them again costs more than a frame. Returns what ends it, once.
+ */
+export function holdControls(scene: GlassScene | null, panel: HTMLElement): () => void {
+  if (!scene?.controllers) return () => {};
+  holds.set(panel, (holds.get(panel) ?? 0) + 1);
+  panel.setAttribute("data-lg-revealing", "");
+  let held = true;
+  return () => {
+    if (!held) return;
+    held = false;
+    const left = holds.get(panel)! - 1;
+    holds.set(panel, left);
+    if (left) return;
+    panel.removeAttribute("data-lg-revealing");
+    scene.invalidate(panel);
+  };
+}
+
+/** How far each open panel's glass was given room to overhang, px. */
+const rooms = new WeakMap<GlassSurfaceHandle, number>();
+
 /** A single clock for the merging glass bodies, the trigger face and the clipped content. */
 export function animatePanelMorph({
   state,
@@ -116,40 +193,70 @@ export function animatePanelMorph({
     const reach = pull
       ? Math.max(-pull.x, -pull.y, pull.x + pull.width - b.width, pull.y + pull.height - b.height)
       : 0;
-    // Allocate once. Resizing the worker's canvas partway through the melt drops a frame.
-    surface.update({
-      overhang: Math.ceil(
-        Math.max(0, -b.x, -b.y, b.x + b.width - p.width, b.y + b.height - p.height) +
-          20 +
-          Math.max(8, reach),
-      ),
-    });
+    // Allocate once. Resizing the worker's canvas partway through the melt drops a frame, and
+    // holds the content back until the new size is on screen: closing keeps the room it opened with.
+    const room = Math.ceil(
+      Math.max(0, -b.x, -b.y, b.x + b.width - p.width, b.y + b.height - p.height) +
+        20 +
+        Math.max(8, reach),
+    );
+    if (opening || room > (rooms.get(surface) ?? 0)) {
+      rooms.set(surface, room);
+      surface.update({ overhang: room });
+    }
     trigger.setAttribute("data-lg-hidden", "");
   }
   if (glass) syncFaceProxy(proxy.current, start.button, trigger);
   const ios = scene?.controllers;
   const popover = mask.hasAttribute("data-lg-popover-clip");
-  if (popover && ios && surface && !instant) surface.element.setAttribute("data-lg-revealing", "");
-  const release = () => {
-    if (popover && surface?.element.hasAttribute("data-lg-revealing")) {
-      surface.element.removeAttribute("data-lg-revealing");
-      scene?.invalidate(surface.element);
-    }
-  };
+  const release = popover && surface && !instant ? holdControls(scene, surface.element) : () => {};
   let faceGone = false;
-  // The pacer can advance the springs without submitting a frame when the worker
-  // is busy. Keep the reveal, labels and trigger face on the same glass frame.
-  const pending: { frame: number; view: MorphView }[] = [];
+  const begun = performance.now();
+  // On iOS the page paints at half the glass's rate, so there only the glass moves: the content
+  // stays where it is laid out, clipped to the glass and fading in, which needs no more than that.
+  const still = popover || !!ios;
+  const follower = createGlassFollower<MorphView>();
+  let started = false;
+  const viewOf = (at: PanelGeometry, pressed: Rect | undefined) =>
+    morphFrame(state, { ...at, pressed, seedless: !glass, popover, still, radius });
+  const innerStyle = (view: MorphView) => {
+    const opacity = view.contentAlpha >= 0.999 ? "" : String(view.contentAlpha);
+    if (still) return { opacity };
+    const transform = isStill(view)
+      ? ""
+      : `translate3d(${view.shift.x}px,${view.shift.y}px,0) scale(${view.contentScale})`;
+    return { transform, opacity };
+  };
+  const faceStyle = (view: MorphView) =>
+    view.buttonScale > 0.01
+      ? {
+          opacity: view.iconAlpha < 0.01 ? "0" : String(view.iconAlpha),
+          transform:
+            view.buttonScale === 1 && view.buttonScaleY === 1 && !view.tx && !view.ty
+              ? ""
+              : iconTransformOf(view),
+        }
+      : { opacity: "0", transform: iconTransformOf(view) };
+  /** The rest of the morph on iOS, for what the compositor moves along with the glass. */
+  const lookOn = (at: PanelGeometry): Ahead<MorphView> => {
+    const press = glass ? pressAhead.get(trigger) : undefined;
+    const { panel: p, button: b } = at;
+    const place = [p.width, p.height, b.x, b.y, b.width, b.height].join();
+    return lookAhead(`${begun}:${place}:${press?.key}`, () => {
+      const pressed = press?.frames();
+      const held = glass ? pressBodies.get(trigger) : undefined;
+      let tick = 0;
+      return forecast({ save: () => saveMorph(state) }, (dt) => {
+        const moving = stepMorph(state, dt) && !(opening && isOpen(state));
+        const view = viewOf(at, pressed ? (pressed[tick++] ?? pressed.at(-1))?.body : held);
+        return { moving, view };
+      }).map((frame) => frame.view);
+    });
+  };
   const apply = (final = false) => {
     const at = geometry.current;
     if (!at) return;
-    let view = morphFrame(state, {
-      ...at,
-      pressed: glass ? pressBodies.get(trigger) : undefined,
-      seedless: !glass,
-      popover,
-      radius,
-    });
+    const view = viewOf(at, glass ? pressBodies.get(trigger) : undefined);
     const buttonTint =
       !popupTint?.current && trigger.hasAttribute("data-invalid") ? INVALID_SELECT_TINT : null;
     const shapes = [
@@ -158,45 +265,36 @@ export function animatePanelMorph({
     if (glass && view.buttonScale > 0.01)
       shapes.push(menuBody(view.button, Infinity, view.merge, 1, buttonTint));
     surface?.setShapes(shapes, "morph");
-    if (ios && scene && surface && !instant && !final) {
-      const { next, shown } = scene.frameOf(surface.element);
-      // Several unposted steps can have the same sequence. Only the last
-      // sample for that sequence can ever appear on the canvas.
-      if (pending.at(-1)?.frame === next) pending.pop();
-      pending.push({ frame: next, view });
-      let visible: MorphView | undefined;
-      while (pending[0] && pending[0].frame <= shown) visible = pending.shift()!.view;
-      if (!visible) {
-        // Seed the mask before the first paint. On a reversal keep the
+    const playing = ios && scene && surface && !instant && !final;
+    let clip: MorphView | undefined = view;
+    if (playing) {
+      // Growing, the content waits for the glass it lies on. Shrinking, it must not outlast it.
+      if (opening) clip = follower.push(scene, surface, view);
+      else if (!started) return;
+      if (opening && !follower.visible) {
+        // Seed the content before the first paint. On a reversal keep the
         // previous styles until the worker has presented the new direction.
-        if (state.open.value !== 0 || !opening) return;
-      } else view = visible;
+        if (state.open.value !== 0) return;
+        clip = view;
+      }
     }
-    const p = view.panel;
-    const { width: w, height: h } = at.panel;
-    mask.style.clipPath =
-      view.grown >= 0.998 && opening
-        ? ""
-        : `inset(${p.y}px ${w - p.x - p.width}px ${h - p.y - p.height}px ${p.x}px round ${view.corner}px)`;
-    if (!popover) {
-      const still =
-        Math.abs(view.contentScale - 1) < 0.0005 &&
-        Math.abs(view.shift.x) < 0.05 &&
-        Math.abs(view.shift.y) < 0.05;
-      inner.style.transformOrigin = still ? "" : view.anchorRest;
-      inner.style.transform = still
-        ? ""
-        : `translate3d(${view.shift.x}px,${view.shift.y}px,0) scale(${view.contentScale})`;
+    const ahead =
+      playing && !popover && glass && (!opening || follower.visible) ? lookOn(at) : undefined;
+    if (clip) {
+      const p = clip.panel;
+      const { width: w, height: h } = at.panel;
+      mask.style.clipPath =
+        clip.grown >= 0.998 && opening
+          ? ""
+          : `inset(${p.y}px ${w - p.x - p.width}px ${h - p.y - p.height}px ${p.x}px round ${clip.corner}px)`;
+    }
+    if (!still) {
+      inner.style.transformOrigin = isStill(view) ? "" : view.anchorRest;
       setFilter(inner, opening ? contentBlur(view.blur, view.contentAlpha) : "");
-    }
-    const fade = popover ? mask : inner;
-    fade.style.opacity = view.contentAlpha >= 0.999 ? "" : String(view.contentAlpha);
-    if (popover && opening && view.grown >= 0.998 && view.contentAlpha >= 0.999) release();
+      glideStyle(scene, inner, innerStyle(view));
+    } else if (clip) glideStyle(scene, popover ? mask : inner, innerStyle(clip));
     if (!replace) return;
-    const iconTransform =
-      glass && view.buttonScale > 0.01
-        ? `translate3d(${view.tx}px,${view.ty}px,0) scale(${view.buttonScale},${view.buttonScaleY})`
-        : "";
+    const iconTransform = glass && view.buttonScale > 0.01 ? iconTransformOf(view) : "";
     const iconOpacity = view.iconAlpha < 0.01 ? "0" : String(view.iconAlpha);
     const host = proxy.current;
     if (host && glass) {
@@ -208,11 +306,7 @@ export function animatePanelMorph({
       )
         return;
       faceGone = view.buttonScale <= 0.01;
-      host.style.opacity = view.buttonScale > 0.01 ? iconOpacity : "0";
-      host.style.transform =
-        view.buttonScale === 1 && view.buttonScaleY === 1 && !view.tx && !view.ty
-          ? ""
-          : iconTransform || "scale(0)";
+      glideStyle(scene, host, faceStyle(view), ahead?.plan(faceStyle));
       // Dissolve the invalid ring before the droplet neck forms, and restore it once absorbed.
       if (host.hasAttribute("data-invalid")) {
         const ring = Math.max(0, Math.min(1, 1 - view.grown / 0.14));
@@ -243,18 +337,9 @@ export function animatePanelMorph({
   const tick = (now: number) => {
     const dt = Math.max(0, (now - last) / 1000);
     last = Math.max(now, last);
+    started = true;
     const moving = stepMorph(state, dt);
-    // The label spring has a long, subpixel tail. Don't redraw overlapping
-    // glass underneath a submenu while the last fractions of a pixel settle.
-    const settled =
-      ios &&
-      opening &&
-      Math.abs(state.open.value - 1) < 0.00015 &&
-      Math.abs(state.open.velocity) < 0.004 &&
-      Math.abs(state.scale.value - 1) < 0.0005 &&
-      Math.abs(state.scale.velocity) < 0.01 &&
-      Math.abs(state.kick.value) < 0.0003 &&
-      Math.abs(state.round.value) < 0.001;
+    const settled = ios && opening && isOpen(state);
     if (settled) retarget(state, true, true);
     apply(!moving || !!settled);
     if (

@@ -60,11 +60,11 @@ import {
   preloadGlassEngine,
 } from "../src/react";
 
-test("the search focus ring defaults on and can be disabled per field", () => {
+test("the search focus ring is off unless a field asks for it", () => {
   const html = renderToString(
     <GlassScene>
       <GlassSearchField />
-      <GlassSearchField expandable focusRing={false} />
+      <GlassSearchField expandable focusRing />
       <GlassComposer onSend={() => {}} />
     </GlassScene>,
   );

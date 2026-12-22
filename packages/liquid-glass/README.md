@@ -188,8 +188,8 @@ the composer. The parent controls when the notice disappears.
 With `expandable`, the field reserves its full layout width while the glass expands from
 the magnifier. This keeps the canvas size fixed. Escape clears a query, then closes the field.
 
-Search shows a blue focus ring with a softer outer edge by default. If you provide your own
-focus indicator, use `<GlassSearchField focusRing={false} />` to hide both layers.
+A focused search field shows its caret and no ring, as on iOS. `<GlassSearchField focusRing />`
+adds a blue ring with a softer outer edge.
 
 ### Entrance motion and portals
 
@@ -370,25 +370,28 @@ Safari can limit page paints to 60 Hz even on a 120 Hz display.
 
 - **Rendering.** A MessageChannel and timer loop follows the phase of `requestAnimationFrame`.
   The worker draws into transferred OffscreenCanvas placeholders that can present between page
-  paints. Switch and slider lenses travel inside a stationary canvas. A hidden smooth scroller
-  encourages ProMotion to raise the refresh rate during motion and stops after the scene rests.
+  paints. It draws each frame at once and shows it at a set point of the refresh cycle, so every
+  frame stays on screen equally long. Switch and slider lenses travel inside a stationary canvas.
+  A one-pixel CSS animation has ProMotion refresh at 120 Hz during motion and stops after the
+  scene rests. The article adds a hidden scroll, which the scene leaves out: it isn't needed for
+  the rate and makes frames reach the screen unevenly.
 - **Touch.** Tabs, segments, switches, sliders, page controls and the color wheel use native
   scroll positions sampled twice per target frame. Pressable buttons also listen for passive
   touch moves so normal clicks and page scrolling still work. Mouse and pen keep pointer events.
-- **DOM motion.** `scene.glide(element, style)` writes inline styles and uses short Web Animations
-  for transforms, opacity and inset clips. Knobs and press feedback use this path.
-  Playback buffers 25 ms of samples. `scene.glideLead` estimates the
-  extra delay relative to the glass for predictable motion. A layout read during playback sees
-  the displayed position. Pass `null` for the style to cancel playback. Reduced motion and pages
-  already updating near 120 Hz use inline styles directly.
-- **Panels.** Menus and selects reveal their labels and trigger face with the glass frames
-  reported by the worker. Submenus use the scene clock for opening, reversal and dismissal.
-  Popovers with `replaceTrigger` morph around stationary controls. During the transition,
-  iOS reuses the rendered controls until their shapes change or the reveal finishes.
-  Standard popovers, dialogs and action sheets use Web Animations to move rendered glass
-  and content together.
+- **DOM motion.** `scene.glide(element, style, plan)` writes inline styles. With a `plan`, the
+  frames still to come if nothing else happens, the browser's compositor plays the rest of the
+  motion as one Web Animation, timed to match the glass, until the motion ends or changes course.
+  Knobs and press feedback use this path. A layout read during playback sees the displayed
+  position. Pass `null` for the style to cancel playback. Reduced motion and pages already
+  updating near 120 Hz use inline styles directly.
+- **Panels.** In menus, submenus, selects, popovers and dialogs only the glass moves, drawn by the
+  worker for every frame. Their content stays where it is laid out and fades in, clipped to the
+  glass on screen, because the page could only move it at 60 Hz. Glass controls inside a panel are
+  drawn one at a time as it opens and keep that picture until it stops. The menu under a stacked
+  submenu keeps its picture too while it steps back. Action sheets slide as one finished picture,
+  played by the compositor as a Web Animation.
 - **Tabs and sliders.** During a fold, WebKit plays the tab icons and labels from a single
-  set of spring keyframes. The worker still reshapes the bar and draws the interactive lens.
+  set of spring keyframes, timed to match the glass. The worker still reshapes the bar and draws the interactive lens.
   Slider drags position the lens and fill from the latest touch sample. The spring still
   controls the stretch and release.
 

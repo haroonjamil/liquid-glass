@@ -32,6 +32,8 @@ import {
   syncFaceProxy,
   type PanelGeometry,
 } from "./panel-morph";
+import { fixedContainer, frameOf, intoFrame } from "./fixed-frame";
+import { animateSubmenu, DISMISS_MS, recede, SEED, submenuFrame } from "./submenu-motion";
 import { GlassButton, useActionPress } from "./button";
 import type { GlassButtonProps } from "./button";
 import { mergeProps } from "./surface";
@@ -56,8 +58,6 @@ import {
  */
 const OPEN = { dampingRatio: 0.75, response: 0.35 };
 const CLOSE = { dampingRatio: 0.8, response: 0.49 };
-/** Where a submenu starts growing from: this share of its size. */
-const SEED = 0.4;
 
 /** Where focus goes as a panel opens; "selected" is its chosen row, or else its first. */
 export type FocusOnOpen = "first" | "last" | "selected" | "panel" | "none";
@@ -430,7 +430,6 @@ const TYPEAHEAD_MS = 600;
 /** The room a panel keeps from the window's edges, px. */
 const VIEWPORT_MARGIN = 8;
 // Mobile browsers can include the canvas's shadow overhang in innerHeight.
-const viewportHeight = () => document.documentElement.clientHeight || window.innerHeight;
 
 /**
  * Whether a pointer moving from `from` to `to` is heading into `box` (a submenu beside the
@@ -491,8 +490,8 @@ interface Placement {
 }
 
 /**
- * Where a panel of `size` goes for an `anchor` (viewport px): on `side`, lined up by `align`, kept
- * inside the window. "over" starts the panel at the anchor's near edge, covering it (a menu over
+ * Where a panel of `size` goes for an `anchor`: on `side`, lined up by `align`, kept inside
+ * `view` (the window, or what stands in for it: see `frameOf`). "over" starts the panel at the anchor's near edge, covering it (a menu over
  * its button, a context menu at the pointer); "beside" starts it past the far edge (a submenu
  * beside its row). It moves to the other side when that has more room than it needs and this one
  * hasn't, and is as tall as the room it has.
@@ -505,9 +504,9 @@ export function placePanel(
   offset: number,
   alignOffset: number,
   mode: "over" | "beside",
+  view: { readonly width: number; readonly height: number } = frameOf(null),
 ): Placement {
-  const vw = document.documentElement.clientWidth || window.innerWidth;
-  const vh = viewportHeight();
+  const { width: vw, height: vh } = view;
   const m = VIEWPORT_MARGIN;
   const vertical = side === "top" || side === "bottom";
   const start = vertical ? anchor.y : anchor.x;
@@ -722,6 +721,8 @@ function MenuPanel({
   });
   const mergedRef = useMergedRef<HTMLDivElement>(panel, surfaceRef, ref);
 
+  /** What the open panel's position is relative to; undefined until it's looked up. */
+  const container = useRef<HTMLElement | null>(undefined);
   /** Where the panel is, written to its style; also read by the morph. */
   const place = useCallback(() => {
     const node = panel.current;
@@ -729,12 +730,11 @@ function MenuPanel({
     if (!node || !inner) return;
     const anchorElement = menu.trigger.current;
     const point = menu.sub ? null : menu.point;
+    if (container.current === undefined) container.current = fixedContainer(node);
+    const frame = frameOf(container.current);
     let anchor: Rect | null = null;
-    if (point) anchor = { x: point.x, y: point.y, width: 0, height: 0 };
-    else if (anchorElement) {
-      const box = anchorElement.getBoundingClientRect();
-      anchor = { x: box.left, y: box.top, width: box.width, height: box.height };
-    }
+    if (point) anchor = intoFrame(frame, { left: point.x, top: point.y, width: 0, height: 0 });
+    else if (anchorElement) anchor = intoFrame(frame, anchorElement.getBoundingClientRect());
     if (!anchor) return;
     const parent = menu.stacked
       ? anchorElement?.closest<HTMLElement>("[data-lg-menu-popup]")
@@ -753,12 +753,12 @@ function MenuPanel({
       // layout: while the menu opens, its rows are still scaled and shifted on their way in.
       const edge = anchorElement.closest<HTMLElement>("[data-lg-menu-popup]");
       if (edge) {
-        const box = edge.getBoundingClientRect();
+        const box = intoFrame(frame, edge.getBoundingClientRect());
         const top = layoutTop(anchorElement, edge);
         anchor = {
-          x: box.left,
+          x: box.x,
           width: box.width,
-          y: top === null ? anchor.y : box.top + top,
+          y: top === null ? anchor.y : box.y + top,
           height: anchorElement.offsetHeight,
         };
       }
@@ -781,6 +781,7 @@ function MenuPanel({
       point || parent ? 0 : offset,
       parent ? 0 : menu.sub ? alignOffset - PANEL_INSET : alignOffset,
       (menu.sub && !parent) || keepTrigger ? "beside" : "over",
+      frame,
     );
     if (menu.sub)
       node.style.transformOrigin = parent ? "50% 0%" : next.side === "left" ? "100% 0%" : "0% 0%";
@@ -789,7 +790,7 @@ function MenuPanel({
     if (parent) {
       placedTop = Math.min(
         Math.max(VIEWPORT_MARGIN, anchor.y),
-        viewportHeight() - VIEWPORT_MARGIN - next.maxHeight,
+        frame.height - VIEWPORT_MARGIN - next.maxHeight,
       );
     } else if (alignItem && !menu.sub && !point && !keepTrigger) {
       const selected =
@@ -810,7 +811,7 @@ function MenuPanel({
         const desired = anchor.y + anchor.height / 2 - rowCenter;
         placedTop = Math.min(
           Math.max(VIEWPORT_MARGIN, desired),
-          viewportHeight() - VIEWPORT_MARGIN - next.maxHeight,
+          frame.height - VIEWPORT_MARGIN - next.maxHeight,
         );
       }
     }
@@ -870,6 +871,7 @@ function MenuPanel({
   // Placed before it paints, and again whenever the page under it moves or it changes size.
   useIsomorphicLayoutEffect(() => {
     if (!shown) return;
+    container.current = undefined;
     place();
     let frame = 0;
     const again = (event?: Event) => {
@@ -979,14 +981,34 @@ function MenuPanel({
         ? OPEN
         : CLOSE;
     const state = progress.current;
-    const parent = menu.stacked
-      ? menu.trigger.current?.closest<HTMLElement>("[data-lg-menu-popup]")
-      : null;
-    const labels = parent?.querySelector<HTMLElement>(":scope > [data-lg-menu-clip]");
+    const parent =
+      (menu.stacked && menu.trigger.current?.closest<HTMLElement>("[data-lg-menu-popup]")) || null;
+    const labels = parent?.querySelector<HTMLElement>(":scope > [data-lg-menu-clip]") ?? null;
     const releaseParent = () => {
       if (parent) parent.style.scale = "";
       if (labels) labels.style.opacity = "";
     };
+    if (scene?.controllers && !scene.error && surface && clip.current) {
+      const dismissing = !!menu.dismissing && !menu.open;
+      if (!prefersReducedMotion() && (dismissing || !menu.instant)) {
+        if (!dismissing) springTo(state, target, params);
+        return animateSubmenu({
+          state,
+          opening: menu.open,
+          dismissing,
+          stacked: !!menu.stacked,
+          geometry,
+          scene,
+          surface,
+          mask: clip.current,
+          parent,
+          labels,
+          row: menu.stacked ? menu.trigger.current : null,
+          radius,
+          onClosed: () => setShown(false),
+        });
+      }
+    }
     let last = performance.now();
     // Selection dismisses the entire stack. Fade the child on the parent's
     // clock rather than starting another glass morph or a compositor timeline.
@@ -1004,7 +1026,7 @@ function MenuPanel({
       };
       draw(0);
       const stop = runMotion(scene, (now) => {
-        const t = Math.max(0, Math.min(1, (now - start) / 84));
+        const t = Math.max(0, Math.min(1, (now - start) / DISMISS_MS));
         draw(t);
         if (t < 1) return true;
         springSet(state, 0);
@@ -1024,16 +1046,11 @@ function MenuPanel({
       if (menu.stacked && at && clip.current) {
         // Drive the parent and child from one spring, including during a reversal.
         // A separate CSS transition forces the scene to track a second animation.
-        if (parent) parent.style.scale = String(1 - 0.03125 * p);
-        if (labels) labels.style.opacity = String(1 - 0.5 * p);
-        const { width: w, height: h } = at.panel;
-        const start = Math.min(64, h);
-        const height = start + (h - start) * p;
-        const inset = (1 - p) * PANEL_INSET;
-        const box = { x: inset, y: 0, width: w - 2 * inset, height };
-        surface?.setShapes([menuBody(box, radius, 0, Math.min(1, p * 2.5))], "stack");
+        recede(parent, labels, p);
+        const { box, alpha } = submenuFrame(p, at, true, radius);
+        surface?.setShapes([menuBody(box, radius, 0, alpha)], "stack");
         clip.current.style.clipPath =
-          p >= 1 ? "" : `inset(0 ${inset}px ${h - height}px round ${radius}px)`;
+          p >= 1 ? "" : `inset(0 ${box.x}px ${at.panel.height - box.height}px round ${radius}px)`;
         node.style.opacity = String(Math.min(1, Math.max(0, p * 4)));
         return;
       }
@@ -1048,7 +1065,10 @@ function MenuPanel({
       springSet(state, target);
       apply();
       releaseParent();
-      if (menu.open && menu.stacked) surface?.setShapes([], "stack");
+      if (menu.open) {
+        surface?.setShapes([], "stack");
+        if (clip.current) clip.current.style.clipPath = "";
+      }
       if (!menu.open) setShown(false);
       return;
     }

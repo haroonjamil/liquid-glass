@@ -67,7 +67,7 @@ import { Sources } from "./sources";
 import { touchSvg } from "./svg";
 import { resetMetrics } from "./text";
 import type { ElementRecord } from "./types";
-import { rootWalk, Walker } from "./walk";
+import { rootWalk, scaleAround, Walker } from "./walk";
 
 export interface CaptureHost {
   /**
@@ -739,9 +739,21 @@ export function createCapture(
     walker.recull(record, state.id);
   }
 
+  let around = 1;
+  let widthSeen = Number.NaN;
+  /** Whether the scale around the scene changed: everything in it was drawn for the old one. */
+  function rescaled(): boolean {
+    const { width } = root.getBoundingClientRect();
+    if (width === widthSeen) return false;
+    widthSeen = width;
+    const before = around;
+    around = scaleAround(root);
+    return Math.abs(around - before) > 1e-3;
+  }
+
   function run(entries: [Element, Mode][], reculls: ScrollerState[], moved: ElementRecord[]): void {
     telemetry.time("page.capture", () => {
-      const first = !walker.records.has(root);
+      const first = rescaled() || !walker.records.has(root);
       const full = first || entries.some(([element, mode]) => element === root && mode === "deep");
       const targets = entries.map(([element]) => element);
       for (const state of reculls) targets.push(state.el ?? root);
@@ -749,7 +761,7 @@ export function createCapture(
       walker.begin(targets, full);
       try {
         if (first) {
-          walker.walk(root, rootWalk(), null, true);
+          walker.walk(root, rootWalk(root), null, true);
         } else {
           const ordered = entries.map(([element, mode]) => ({
             element,

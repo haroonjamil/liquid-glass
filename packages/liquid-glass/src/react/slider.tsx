@@ -4,7 +4,8 @@ import type { Appearance, MaterialKind } from "../protocol";
 // Pure value math with no imports: the thumb and fill are placed before the engine loads.
 import { snapValue, valueAt, valueFraction } from "../motion/range";
 import type { SliderRange } from "../motion/range";
-import { placeThumb, sliderFill, useThumbStage } from "./thumb-stage";
+import { forecast, lookAhead } from "../scene/ios/forecast";
+import { placeThumb, sliderFill, thumbTransform, useThumbStage } from "./thumb-stage";
 import {
   capturePointer,
   fitFace,
@@ -184,15 +185,31 @@ export function GlassSlider({
         const dir = direction.current;
         const half = thumbSize.width / 2;
         const length = width + thumbSize.width;
-        const overflow = Math.abs(frame.pull);
-        const stretch = overflow * engine.slider.stretch;
-        const thickness = 1 - (overflow / engine.slider.pullLimit) * engine.slider.trackSqueeze;
-        if (track.current && frame.pull !== applied.current.pull) {
-          scene.glide(track.current, {
-            transform: frame.pull
-              ? `translate3d(${dir * frame.pull * engine.slider.drift}px,0,0) scale(${1 + stretch / length},${thickness})`
-              : "",
-          });
+        const stretch = Math.abs(frame.pull) * engine.slider.stretch;
+        const trackTransform = (pull: number) => {
+          const overflow = Math.abs(pull);
+          const thickness = 1 - (overflow / engine.slider.pullLimit) * engine.slider.trackSqueeze;
+          return pull
+            ? `translate3d(${dir * pull * engine.slider.drift}px,0,0) scale(${1 + (overflow * engine.slider.stretch) / length},${thickness})`
+            : "";
+        };
+        const travelAt = (at: number, pull: number) =>
+          dir * (at * width + pull * (engine.slider.drift + engine.slider.stretch / 2));
+        // Under the finger the lens has replaced the face, so there is nothing to look ahead for.
+        const ahead =
+          frame.moving && !machine.pressed && width > 0
+            ? lookAhead(`${machine.revision}:${target}:${excess.current}:${width}`, () =>
+                forecast(machine, (t, at) =>
+                  machine.advance(t, now + at * 1000, target, excess.current, thumbSize, width),
+                ),
+              )
+            : undefined;
+        if (track.current && (ahead || frame.pull !== applied.current.pull)) {
+          scene.glide(
+            track.current,
+            { transform: trackTransform(frame.pull) },
+            ahead?.plan((f) => ({ transform: trackTransform(f.pull) })),
+          );
         }
         if (fill.current) {
           const filled = sliderFill(width + stretch, half, progress);
@@ -201,12 +218,15 @@ export function GlassSlider({
           fill.current.style.transform = `scaleX(${filled / (length + stretch)})`;
         }
         const opacity = 1 - frame.progress;
-        if (face.current && opacity !== applied.current.face)
-          scene.glide(face.current, { opacity: String(opacity) });
+        if (face.current && (ahead || opacity !== applied.current.face))
+          scene.glide(
+            face.current,
+            { opacity: String(opacity) },
+            ahead?.plan((f) => ({ opacity: String(1 - f.progress) })),
+          );
         applied.current = { position, face: opacity, pull: frame.pull };
         const base = dir === 1 ? 0 : width;
-        const travel =
-          dir * (progress * width + frame.pull * (engine.slider.drift + engine.slider.stretch / 2));
+        const travel = travelAt(progress, frame.pull);
         const shapes = engine.thumbShapes(thumbSize, frame, false, "slider");
         return {
           shapes: placeThumb(
@@ -216,7 +236,13 @@ export function GlassSlider({
             shapes,
             base,
             travel,
-            !machine.pressed && opacity > 0,
+            ahead?.plan((f) => ({
+              transform: thumbTransform(
+                thumbSize,
+                engine.thumbShapes(thumbSize, f, false, "slider"),
+                travelAt(Math.max(0, Math.min(1, f.position / width)), f.pull),
+              ),
+            })),
           ),
           moving: frame.moving,
         };

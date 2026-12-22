@@ -34,18 +34,14 @@ import { TONE_FADE_S } from "../core/tone";
  */
 
 export const boostClass = "lg-boost";
-export const boostPacerClass = "lg-boost-pacer";
 export const boostMarkClass = "lg-boost-mark";
 export const padClass = "lg-pad";
 export const padScrollerClass = "lg-pad-scroller";
 
-/** These scrollers supply input and display pacing. They never move a page anchor. */
+/** These scrollers only supply input. They never move a page anchor. */
 export function internalScroll(event: Event): boolean {
   const target = event.target;
-  return (
-    target instanceof Element &&
-    (target.classList.contains(boostPacerClass) || target.classList.contains(padScrollerClass))
-  );
+  return target instanceof Element && target.classList.contains(padScrollerClass);
 }
 export const tripwireClass = "lg-tripwire";
 export const freshClass = "lg-fresh";
@@ -54,9 +50,6 @@ const css = `
 [data-lg-canvas]{position:absolute;display:block;z-index:-1;pointer-events:none;margin:0;padding:0;border:0;max-width:none;max-height:none;background:none}
 [data-lg-surface]{isolation:isolate}
 .${boostClass}{position:fixed;top:0;left:0;width:1px;height:1px;pointer-events:none}
-.${boostPacerClass}{position:absolute;top:0;left:0;width:8px;height:8px;overflow:scroll;scrollbar-width:none;pointer-events:none}
-.${boostPacerClass}::-webkit-scrollbar{display:none}
-.${boostPacerClass}>*{visibility:hidden}
 .${boostMarkClass}{position:absolute;top:0;left:0;width:1px;height:1px;pointer-events:none;background:color-mix(in srgb,currentColor 1%,transparent);animation:lg-rate 1s linear infinite}
 @keyframes lg-rate{to{transform:translateX(1px)}}
 .${freshClass}{position:fixed;top:0;left:0;width:1px;height:1px;pointer-events:none;animation:lg-scroll-fresh linear both;animation-timeline:scroll(root)}
@@ -107,7 +100,7 @@ const css = `
 }
 @media (forced-colors:active){
   :where([data-lg-search-ring]){display:none}
-  :where([data-lg-field]:has(>[data-lg-search-ring]):has(>input:focus-visible)){outline:2px solid Highlight}
+  :where([data-lg-field=search]:has(>input:focus-visible)){outline:2px solid Highlight}
 }
 @media (prefers-reduced-motion:no-preference){
  :where([data-lg-expand=true])>input{transition:opacity 140ms ease-out 90ms}
@@ -342,6 +335,9 @@ const css = `
 :where([data-lg-menu-separator]){height:1px;margin:10px 18px;background:currentColor;opacity:.12;transform:scaleY(.75)}
 :where([data-lg-menu-actions]){display:flex;align-items:stretch}
 :where([data-lg-menu-actions]>[data-lg-menu-item]){flex:1;min-width:0;flex-direction:column;justify-content:center;gap:5px;min-height:58px;padding:4px 1px;font-size:12px;font-weight:550;line-height:16px}
+/* A choice in the strip is marked by the tile it sits on: there is no room beside it for a check. */
+:where([data-lg-menu-actions]>[data-lg-menu-item][aria-checked=true]){background:color-mix(in srgb,currentColor 7%,transparent)}
+:where([data-lg-menu-actions] [data-lg-menu-check]){display:none}
 :where([data-lg-menu-actions] [data-lg-menu-label]){flex:none;max-width:100%}
 :where([data-lg-menu-actions] [data-lg-menu-icon]){width:24px;height:24px}
 :where([data-lg-menu-back]){padding-inline-start:24px;font-weight:550;min-height:50px}

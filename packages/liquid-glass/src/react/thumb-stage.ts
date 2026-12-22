@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { Shape } from "../protocol";
+import type { GlidePlan } from "../scene/ios/glide";
 import type { GlassScene } from "../scene/scene";
 import { useIsomorphicLayoutEffect } from "./hooks";
 
@@ -30,6 +31,15 @@ export function useThumbStage(scene: GlassScene | null, initial: Size) {
   return { fixed, knob, setKnob, size, setSize };
 }
 
+/** The CSS that puts the fading face where the lens is. */
+export function thumbTransform(size: Size, shapes: readonly Shape[], travel: number): string {
+  const rect = shapes[0]?.rect;
+  const dx = rect ? rect.x + (rect.width - size.width) / 2 : 0;
+  const dy = rect ? rect.y + (rect.height - size.height) / 2 : 0;
+  const scale = rect ? ` scale(${rect.width / size.width},${rect.height / size.height})` : "";
+  return `translate3d(${travel + dx}px,${dy}px,0)${scale}`;
+}
+
 /** Place the lens in the fixed canvas and fit the fading face to the same rect. */
 export function placeThumb(
   scene: GlassScene,
@@ -38,18 +48,9 @@ export function placeThumb(
   shapes: Shape[],
   base: number,
   travel: number,
-  playback = true,
+  plan?: GlidePlan,
 ): Shape[] {
-  const rect = shapes[0]?.rect;
-  const dx = rect ? rect.x + (rect.width - size.width) / 2 : 0;
-  const dy = rect ? rect.y + (rect.height - size.height) / 2 : 0;
-  const scale = rect ? ` scale(${rect.width / size.width},${rect.height / size.height})` : "";
-  const transform = `translate3d(${travel + dx}px,${dy}px,0)${scale}`;
-  if (playback) scene.glide(knob, { transform });
-  else {
-    scene.glide(knob, null);
-    knob.style.transform = transform;
-  }
+  scene.glide(knob, { transform: thumbTransform(size, shapes, travel) }, plan);
   return shapes.map((shape) => ({
     ...shape,
     rect: { ...shape.rect, x: shape.rect.x + base + travel },

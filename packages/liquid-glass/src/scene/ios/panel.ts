@@ -1,5 +1,5 @@
 import { fromDomRect } from "../../core/geometry";
-import { springSet, stepSpring, type Spring } from "../../core/spring";
+import { stepSpring, type Spring } from "../../core/spring";
 import type { Rect } from "../../protocol";
 import type { GlassScene } from "../scene";
 
@@ -9,27 +9,36 @@ export const panelAnimationId = "lg-panel";
 // canvas with its labels. Otherwise each intermediate scale changes the backdrop.
 export const panelBoxes = new WeakMap<HTMLElement, Rect>();
 
-/** The popover mask only clips and fades already placed children. Both
- * observers resume normal tracking when the panel invalidates on release. */
+/** A popover's mask and an alert's content only clip and fade children already in place, and a menu
+ * stepping back under a submenu keeps its picture. Both observers resume normal tracking when the
+ * panel invalidates on release. */
 export function isRevealStyle({ attributeName, target }: MutationRecord): boolean {
   return (
     attributeName === "style" &&
     target instanceof HTMLElement &&
-    target.hasAttribute("data-lg-popover-clip") &&
-    target.parentElement?.hasAttribute("data-lg-revealing") === true
+    (target.hasAttribute("data-lg-receding") ||
+      (target.matches("[data-lg-popover-clip],[data-lg-dialog-content]") &&
+        target.parentElement?.hasAttribute("data-lg-revealing") === true))
   );
 }
 
-/** Undo the panel's presentation scale for glass controls drawn inside it. */
+/** WebKit lays boxes out on a grid of 1/64 px. */
+const snap = (value: number): number => Math.round(value * 64) / 64;
+
+/**
+ * Undo the panel's presentation scale for glass controls drawn inside it. The division leaves
+ * them a hair off, differently at every scale, and the worker draws whatever moves again: snapped,
+ * they stay where they are laid out.
+ */
 export function panelChildBox(child: DOMRect, panel: DOMRect, destination: Rect): Rect {
   if (!panel.width || !panel.height) return fromDomRect(child);
   const sx = destination.width / panel.width;
   const sy = destination.height / panel.height;
   return {
-    x: destination.x + (child.left - panel.left) * sx,
-    y: destination.y + (child.top - panel.top) * sy,
-    width: child.width * sx,
-    height: child.height * sy,
+    x: snap(destination.x + (child.left - panel.left) * sx),
+    y: snap(destination.y + (child.top - panel.top) * sy),
+    width: snap(child.width * sx),
+    height: snap(child.height * sy),
   };
 }
 
@@ -54,21 +63,10 @@ export function springSamples(state: Spring) {
   return values;
 }
 
-/** Play a retargeted spring once, preserving its velocity if the user reverses it. */
-export function playPanel(
-  scene: GlassScene,
-  state: Spring,
-  tracks: PanelTrack[],
-  done: () => void,
-): (() => void) | null {
-  return playTracks(scene, tracks, springSamples(state), {
-    releaseOnFinish: state.target === 1,
-    interrupt: (seconds) => stepSpring(state, seconds),
-    done: () => {
-      springSet(state, state.target);
-      done();
-    },
-  });
+export interface Playback {
+  stop(): void;
+  /** Have the first value show at `at` (`performance.now()` time), instead of right away. */
+  startAt(at: number): void;
 }
 
 /** Play all tracks on one timeline, retaining the closing frame until unmount. */
@@ -85,14 +83,12 @@ export function playTracks<T>(
     interrupt?: (seconds: number) => void;
     done?: () => void;
   } = {},
-): (() => void) | null {
+): Playback | null {
   if (!tracks.length || tracks.some(({ element }) => typeof element.animate !== "function"))
     return null;
   const animations: Animation[] = [];
   const panels = tracks
-    .filter(({ element }) =>
-      element.matches("[data-lg-menu-popup],[data-lg-popover],[data-lg-dialog-popup]"),
-    )
+    .filter(({ element }) => element.matches("[data-lg-dialog-popup]"))
     .map(({ element }) => ({
       element,
       box: { ...(panelBoxes.get(element) ?? fromDomRect(element.getBoundingClientRect())) },
@@ -132,9 +128,14 @@ export function playTracks<T>(
     done?.();
   };
   scene.requestFrame();
-  return () => {
-    if (finished && releaseOnFinish) return;
-    if (!finished) interrupt?.(Number(lead.currentTime) / 1000);
-    clear();
+  return {
+    stop() {
+      if (finished && releaseOnFinish) return;
+      if (!finished) interrupt?.(Number(lead.currentTime) / 1000);
+      clear();
+    },
+    startAt(at) {
+      for (const animation of animations) animation.startTime = at;
+    },
   };
 }

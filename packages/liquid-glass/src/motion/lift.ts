@@ -1,5 +1,12 @@
 import { clamp } from "../core/geometry";
-import { createSpring, springSet, springTo, stepSpring, type Spring } from "../core/spring";
+import {
+  createSpring,
+  saveSprings,
+  springSet,
+  springTo,
+  stepSpring,
+  type Spring,
+} from "../core/spring";
 
 // UiUi LiquidLensView. Geometry can overshoot while the optical mix stays bounded.
 const large = { response: 0.25, dampingRatio: 1, impulse: 0 };
@@ -56,6 +63,14 @@ export function createLensLift(small: boolean) {
       springSet(material, Number(raised));
     },
     advance,
+    save() {
+      const springs = saveSprings([size, material]);
+      const before = { time, raisedAt, lowerAt };
+      return () => {
+        springs();
+        ({ time, raisedAt, lowerAt } = before);
+      };
+    },
     get raised() {
       return size.target === 1;
     },

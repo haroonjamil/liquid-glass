@@ -676,6 +676,7 @@ export class GlassPass {
       gl.activeTexture(gl.TEXTURE0 + UNIT_BAR);
       this.bar = createTarget(gl, w, h);
       this.bound.framebuffer = undefined;
+      this.bound.scissor = false;
     }
     this.drawGlass({
       ...d,

@@ -1,6 +1,7 @@
 import { Children, useRef } from "react";
 import { GlassGroup, morphPose, morphScale, type GlassGroupProps } from "./group";
 import { glideStyle, useGlassScene, useIsomorphicLayoutEffect, useMergedRef } from "./hooks";
+import type { Ahead } from "../scene/ios/forecast";
 import { useGlassTransition } from "./transition";
 
 export interface GlassMorphProps extends GlassGroupProps {
@@ -10,6 +11,12 @@ export interface GlassMorphProps extends GlassGroupProps {
   gap?: number;
   /** Axis along which pieces spread out. Default: "horizontal". */
   orientation?: "horizontal" | "vertical";
+}
+
+/** The size of the pieces that split off, `progress` of the way out. */
+function pieceScale(progress: number): number {
+  const folded = 1 - Math.min(1, Math.max(0, progress));
+  return 1 - folded * folded;
 }
 
 /** Lay out glass children in a stable footprint. The first is also the collapsed control. */
@@ -27,21 +34,27 @@ export function GlassMorph({
   const merged = useMergedRef(host, ref);
   const scene = useGlassScene();
   const offsets = useRef<{ piece: HTMLElement; x: number; y: number }[]>([]);
-  const draw = (progress: number) => {
+  const draw = (progress: number, ahead?: Ahead<number>) => {
     const root = host.current;
     if (!root) return;
-    const folded = 1 - Math.min(1, Math.max(0, progress));
-    const scale = 1 - folded * folded;
-    const fade = Math.max(0, Math.min(1, (progress - 0.25) * 2));
-    morphScale.set(root, scale);
+    morphScale.set(root, pieceScale(progress));
     for (const [i, { piece, x, y }] of offsets.current.entries()) {
-      const pose = { x: x * (1 - progress), y: y * (1 - progress), scale: i === 0 ? 1 : scale };
-      if (scene?.controllers) morphPose.set(piece, pose);
-      else morphPose.delete(piece);
-      glideStyle(scene, piece, {
-        transform: `translate(${pose.x}px,${pose.y}px) scale(${pose.scale})`,
-        opacity: i === 0 ? "1" : String(fade * fade * (3 - 2 * fade)),
+      const poseAt = (p: number) => ({
+        x: x * (1 - p),
+        y: y * (1 - p),
+        scale: i === 0 ? 1 : pieceScale(p),
       });
+      const styleAt = (p: number) => {
+        const pose = poseAt(p);
+        const fade = Math.max(0, Math.min(1, (p - 0.25) * 2));
+        return {
+          transform: `translate(${pose.x}px,${pose.y}px) scale(${pose.scale})`,
+          opacity: i === 0 ? "1" : String(fade * fade * (3 - 2 * fade)),
+        };
+      };
+      if (scene?.controllers) morphPose.set(piece, poseAt(progress));
+      else morphPose.delete(piece);
+      glideStyle(scene, piece, styleAt(progress), ahead?.plan(styleAt));
     }
   };
   const spring = useGlassTransition(expanded, expanded, draw, {

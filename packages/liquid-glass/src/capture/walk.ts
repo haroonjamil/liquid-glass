@@ -207,7 +207,17 @@ function sameWalk(a: Walk, b: Walk): boolean {
   );
 }
 
-export function rootWalk(): Walk {
+/** The scale everything around `root` applies to it. Boxes are read off the screen, so include it. */
+export function scaleAround(root: Element): number {
+  let scale = 1;
+  for (let el = root.parentElement; el; el = el.parentElement) {
+    const style = getComputedStyle(el);
+    scale *= scaleOf(style.transform, style.scale, style.zoom);
+  }
+  return scale;
+}
+
+export function rootWalk(root: Element): Walk {
   const frame = { scroller: VIEWPORT, clip: 0 };
   return {
     owner: 0,
@@ -215,7 +225,7 @@ export function rootWalk(): Walk {
     abs: frame,
     fixed: { scroller: FIXED, clip: 0 },
     opacity: 1,
-    zoom: 1,
+    zoom: scaleAround(root),
     decorations: [],
     ellipsis: null,
     flexItem: false,

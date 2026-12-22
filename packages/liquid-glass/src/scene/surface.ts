@@ -239,6 +239,31 @@ export function canvasGeometry(
 }
 
 /**
+ * Which of the `boxes` a resized canvas is waiting to take (oldest first) belongs to the picture
+ * it shows now, or -1 while that is still the picture of the box it has.
+ *
+ * A picture is told by its size. Large glass on iOS may be handed one of another size than its box
+ * (see `handOver` in the renderer), which fits none of them: its frame tells it instead, as the
+ * page hears which was `presented` at about the time it shows.
+ */
+export function deliveredBox(
+  canvas: HTMLCanvasElement,
+  boxes: readonly {
+    readonly pixels: { readonly width: number; readonly height: number };
+    readonly frame: number;
+  }[],
+  presented: number,
+  dpr: number,
+): number {
+  const shows = (width: number, height: number) =>
+    Math.abs(canvas.width - width) <= 1 && Math.abs(canvas.height - height) <= 1;
+  const index = boxes.findLastIndex(({ pixels }) => shows(pixels.width, pixels.height));
+  const { width, height } = canvas.style;
+  if (index >= 0 || shows(parseFloat(width) * dpr, parseFloat(height) * dpr)) return index;
+  return boxes.findLastIndex(({ frame }) => frame <= presented);
+}
+
+/**
  * The CSS a sibling canvas needs to sit and move exactly like its surface: the same stacking
  * level, the surface's own opacity (its ancestors' applies to both), and every transform
  * (`transform`, `translate`, `rotate`, `scale`) folded into one, about the same origin.

@@ -12,7 +12,9 @@ import type { Ref, RefCallback } from "react";
 import type { Appearance, Radii, Rect, Shape } from "../protocol";
 import type { GlassScene, GlassSurfaceHandle, GlassTone, SurfaceOptions } from "../scene/scene";
 import type { DragPadHandlers } from "../scene/ios/drag-pad";
-import { writeInline, type GlideStyle } from "../scene/ios/glide";
+import type { PressFrame } from "../motion/press";
+import type { Ahead } from "../scene/ios/forecast";
+import { writeInline, type GlidePlan, type GlideStyle } from "../scene/ios/glide";
 import { panelAnimationId } from "../scene/ios/panel";
 import type { TelemetryReport } from "../scene/telemetry";
 // Types only: the engine is loaded on demand by `<GlassScene>`, never with the React entry.
@@ -52,6 +54,9 @@ export const GroupContext = createContext<GroupJoin | null>(null);
  * A menu takes over the exact stretched shape shown on the trigger's last frame.
  */
 export const pressBodies = new WeakMap<Element, Rect>();
+
+/** The rest of that press on iOS, for content that moves with it (see `GlassScene.glide`). */
+export const pressAhead = new WeakMap<Element, Ahead<PressFrame>>();
 
 /** Layout effect on the client, regular effect on the server to avoid SSR warnings. */
 export const useIsomorphicLayoutEffect =
@@ -558,8 +563,9 @@ export function glideStyle(
   scene: GlassScene | null,
   element: HTMLElement,
   style: GlideStyle | null,
+  plan?: GlidePlan,
 ): void {
-  if (scene) scene.glide(element, style);
+  if (scene) scene.glide(element, style, plan);
   else if (style) writeInline(element, style);
 }
 

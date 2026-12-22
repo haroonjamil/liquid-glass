@@ -22,6 +22,7 @@ import type {
 import { createPortal } from "react-dom";
 import type { Appearance, MaterialKind, Rect, Shape } from "../protocol";
 import { createSpring, springSet, springTo, stepSpring, type Spring } from "../core/spring";
+import { holdControls } from "./panel-morph";
 import { contentBlur, setFilter } from "../motion/menu";
 import { panelSampleHz, playTracks } from "../scene/ios/panel";
 import { ActionButton, GlassButton } from "./button";
@@ -95,9 +96,9 @@ function stepDialogMotion(motion: DialogMotion, dt: number): boolean {
   return moving;
 }
 
-// Keep the panel, backdrop and slide on the same timeline, with the original
+// Keep a sheet's slide, fade and backdrop on the same timeline, with the original
 // independent spring parameters. Sample a copy so reversals can resume in place.
-function dialogFrames(state: DialogMotion, sheet: boolean, opening: boolean) {
+function sheetFrames(state: DialogMotion, opening: boolean) {
   const sample = {
     scale: { ...state.scale },
     shift: { ...state.shift },
@@ -105,24 +106,19 @@ function dialogFrames(state: DialogMotion, sheet: boolean, opening: boolean) {
     scrim: { ...state.scrim },
   };
   const read = () => ({
-    transform: `translate3d(0,${sample.shift.value}px,0) scale(${sheet ? 1 : sample.scale.value})`,
+    transform: `translate3d(0,${sample.shift.value}px,0)`,
     opacity: clamp01(sample.alpha.value),
     backdrop: clamp01(sample.scrim.value),
   });
   const frames = [read()];
   for (let i = 0; i < panelSampleHz; i++) {
     stepDialogMotion(sample, 1 / panelSampleHz);
-    const settled = !sheet
-      ? (i + 1) / panelSampleHz >= ALERT_DURATION
-      : opening
-        ? Math.abs(sample.shift.value) < 0.05 &&
-          Math.abs(sample.shift.velocity) < 1 &&
-          (sheet ||
-            (Math.abs(sample.scale.value - 1) < 0.0005 &&
-              Math.abs(sample.scale.velocity) < 0.01)) &&
-          sample.scrim.value >= 0.998 &&
-          sample.alpha.value >= 0.998
-        : sample.alpha.value <= 0.008 && sample.scrim.value <= 0.008;
+    const settled = opening
+      ? Math.abs(sample.shift.value) < 0.05 &&
+        Math.abs(sample.shift.velocity) < 1 &&
+        sample.scrim.value >= 0.998 &&
+        sample.alpha.value >= 0.998
+      : sample.alpha.value <= 0.008 && sample.scrim.value <= 0.008;
     if (settled || i === panelSampleHz - 1) {
       for (const spring of Object.values(sample)) springSet(spring, spring.target);
       frames.push(read());
@@ -409,6 +405,10 @@ function DialogPanel({
     const instant = prefersReducedMotion();
     const useGlassBody = Boolean(surface && scene && !scene.error);
     aimDialogMotion(state, opening, instant, travel);
+    // On iOS the page paints at half the glass's rate, so only the glass of an alert moves: its
+    // content fades in where it is laid out, always inside glass that starts out larger.
+    const live = useGlassBody && !sheet && !instant && !!scene?.controllers;
+    const release = live ? holdControls(scene, node) : () => {};
 
     const apply = () => {
       const s = sheet ? 1 : Math.max(0.01, state.scale.value);
@@ -441,7 +441,8 @@ function DialogPanel({
         if (node.style.opacity) node.style.opacity = "";
         // The content follows the body the worker draws.
         glideStyle(scene, inner, {
-          transform: still ? "" : `translate3d(0,${dy.toFixed(2)}px,0) scale(${s.toFixed(4)})`,
+          transform:
+            still || live ? "" : `translate3d(0,${dy.toFixed(2)}px,0) scale(${s.toFixed(4)})`,
           opacity: a >= 0.998 ? "" : String(a),
         });
         setFilter(inner, contentBlur(blur, a));
@@ -459,6 +460,7 @@ function DialogPanel({
     };
 
     const finish = () => {
+      release();
       if (opening) {
         if (useGlassBody) surface?.setShapes([], "dialog");
         glideStyle(scene, node, null);
@@ -476,9 +478,9 @@ function DialogPanel({
       setShown(false);
     };
 
-    if (!instant && scene?.controllers && !scene.error && scrim.current) {
-      const frames = dialogFrames(state, sheet, opening);
-      const stop = playTracks(
+    if (sheet && !instant && scene?.controllers && !scene.error && scrim.current) {
+      const frames = sheetFrames(state, opening);
+      const playback = playTracks(
         scene,
         [
           { element: node, frame: ({ transform, opacity }) => ({ transform, opacity }) },
@@ -494,7 +496,7 @@ function DialogPanel({
           },
         },
       );
-      if (stop) return stop;
+      if (playback) return playback.stop;
     }
     apply();
     if (instant) {
@@ -525,7 +527,11 @@ function DialogPanel({
       return true;
     };
 
-    return runMotion(scene, tick, sheet);
+    const stop = runMotion(scene, tick, sheet);
+    return () => {
+      stop();
+      release();
+    };
   }, [dialog.open, shown, scene, surface, radius, placement]);
 
   // Focus entry and restore.

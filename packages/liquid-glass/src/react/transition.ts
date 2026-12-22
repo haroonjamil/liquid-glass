@@ -1,38 +1,38 @@
 import { useRef } from "react";
 import { createSpring, springSet, springTo, stepSpring } from "../core/spring";
-import { playPanel, type PanelTrack } from "../scene/ios/panel";
+import { forecastSprings, lookAhead, type Ahead } from "../scene/ios/forecast";
 import { prefersReducedMotion, runMotion, useGlassScene, useIsomorphicLayoutEffect } from "./hooks";
 
 /** Retarget from the current presentation, keeping the spring velocity on reversal. */
 export function useGlassTransition(
   open: boolean,
   initial: boolean,
-  draw: (progress: number) => void,
+  /** `ahead` plans the rest of the transition on iOS (see `GlassScene.glide`). */
+  draw: (progress: number, ahead?: Ahead<number>) => void,
   {
     enabled = true,
     onRest,
-    panelTracks,
     openResponse = 0.38,
     openDamping = 0.82,
     closeResponse = 0.28,
+    movesLayout = true,
   }: {
     enabled?: boolean;
     onRest?: () => void;
-    panelTracks?: () => PanelTrack[];
     openResponse?: number;
     openDamping?: number;
     closeResponse?: number;
+    /** Whether `draw` moves any glass element's box, rather than only shapes and clips. */
+    movesLayout?: boolean;
   } = {},
 ) {
   const scene = useGlassScene();
   const spring = useRef(createSpring(Number(initial)));
   const render = useRef(draw);
   const finish = useRef(onRest);
-  const tracks = useRef(panelTracks);
   useIsomorphicLayoutEffect(() => {
     render.current = draw;
     finish.current = onRest;
-    tracks.current = panelTracks;
   });
   useIsomorphicLayoutEffect(() => {
     const state = spring.current;
@@ -52,26 +52,24 @@ export function useGlassTransition(
       dampingRatio: open ? openDamping : 0.94,
       response: open ? openResponse : closeResponse,
     });
-    if (scene?.controllers && !scene.error && tracks.current) {
-      const stop = playPanel(scene, state, tracks.current(), () => {
-        render.current(target);
-        finish.current?.();
-      });
-      if (stop) return stop;
-    }
-    render.current(state.value);
-    let last = performance.now();
+    const start = performance.now();
+    let last = start;
+    const ahead = () =>
+      scene?.controllers
+        ? lookAhead(start, () => forecastSprings([state], () => state.value).map((f) => f.value))
+        : undefined;
+    render.current(state.value, ahead());
     return runMotion(
       scene,
       (now) => {
         const moving = stepSpring(state, Math.max(0, now - last) / 1000);
         last = Math.max(last, now);
-        render.current(state.value);
+        render.current(state.value, moving ? ahead() : undefined);
         if (!moving) finish.current?.();
         return moving;
       },
-      true,
+      movesLayout,
     );
-  }, [enabled, open, scene, openResponse, openDamping, closeResponse]);
+  }, [enabled, open, scene, openResponse, openDamping, closeResponse, movesLayout]);
   return spring;
 }
