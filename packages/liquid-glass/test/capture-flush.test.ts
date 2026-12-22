@@ -99,6 +99,7 @@ class FakeElement extends FakeNode {
   readonly attributes = new Map<string, string>();
   shadowRoot: null = null;
   assignedSlot: null = null;
+  overflow = "visible";
   scrollLeft = 0;
   scrollTop = 0;
   rect: Rect;
@@ -240,8 +241,8 @@ function fakeStyle(el: FakeElement): CSSStyleDeclaration {
     borderBottomRightRadius: "0px",
     borderBottomLeftRadius: "0px",
     boxShadow: "none",
-    overflowX: "visible",
-    overflowY: "visible",
+    overflowX: el.overflow,
+    overflowY: el.overflow,
     textOverflow: "clip",
     paddingTop: "0px",
     paddingRight: "0px",
@@ -691,4 +692,51 @@ test("idle-time capture of content no glass shows waits while the scene animates
     if (realNow) Object.defineProperty(performance, "now", realNow);
     else Reflect.deleteProperty(performance, "now");
   }
+});
+
+test("scrolling refreshes the outer capture margin in idle time, or immediately past halfway", () => {
+  const env = setupCaptureEnv();
+  const scroller = new FakeHTMLElement("div", { x: 0, y: 0, width: 400, height: 400 });
+  scroller.overflow = "auto";
+  const first = new FakeHTMLElement(
+    "div",
+    { x: 0, y: 820, width: 50, height: 50 },
+    "rgb(255, 0, 0)",
+  );
+  const second = new FakeHTMLElement(
+    "div",
+    { x: 0, y: 940, width: 50, height: 50 },
+    "rgb(0, 0, 255)",
+  );
+  scroller.append(first, second);
+  env.root.append(scroller);
+  const patches: DisplayListPatch[] = [];
+  const capture = createCapture(
+    env.root as unknown as HTMLElement,
+    {
+      surfaceOf: () => null,
+      surfaces: () => [],
+      send: (patch) => patches.push(patch),
+      requestFrame() {},
+      telemetry: createTelemetry({ enabled: false }),
+    },
+    { backdrop: [0, 0, 0, 1] },
+  );
+  env.runIdle();
+  patches.length = 0;
+  const scroll = (dy: number) => {
+    scroller.scrollTop += dy;
+    for (const item of [first, second]) item.rect = { ...item.rect, y: item.rect.y - dy };
+    env.root.dispatch("scroll", scroller);
+    capture.flush();
+  };
+  scroll(100);
+  expect(patches).toHaveLength(0);
+  env.runIdle();
+  expect(patches).toHaveLength(1);
+  expect(patches[0]?.upsert).toHaveLength(1);
+  scroll(220);
+  expect(patches).toHaveLength(2);
+  expect(patches[1]?.upsert).toHaveLength(1);
+  capture.destroy();
 });

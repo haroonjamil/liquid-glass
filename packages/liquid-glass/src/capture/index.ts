@@ -722,8 +722,10 @@ export function createCapture(
     if (!visible || !state.cull) return 0;
     const marginX = Math.max(visible.width, 256);
     const marginY = Math.max(visible.height, 256);
-    if (!contains(expand(state.cull, -marginX * 0.85, -marginY * 0.85), visible)) return 2;
-    if (!contains(expand(state.cull, -marginX * 0.5, -marginY * 0.5), visible)) return 1;
+    // A larger inset leaves a smaller safe window. Ask for idle time after
+    // using 15% of the margin, and insist on a refresh after using half.
+    if (!contains(expand(state.cull, -marginX * 0.5, -marginY * 0.5), visible)) return 2;
+    if (!contains(expand(state.cull, -marginX * 0.85, -marginY * 0.85), visible)) return 1;
     return 0;
   }
 
