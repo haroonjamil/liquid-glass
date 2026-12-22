@@ -582,3 +582,38 @@ test("selection ink and label coordinates follow the bar without leaking into ot
   expect(scaled?.[3]).toBeCloseTo(2 / 44, 6);
   expect(rest).toEqual(labels.map);
 });
+
+test("pill bounds follow fractional moves and the antialiasing width follows the draw scale", () => {
+  const recording = recordingGl();
+  const glass = new GlassPass(recording.gl);
+  const pill = (x: number): Shape => ({
+    ...shape(x),
+    role: "pill",
+    rect: { x, y: 1.25, width: 18.5, height: 19.5 },
+  });
+  const page = {};
+  const frame = (x: number, pixel: number) => {
+    recording.calls.length = 0;
+    glass.draw({ ...draw([shape(0), pill(2), pill(x)], page), pixel });
+    const boxes = recording
+      .named("uniform4fv")
+      .find((call) => recording.uniformName(call.args[0]) === "uBox")?.args[1];
+    const width = recording
+      .named("uniform1f")
+      .find((call) => recording.uniformName(call.args[0]) === "uPixel")?.args[1];
+    expect(width).toBe(pixel);
+    // Hover and selection keep independent centres and half extents, even when they overlap.
+    expect(boxes instanceof Float32Array && Array.from(boxes.subarray(4, 12))).toEqual([
+      11.25,
+      11,
+      9.25,
+      9.75,
+      x + 9.25,
+      11,
+      9.25,
+      9.75,
+    ]);
+  };
+  frame(14, 0.5);
+  frame(14.125, 1 / 3);
+});

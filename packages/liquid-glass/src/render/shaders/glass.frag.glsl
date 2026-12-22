@@ -342,6 +342,10 @@ vec4 pillsAt(vec2 p, out float selected) {
   int firstPill = uLensEnd;
 #endif
   for (int i = firstPill; i < uPillEnd; i += 1) {
+    // A pill has no shadow or hairline. Its distance is at least the distance
+    // outside its box, so beyond the AA ramp it contributes neither ink nor selection.
+    vec2 outside = abs(p - uBox[i].xy) - uBox[i].zw;
+    if (max(outside.x, outside.y) > 0.8 * uPixel + 0.0625) continue;
     float mask = coverage(shapeDistanceOnly(i, p));
     float c = mask * uShape[i].z;
     if (c <= 0.0) continue;
