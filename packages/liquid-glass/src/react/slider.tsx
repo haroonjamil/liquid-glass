@@ -64,6 +64,12 @@ type SliderStyle = CSSProperties & {
   "--lg-slider-fraction"?: number;
   "--lg-slider-fill"?: string;
 };
+
+/**
+ * A horizontal slider whose thumb follows the finger and lifts into a glass lens while held.
+ * The thumb is the focusable `role="slider"`: arrows step, Page Up/Down step by a tenth of the
+ * range, Home and End go to the ends.
+ */
 export function GlassSlider({
   value: valueProp,
   defaultValue,
