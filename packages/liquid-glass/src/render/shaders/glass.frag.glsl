@@ -418,6 +418,22 @@ float shadowAt(vec2 p) {
   return uShadow.z > 0.0 ? 1.0 - gaussianEdge(castDistance / uShadow.z) : coverage(castDistance);
 }
 
+// Deep, opaque interiors have no pull, lighting, hairline or shadow. Labels
+// and pills are still composited by groundAt at the same local sample position.
+vec3 interiorAt(int core, vec2 p, float tabLift) {
+  vec2 at = uBox[core].xy + (p - uBox[core].xy) / max(uShape[core].y, 1e-3);
+  vec3 body = behindAt(at);
+  if (uFrosted == 1) {
+    float share = sharpShare(0.0, uShapeLight[core], tabLift);
+    if (share > 1e-3) body = mix(body, sharpAt(at), share);
+  }
+  body = face(body * (1.0 - uParams.y));
+  if (uTint.a > 0.0) body = tinted(body, uTint);
+  if (uShapeTint[core].a > 0.0) body = tinted(body, uShapeTint[core]);
+  body += (1.0 - body) * pressLight(uShapeLight[core], tabLift);
+  return body;
+}
+
 vec4 groundAt(vec2 p, bool includeLabels, float spread, float tabLift) {
 #if defined(GLASS_MULTI) || defined(GLASS_EXTENDED)
   if (uBodyEnd <= 0) return vec4(0.0);
@@ -435,30 +451,21 @@ vec4 groundAt(vec2 p, bool includeLabels, float spread, float tabLift) {
   int core = int(uInterior.x);
   vec2 inBox = uBox[core].zw - abs(p - uBox[core].xy);
   float inset = max(uInterior.y, 0.8 * uPixel + spread) + 0.0625;
-  bool inside = uShape[core].z >= 1.0 && min(inBox.x, inBox.y) > max(safeD, inset);
-#else
-  const int core = 0;
-  vec2 inBox = -outBox;
-  float rMax = max(max(uRadii[0].x, uRadii[0].y), max(uRadii[0].z, uRadii[0].w));
-  float reach = rMax * (1.0 + SQUIRCLE);
-  bool inside = uShape[0].z >= 1.0 && min(inBox.x, inBox.y) > safeD &&
-    ((inBox.x > rMax && inBox.y > rMax) || inBox.x > reach || inBox.y > reach);
-#endif
-  // No pull, lighting, hairline or shadow at this depth. Labels and pills
-  // are still composited below, at the same local sample position.
-  if (inside) {
-    vec2 at = uBox[core].xy + (p - uBox[core].xy) / max(uShape[core].y, 1e-3);
-    body = behindAt(at);
-    if (uFrosted == 1) {
-      float share = sharpShare(0.0, uShapeLight[core], tabLift);
-      if (share > 1e-3) body = mix(body, sharpAt(at), share);
-    }
-    body = face(body * (1.0 - uParams.y));
-    if (uTint.a > 0.0) body = tinted(body, uTint);
-    if (uShapeTint[core].a > 0.0) body = tinted(body, uShapeTint[core]);
-    body += (1.0 - body) * pressLight(uShapeLight[core], tabLift);
+  if (uShape[core].z >= 1.0 && min(inBox.x, inBox.y) > max(safeD, inset)) {
+    body = interiorAt(core, p, tabLift);
     cover = 1.0;
   }
+#else
+  vec2 inBox = -outBox;
+  if (uShape[0].z >= 1.0 && min(inBox.x, inBox.y) > safeD) {
+    float rMax = max(max(uRadii[0].x, uRadii[0].y), max(uRadii[0].z, uRadii[0].w));
+    float reach = rMax * (1.0 + SQUIRCLE);
+    if ((inBox.x > rMax && inBox.y > rMax) || inBox.x > reach || inBox.y > reach) {
+      body = interiorAt(0, p, tabLift);
+      cover = 1.0;
+    }
+  }
+#endif
 #endif
   if (cover <= 0.0) {
     Field f = Field(1e6, vec2(0.0, -1.0), vec2(0.0), vec2(1.0), 0.0, 0.0, 0.0, 1.0, 0.0, vec4(0.0));
