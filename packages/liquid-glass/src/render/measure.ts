@@ -6,6 +6,7 @@ import {
   createTarget,
   deleteTarget,
   finishProgram,
+  drawState,
   type GL,
   linkDone,
   type PendingProgram,
@@ -113,7 +114,7 @@ export class BackdropMeter {
     const program = finishProgram(gl, pending);
     this.program = program;
     this.u = uniforms(gl, program, UNIFORMS);
-    gl.useProgram(program);
+    drawState(gl).use(program);
     gl.uniform1i(this.u.uBackdrop, 0);
     return true;
   }
@@ -200,7 +201,7 @@ export class BackdropMeter {
     }
     const gl = this.gl;
     this.draw();
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.target.framebuffer);
+    drawState(gl).readFrom(this.target.framebuffer);
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, readback.buffer);
     // Orphan storage before packing so Chromium keeps its async readback shadow copy without
     // warning about overwriting a previously fenced READ buffer.
@@ -226,12 +227,11 @@ export class BackdropMeter {
       queued.length = 0;
       return;
     }
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.target.framebuffer);
-    gl.viewport(0, 0, WIDTH, 1);
-    gl.enable(gl.SCISSOR_TEST);
-    gl.disable(gl.BLEND);
-    gl.useProgram(program);
-    gl.activeTexture(gl.TEXTURE0);
+    const state = drawState(gl);
+    state.framebuffer(this.target.framebuffer);
+    state.viewport(0, 0, WIDTH, 1);
+    state.blend(false);
+    state.use(program);
     for (let start = 0; start < queued.length;) {
       const first = queued[start]!;
       let end = start + 1;
@@ -254,8 +254,8 @@ export class BackdropMeter {
         this.boxes[o + 2] = box[2];
         this.boxes[o + 3] = box[3];
       }
-      gl.scissor(start, 0, count, 1);
-      gl.bindTexture(gl.TEXTURE_2D, first.backdrop);
+      state.scissor(start, 0, count, 1);
+      state.texture(0, first.backdrop);
       gl.uniform2f(u.uViewport, first.viewport.width, first.viewport.height);
       gl.uniform1i(u.uOffset, start);
       gl.uniform4fv(u.uBoxes, this.boxes, 0, count * 4);

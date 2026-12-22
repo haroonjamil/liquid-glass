@@ -8,6 +8,7 @@ import {
   createTarget,
   deleteTarget,
   finishProgram,
+  drawState,
   type GL,
   linkDone,
   type PendingProgram,
@@ -462,22 +463,6 @@ function sameMaterial(a: Material, b: Material): boolean {
   );
 }
 
-/**
- * GL state the last draw of a batch left, so the next skips setting it again. Only valid between
- * `beginBatch` and `endBatch`: other passes change it in between batches.
- */
-interface Bound {
-  program: GlassProgram | null;
-  framebuffer: WebGLFramebuffer | null | undefined;
-  scissor: boolean;
-  targetWidth: number;
-  targetHeight: number;
-  blend: boolean | null;
-  backdrop: WebGLTexture | null;
-  frost: WebGLTexture | null;
-  labels: WebGLTexture | null;
-}
-
 export class GlassPass {
   private readonly programs: (GlassProgram | null)[] = new Array<GlassProgram | null>(
     VARIANT_COUNT,
@@ -499,22 +484,9 @@ export class GlassPass {
   private readonly smoothing = new Float32Array(MAX_SHAPES);
   private readonly empty: WebGLTexture;
   private bar: Target | null = null;
-  private batching = false;
   /** Whether links run in the background (`KHR_parallel_shader_compile`) and can be watched. */
   readonly parallel: boolean;
   private readonly completion: number | null;
-  private readonly bound: Bound = {
-    program: null,
-    framebuffer: undefined,
-    scissor: false,
-    targetWidth: -1,
-    targetHeight: -1,
-    blend: null,
-    backdrop: null,
-    frost: null,
-    labels: null,
-  };
-
   /** Start compiling the primary single-body glass program without stalling on LINK_STATUS. */
   static begin(gl: GL): PendingProgram {
     return beginVariant(gl, GlassVariant.Single);
@@ -530,7 +502,7 @@ export class GlassPass {
       pending ?? beginVariant(gl, GlassVariant.Single),
     );
     this.empty = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, this.empty);
+    drawState(gl).texture(0, this.empty);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
   }
 
@@ -539,7 +511,7 @@ export class GlassPass {
     const program = finishProgram(gl, pending);
     const u = uniforms(gl, program, UNIFORMS);
     // The samplers' units never change.
-    gl.useProgram(program);
+    drawState(gl).use(program);
     gl.uniform1i(u.uBackdrop, UNIT_BACKDROP);
     gl.uniform1i(u.uFrost, UNIT_FROST);
     gl.uniform1i(u.uLabels, UNIT_LABELS);
@@ -592,8 +564,6 @@ export class GlassPass {
       } catch (error) {
         this.failed[variant] = [error];
       }
-      // `finish()` called `useProgram`: the program bound for the next draw is not known.
-      this.bound.program = null;
     }
     return linking;
   }
@@ -642,43 +612,12 @@ export class GlassPass {
     this.pending[variant] = null;
     ready = this.finish(started ?? beginVariant(this.gl, variant));
     this.programs[variant] = ready;
-    // `finish()` called `useProgram(ready)`; clear cached program binding so `draw` stays in sync.
-    this.bound.program = null;
     return ready;
-  }
-
-  /**
-   * Draws until `endBatch` follow one another with no other pass between them, so state they
-   * share (target, program, textures) is set once.
-   */
-  beginBatch(): void {
-    this.forget();
-    this.batching = true;
-  }
-
-  endBatch(): void {
-    this.batching = false;
-    this.forget();
-    this.gl.disable(this.gl.BLEND);
-  }
-
-  private forget(): void {
-    const bound = this.bound;
-    bound.program = null;
-    bound.framebuffer = undefined;
-    bound.scissor = false;
-    bound.targetWidth = -1;
-    bound.targetHeight = -1;
-    bound.blend = null;
-    bound.backdrop = null;
-    bound.frost = null;
-    bound.labels = null;
   }
 
   draw(d: GlassDraw): void {
     const [x0, y0, x1, y1] = d.scissor;
     if (x1 <= x0 || y1 <= y0) return;
-    if (!this.batching) this.forget();
     const lens = d.set.lensEnd === d.set.bodyEnd + 1 ? d.set.shapes[d.set.bodyEnd] : null;
     if (lens?.selectionLens && lens.lift > 0 && lens.alpha > 0) {
       this.drawTab(d, lens);
@@ -692,7 +631,6 @@ export class GlassPass {
         this.drawGlass(d);
       }
     }
-    if (!this.batching) this.gl.disable(this.gl.BLEND);
   }
 
   // Resolve the spectral fringe from the already refracted image. This keeps
@@ -730,10 +668,7 @@ export class GlassPass {
       const w = Math.max(this.bar?.width ?? 0, Math.ceil(width / 64) * 64);
       const h = Math.max(this.bar?.height ?? 0, Math.ceil(height / 64) * 64);
       deleteTarget(gl, this.bar);
-      gl.activeTexture(gl.TEXTURE0 + UNIT_BAR);
       this.bar = createTarget(gl, w, h);
-      this.bound.framebuffer = undefined;
-      this.bound.scissor = false;
     }
     this.drawGlass({
       ...d,
@@ -747,8 +682,7 @@ export class GlassPass {
     });
     const pass = this.programFor(GlassVariant.TabDispersion);
     this.bind(d, pass);
-    gl.activeTexture(gl.TEXTURE0 + UNIT_BAR);
-    gl.bindTexture(gl.TEXTURE_2D, this.bar.texture);
+    drawState(gl).texture(UNIT_BAR, this.bar.texture);
     gl.uniform2f(pass.u.uOrigin, x, y);
     // Reuse the exact corner geometry packed by drawGlass for the moving selection.
     const index = d.set.bodyEnd;
@@ -793,37 +727,13 @@ export class GlassPass {
     const { surface } = d;
     const { program, u } = glass;
     const [x0, y0, x1, y1] = d.scissor;
-    const bound = this.bound;
-
-    if (bound.framebuffer !== d.framebuffer) {
-      gl.bindFramebuffer(gl.FRAMEBUFFER, d.framebuffer);
-      bound.framebuffer = d.framebuffer;
-      bound.targetWidth = -1;
-    }
-    if (bound.targetWidth !== d.targetWidth || bound.targetHeight !== d.targetHeight) {
-      gl.viewport(0, 0, d.targetWidth, d.targetHeight);
-      bound.targetWidth = d.targetWidth;
-      bound.targetHeight = d.targetHeight;
-    }
-    if (!bound.scissor) {
-      gl.enable(gl.SCISSOR_TEST);
-      bound.scissor = true;
-    }
+    const state = drawState(gl);
+    state.framebuffer(d.framebuffer);
+    state.viewport(0, 0, d.targetWidth, d.targetHeight);
     // The shadow pass sets a separate scissor per strip.
-    if (glass !== this.programs[GlassVariant.Shadow]) gl.scissor(x0, y0, x1 - x0, y1 - y0);
-    if (bound.blend !== d.blend) {
-      if (d.blend) {
-        gl.enable(gl.BLEND);
-        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-      } else {
-        gl.disable(gl.BLEND);
-      }
-      bound.blend = d.blend;
-    }
-    if (bound.program !== glass) {
-      gl.useProgram(program);
-      bound.program = glass;
-    }
+    if (glass !== this.programs[GlassVariant.Shadow]) state.scissor(x0, y0, x1 - x0, y1 - y0);
+    state.blend(d.blend);
+    state.use(program);
     const held = glass.held;
 
     // Local CSS px to screen CSS px: a scale and an offset.
@@ -850,11 +760,7 @@ export class GlassPass {
       held.pixel = d.pixel;
     }
 
-    if (bound.backdrop !== d.backdrop) {
-      gl.activeTexture(gl.TEXTURE0 + UNIT_BACKDROP);
-      gl.bindTexture(gl.TEXTURE_2D, d.backdrop);
-      bound.backdrop = d.backdrop;
-    }
+    state.texture(UNIT_BACKDROP, d.backdrop);
   }
 
   /**
@@ -916,13 +822,9 @@ export class GlassPass {
     const material = surface.material;
     this.bind(d, glass);
     const { u, held } = glass;
-    const bound = this.bound;
+    const state = drawState(gl);
     const frost = d.frost?.texture ?? this.empty;
-    if (bound.frost !== frost) {
-      gl.activeTexture(gl.TEXTURE0 + UNIT_FROST);
-      gl.bindTexture(gl.TEXTURE_2D, frost);
-      bound.frost = frost;
-    }
+    state.texture(UNIT_FROST, frost);
     const frosted = d.frost ? 1 : 0;
     if (held.frosted !== frosted) {
       gl.uniform1i(u.uFrosted, frosted);
@@ -936,11 +838,7 @@ export class GlassPass {
       }
     }
     const labels = d.labels?.texture ?? this.empty;
-    if (bound.labels !== labels) {
-      gl.activeTexture(gl.TEXTURE0 + UNIT_LABELS);
-      gl.bindTexture(gl.TEXTURE_2D, labels);
-      bound.labels = labels;
-    }
+    state.texture(UNIT_LABELS, labels);
     const bar = set.shapes[0];
     const accent = d.labels && bar?.selectionColor;
     const labeled = accent ? 2 : d.labels ? 1 : bar?.selectionColor ? -1 : 0;
@@ -1116,7 +1014,7 @@ export class GlassPass {
   private strip(x: number, y: number, r: number, b: number): void {
     if (x >= r || y >= b) return;
     const gl = this.gl;
-    gl.scissor(x, y, r - x, b - y);
+    drawState(gl).scissor(x, y, r - x, b - y);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 

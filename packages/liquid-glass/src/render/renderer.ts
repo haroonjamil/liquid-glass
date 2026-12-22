@@ -18,6 +18,8 @@ import {
   completionQuery,
   createTarget,
   deleteTarget,
+  drawState,
+  forgetState,
   type GL,
   linkDone,
   type PendingProgram,
@@ -534,6 +536,7 @@ export class Renderer {
 
   /** Recreate GPU state and upload everything again from what the worker kept. */
   restore(gl: GL): void {
+    forgetState(gl);
     this.gl = gl;
     this.atlas.restore(gl);
     this.list.invalidate();
@@ -1092,7 +1095,7 @@ export class Renderer {
       if (target) this.measure(gpu, plan, target, viewport);
     }
     active.clear();
-    gl.disable(gl.SCISSOR_TEST);
+    drawState(gl).unclip();
     timings.copy += this.take(copies);
     const area = ({ job }: { readonly job: Job }) => job.plan.width * job.plan.height;
     alone.sort((a, b) => area(b) - area(a));
@@ -1105,7 +1108,7 @@ export class Renderer {
     });
     this.settleLater(timings, now);
     gpu.meter.flush();
-    gl.disable(gl.SCISSOR_TEST);
+    drawState(gl).unclip();
     gpu.backlog.add(performance.now());
     this.sweep(gpu);
     return timings;
@@ -1147,6 +1150,7 @@ export class Renderer {
     this.drewAt = -Infinity;
     this.list.reset();
     this.atlas.reset();
+    forgetState(gl);
     if (this.gpu) {
       this.gpu.painter.reset();
       this.gpu.frost.reset();
@@ -1372,12 +1376,11 @@ export class Renderer {
         this.sceneHeight,
       );
       if (isEmpty(pixels)) continue;
-      gl.bindFramebuffer(gl.FRAMEBUFFER, layer.target.framebuffer);
-      gl.viewport(0, 0, this.sceneWidth, this.sceneHeight);
-      gl.enable(gl.SCISSOR_TEST);
-      gl.scissor(pixels[0], pixels[1], pixels[2] - pixels[0], pixels[3] - pixels[1]);
-      gl.clearColor(r * a, g * a, b * a, a);
-      gl.clear(gl.COLOR_BUFFER_BIT);
+      const state = drawState(gl);
+      state.framebuffer(layer.target.framebuffer);
+      state.viewport(0, 0, this.sceneWidth, this.sceneHeight);
+      state.scissor(pixels[0], pixels[1], pixels[2] - pixels[0], pixels[3] - pixels[1]);
+      state.clear(r * a, g * a, b * a, a);
       gpu.painter.paint(
         0,
         layer.target,
@@ -1435,9 +1438,10 @@ export class Renderer {
       });
     }
     for (const { region, pixels } of regions) {
-      gl.disable(gl.SCISSOR_TEST);
-      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, source.framebuffer);
-      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, target.framebuffer);
+      const state = drawState(gl);
+      state.unclip();
+      state.framebuffer(target.framebuffer);
+      state.readFrom(source.framebuffer);
       gl.blitFramebuffer(
         pixels[0],
         pixels[1],
@@ -1450,8 +1454,6 @@ export class Renderer {
         gl.COLOR_BUFFER_BIT,
         gl.NEAREST,
       );
-      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
-      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
       // When surfaces on this level do not overlap each other (the normal case for distinct
       // ranks), draw all glass in one batch, then paint all their items in one batch: no GL
       // program/framebuffer ping-pong between surfaces.
@@ -1467,7 +1469,6 @@ export class Renderer {
           }
         }
       }
-      gpu.glass.beginBatch();
       if (disjoint) {
         const owners: number[] = [];
         for (const { plan, labels, frost } of prepared) {
@@ -1505,7 +1506,6 @@ export class Renderer {
           if (!(surface.labelsInGlass && labels) && gpu.painter.hasItems(surface.id))
             owners.push(surface.id);
         }
-        gpu.glass.endBatch();
         if (owners.length) {
           gpu.painter.paintMany(
             owners,
@@ -1549,17 +1549,14 @@ export class Renderer {
           });
           // Items on the surface (its DOM content) sit over its glass, unless the glass drew them.
           if (!(surface.labelsInGlass && labels) && gpu.painter.hasItems(surface.id)) {
-            gpu.glass.endBatch();
             gpu.painter.paint(
               surface.id,
               target,
               { space: 0, localOrigin: [0, 0], scale, region: pixels },
               this.atlas,
             );
-            gpu.glass.beginBatch();
           }
         }
-        gpu.glass.endBatch();
       }
       composed.push(pixelsToCss(pixels, scale));
     }
@@ -1598,10 +1595,10 @@ export class Renderer {
     hash.finish();
     const signature = `${this.list.ownerVersion(surface.id)}:${hash.lo}:${hash.hi}:${surface.bleed.join(",")}:${dpr}:${scale}`;
     if (slot.labelSignature !== signature) {
-      gl.bindFramebuffer(gl.FRAMEBUFFER, slot.labels.framebuffer);
-      gl.disable(gl.SCISSOR_TEST);
-      gl.clearColor(0, 0, 0, 0);
-      gl.clear(gl.COLOR_BUFFER_BIT);
+      const state = drawState(gl);
+      state.framebuffer(slot.labels.framebuffer);
+      state.unclip();
+      state.clear(0, 0, 0, 0);
       gpu.painter.paint(
         surface.id,
         slot.labels,
@@ -1628,11 +1625,11 @@ export class Renderer {
   ): void {
     if (!jobs.length) return;
     const gl = this.gl;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
-    gl.disable(gl.SCISSOR_TEST);
-    gl.clearColor(0, 0, 0, 0);
-    gl.clear(gl.COLOR_BUFFER_BIT);
+    const state = drawState(gl);
+    state.framebuffer(null);
+    state.viewport(0, 0, this.canvas.width, this.canvas.height);
+    state.unclip();
+    state.clear(0, 0, 0, 0);
     // Each job replaces its own rectangle of the canvas, so the order they are drawn in doesn't
     // show: drawn by program, backdrop, frost and material, one draw leaves most of the state
     // the next needs. They are measured in the order they came, which decides who waits when
@@ -1641,10 +1638,7 @@ export class Renderer {
     sorted.length = 0;
     for (const job of jobs) sorted.push(job);
     sorted.sort(byDrawState);
-    // Nothing but glass draws between here and the end of the batch.
-    gpu.glass.beginBatch();
     for (const job of sorted) this.drawPlaceholder(gpu, job, viewport);
-    gpu.glass.endBatch();
     sorted.length = 0;
     for (const { plan, backdrop } of jobs) this.measure(gpu, plan, backdrop, viewport);
   }
@@ -1847,7 +1841,7 @@ export class Renderer {
     // Stay this size as long as these keep coming.
     this.recentCount = 0;
     this.drawJobs(gpu, [job], viewport);
-    this.gl.disable(this.gl.SCISSOR_TEST);
+    drawState(this.gl).unclip();
     const whole = { x: 0, y: 0, dx: 0, dy: 0, width, height };
     return this.take([{ slot, ...whole, canvasWidth: width, canvasHeight: height }]);
   }
@@ -2036,7 +2030,8 @@ const isHidden = (plan: Plan): boolean => plan.surface.opacity <= 0;
 /** Whether `lower` can show in what `plan` reads. */
 const isUnder = (lower: Plan, plan: Plan): boolean =>
   !isHidden(lower) &&
-  lower.surface.rank < plan.surface.rank && intersects(lower.footprint, plan.paint);
+  lower.surface.rank < plan.surface.rank &&
+  intersects(lower.footprint, plan.paint);
 
 const shapesOnScreen = ({ surface, scale, facts }: Plan): Box =>
   toScreen(surface, scale, facts.shapes.inside);

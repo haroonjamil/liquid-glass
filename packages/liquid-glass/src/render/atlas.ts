@@ -1,4 +1,4 @@
-import { type GL, compileProgram, setSampling } from "./gl";
+import { drawState, type GL, compileProgram, setSampling } from "./gl";
 
 /**
  * Bitmaps live in a few large RGBA8 pages, packed in shelves, so a whole page of text runs and
@@ -263,7 +263,7 @@ export class Atlas {
   private addPage(width: number, height: number, dedicated: boolean): number {
     const gl = this.gl;
     const texture = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, texture);
+    drawState(gl).texture(0, texture, true);
     gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, width, height);
     setSampling(gl, gl.LINEAR);
     const page: Page = { texture, width, height, shelves: [], top: 0, dedicated };
@@ -320,7 +320,7 @@ export class Atlas {
       this.premultiplied(page.texture, place, image);
       return;
     }
-    gl.bindTexture(gl.TEXTURE_2D, page.texture);
+    drawState(gl).texture(0, page.texture, true);
     // Unpack flags are ignored for ImageBitmaps; the bitmap's own premultiplication is uploaded.
     gl.texSubImage2D(gl.TEXTURE_2D, 0, place.x, place.y, gl.RGBA, gl.UNSIGNED_BYTE, image);
   }
@@ -343,10 +343,9 @@ export class Atlas {
     const texture = gl.createTexture();
     const framebuffer = gl.createFramebuffer();
     const buffer = gl.createBuffer();
-    const previous = gl.getParameter(gl.FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
-    gl.bindTexture(gl.TEXTURE_2D, texture);
+    drawState(gl).texture(0, texture, true);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+    drawState(gl).framebuffer(framebuffer);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
     gl.bufferData(gl.PIXEL_PACK_BUFFER, 4, gl.STREAM_READ);
@@ -354,7 +353,7 @@ export class Atlas {
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
     const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
     gl.flush();
-    gl.bindFramebuffer(gl.FRAMEBUFFER, previous);
+    drawState(gl).framebuffer(null);
     gl.deleteFramebuffer(framebuffer);
     gl.deleteTexture(texture);
     image.close();
@@ -395,15 +394,14 @@ export class Atlas {
         const image = canvas.transferToImageBitmap();
         const texture = gl.createTexture();
         const framebuffer = gl.createFramebuffer();
-        const previous = gl.getParameter(gl.FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
-        gl.bindTexture(gl.TEXTURE_2D, texture);
+        drawState(gl).texture(0, texture, true);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
-        gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+        drawState(gl).framebuffer(framebuffer);
         gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
         const pixel = new Uint8Array(4);
         gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
         straight = (pixel[0] ?? 0) > 128;
-        gl.bindFramebuffer(gl.FRAMEBUFFER, previous);
+        drawState(gl).framebuffer(null);
         gl.deleteFramebuffer(framebuffer);
         gl.deleteTexture(texture);
         image.close();
@@ -425,12 +423,12 @@ export class Atlas {
       const scratch = gl.createTexture();
       const framebuffer = gl.createFramebuffer();
       if (!scratch || !framebuffer) return;
-      gl.bindTexture(gl.TEXTURE_2D, scratch);
+      drawState(gl).texture(0, scratch, true);
       // No mipmaps: without this the texture is incomplete and reads as transparent.
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
       const sampler = gl.getUniformLocation(program, "uImage");
-      gl.useProgram(program);
+      drawState(gl).use(program);
       gl.uniform1i(sampler, 0);
       this.premultiplier = {
         program,
@@ -440,19 +438,19 @@ export class Atlas {
       };
     }
     const { program, origin, scratch, framebuffer } = this.premultiplier;
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, scratch);
+    drawState(gl).texture(0, scratch, true);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+    drawState(gl).framebuffer(framebuffer);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, target, 0);
-    gl.viewport(place.x, place.y, place.width, place.height);
-    gl.disable(gl.SCISSOR_TEST);
-    gl.disable(gl.BLEND);
-    gl.useProgram(program);
+    const state = drawState(gl);
+    state.viewport(place.x, place.y, place.width, place.height);
+    state.unclip();
+    state.blend(false);
+    state.use(program);
     gl.bindVertexArray(null);
     gl.uniform2f(origin, place.x, place.y);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    state.framebuffer(null);
   }
 }
 

@@ -1,3 +1,4 @@
+import { createTarget, forgetState, drawState } from "../src/render/gl";
 import { expect, test } from "vite-plus/test";
 import type { Material, Shape, SurfaceFrame } from "../src/protocol";
 import {
@@ -130,13 +131,11 @@ test("a batch of glass sets shared state once and uploads only the shapes drawn"
   expect(samplers()).toEqual(["uBackdrop", "uFrost", "uLabels"]);
   recording.calls.length = 0;
   const page = {};
-  glass.beginBatch();
   glass.draw(draw([shape(0, [1, 0, 0, 0.5])], page));
   glass.draw(draw([shape(50)], page));
   glass.draw(draw([shape(10)], page));
-  glass.endBatch();
   expect(samplers()).toEqual([]);
-  expect(recording.named("useProgram")).toHaveLength(1);
+  expect(recording.named("useProgram")).toHaveLength(0);
   expect(recording.named("bindFramebuffer")).toHaveLength(1);
   expect(recording.named("viewport")).toHaveLength(1);
   expect(recording.named("enable")).toHaveLength(1);
@@ -151,15 +150,13 @@ test("a batch of glass sets shared state once and uploads only the shapes drawn"
   // A shape without a tint after one with: its slot is cleared, not left as it was.
   const last = tints.at(-1)?.args[1] as Float32Array;
   expect(Array.from(last.subarray(0, 4))).toEqual([0, 0, 0, 0]);
-  // The batch leaves blending off, as a single draw does.
+  // These draws replace pixels with blending off.
   expect(recording.named("disable").at(-1)?.args).toEqual([recording.gl.BLEND]);
 
   // Multi-body draws also batch together and upload only their shape count.
   recording.calls.length = 0;
-  glass.beginBatch();
   glass.draw(draw([shape(0), shape(50)], page));
   glass.draw(draw([shape(0), shape(30), shape(60)], page));
-  glass.endBatch();
   const multiTints = recording
     .named("uniform4fv")
     .filter((call) => recording.uniformName(call.args[0]) === "uShapeTint");
@@ -177,18 +174,14 @@ test("a batch sets a material once for surfaces whose materials are equal copies
       .named("uniform4f")
       .filter((call) => recording.uniformName(call.args[0]) === "uOptics")
       .map((call) => call.args[2]);
-  glass.beginBatch();
   glass.draw(draw([shape(0)], page, structuredClone(material)));
   glass.draw(draw([shape(50)], page, structuredClone(material)));
   glass.draw(draw([shape(0)], page, { ...material, bezel: 20 }));
   glass.draw(draw([shape(50)], page, { ...material, dim: 0.5, bezel: 20 }));
-  glass.endBatch();
   expect(bezels()).toEqual([12, 20, 20]);
   expect(recording.named("drawArrays")).toHaveLength(4);
   // A new batch still updates a material that differs from the last one.
-  glass.beginBatch();
   glass.draw(draw([shape(0)], page, structuredClone(material)));
-  glass.endBatch();
   expect(bezels()).toEqual([12, 20, 20, 12]);
 });
 
@@ -197,9 +190,7 @@ test("each linked program keeps its own shape and material uniforms across batch
   const glass = new GlassPass(recording.gl);
   const batch = (shapes: Shape[], style = material) => {
     recording.calls.length = 0;
-    glass.beginBatch();
     glass.draw(draw(shapes, {}, structuredClone(style)));
-    glass.endBatch();
     return recording.calls
       .filter((call) => call.name.startsWith("uniform"))
       .map((call) => recording.uniformName(call.args[0]));
@@ -231,16 +222,49 @@ test("reusing a shape array after a shorter upload updates changed tail elements
   expect(uploads[0]?.args[3]).toBe(12);
 });
 
-test("draws outside a batch restore context bindings each time", () => {
+test("draws reuse state until a target, upload or context change disturbs it", () => {
   const recording = recordingGl();
-  const glass = new GlassPass(recording.gl);
-  recording.calls.length = 0;
+  const { gl, calls } = recording;
+  const glass = new GlassPass(gl);
   const page = {};
-  glass.draw(draw([shape(0)], page));
-  glass.draw(draw([shape(0)], page));
-  expect(recording.named("useProgram")).toHaveLength(2);
-  expect(recording.named("bindFramebuffer")).toHaveLength(2);
-  expect(recording.named("bindTexture")).toHaveLength(6);
+  const job = draw([shape(0)], page);
+  glass.draw(job);
+  calls.length = 0;
+  glass.draw(job);
+  for (const name of [
+    "bindFramebuffer",
+    "bindTexture",
+    "useProgram",
+    "viewport",
+    "scissor",
+    "enable",
+    "disable",
+  ])
+    expect(recording.named(name)).toHaveLength(0);
+  expect(recording.named("drawArrays")).toHaveLength(1);
+
+  createTarget(gl, 64, 64);
+  calls.length = 0;
+  glass.draw(job);
+  expect(recording.named("bindTexture").map((call) => call.args[1])).toEqual([page]);
+  expect(recording.named("enable").map((call) => call.args[0])).toEqual([gl.SCISSOR_TEST]);
+
+  // An upload needs its own unit active even if it is still bound there.
+  const state = drawState(gl);
+  state.texture(4, {});
+  calls.length = 0;
+  state.texture(0, page, true);
+  expect(recording.named("activeTexture").map((call) => call.args[0])).toEqual([gl.TEXTURE0]);
+  expect(recording.named("bindTexture")).toHaveLength(0);
+
+  forgetState(gl);
+  calls.length = 0;
+  glass.draw(job);
+  expect(recording.named("useProgram")).toHaveLength(1);
+  expect(recording.named("bindFramebuffer")).toHaveLength(1);
+  expect(recording.named("bindTexture")).toHaveLength(3);
+  expect(recording.named("viewport")).toHaveLength(1);
+  expect(recording.named("scissor")).toHaveLength(1);
 });
 
 /**
@@ -252,7 +276,15 @@ function parallelGl(options: { failing?: string } = {}) {
   const sources = new Map<object, string>();
   const variants = new Map<object, string>();
   const done = new Set<string>();
+  let active: string | undefined;
+  const draws: (string | undefined)[] = [];
   const recording = recordingGl({
+    useProgram: (program: never) => {
+      active = variants.get(program);
+    },
+    drawArrays: () => {
+      draws.push(active);
+    },
     getExtension: (name: never) =>
       name === "KHR_parallel_shader_compile" ? { COMPLETION_STATUS_KHR: COMPLETION } : null,
     shaderSource: (shader: never, source: never) => {
@@ -272,8 +304,7 @@ function parallelGl(options: { failing?: string } = {}) {
     recording.named("getProgramParameter").filter((call) => call.args[1] !== COMPLETION);
   const linked = () =>
     recording.named("linkProgram").map((call) => variants.get(call.args[0] as object));
-  const used = () =>
-    recording.named("useProgram").map((call) => variants.get(call.args[0] as object));
+  const used = () => draws.splice(0);
   return { recording, done, statusChecks, linked, used };
 }
 
@@ -432,11 +463,9 @@ test("lifted tabs and segments share a dispersion texture while plain lenses ski
   const lens: Shape = { ...shape(10), role: "lens", lift: 1 };
   const segment: Shape = { ...lens, selectionLens: "segment" };
   const tab: Shape = { ...lens, selectionLens: "tab", magnify: 1.15 };
-  glass.beginBatch();
   for (const selection of [tab, segment, { ...segment, lift: 0 }, lens]) {
     glass.draw({ ...draw([shape(0), selection], {}), fragToLocal: [1, -1, 0, 40] });
   }
-  glass.endBatch();
   const kinds = recording
     .named("uniform1i")
     .filter((call) => recording.uniformName(call.args[0]) === "uLensKind")
@@ -488,11 +517,9 @@ test("the dispersion pass follows each selection's light direction, shine and sh
   const recording = recordingGl();
   const glass = new GlassPass(recording.gl);
   const lens: Shape = { ...shape(10), role: "lens", lift: 1, selectionLens: "tab" };
-  glass.beginBatch();
   for (const style of [{ ...material, lightAngle: 0, shine: 0.2, sheen: 0.08 }, material]) {
     glass.draw({ ...draw([shape(0), lens], {}, style), fragToLocal: [1, -1, 0, 40] });
   }
-  glass.endBatch();
   // The refraction and dispersion programs must agree on the material for each draw.
   const values = (method: string, uniform: string) =>
     recording
@@ -591,10 +618,8 @@ test("selection ink and label coordinates follow the bar without leaking into ot
     selectionColor: [0, 0.6, 1, 1],
   };
   const pill: Shape = { ...shape(0), role: "pill" };
-  glass.beginBatch();
   glass.draw({ ...draw([bar, pill], page), labels });
   glass.draw({ ...draw([shape(0), pill], page), labels });
-  glass.endBatch();
   const values = (call: string, uniform: string) =>
     recording
       .named(call)
@@ -728,7 +753,7 @@ test("a large draw never waits for the optional shadow link and partitions both 
     recording.calls.length = 0;
     glass.draw({ ...job, blend, fragToLocal: blend ? [0.5, 0.5, -100, -150] : job.fragToLocal });
     const y = blend ? 294 : 614;
-    expect(used()).toEqual(["GLASS_SINGLE", "GLASS_SHADOW"]);
+    expect(used()).toEqual(["GLASS_SINGLE", ...Array(4).fill("GLASS_SHADOW")]);
     expect(recording.named("scissor").map((call) => call.args)).toEqual([
       [194, y, 92, 92],
       [10, 20, 980, y - 20],
@@ -737,7 +762,7 @@ test("a large draw never waits for the optional shadow link and partitions both 
       [286, y, 704, 92],
     ]);
     expect(recording.named("drawArrays")).toHaveLength(5);
-    expect(recording.named("bindFramebuffer")).toHaveLength(1);
+    expect(recording.named("bindFramebuffer")).toHaveLength(0);
   }
   glass.dispose();
 });
@@ -749,6 +774,7 @@ test("only large exteriors of opaque, lens-free groups use shadow strips", () =>
   const a = { ...shape(0.25), merge: 12 };
   const b = { ...shape(20.5), merge: 12 };
   const paint = (...shapes: Shape[]) => {
+    forgetState(recording.gl);
     recording.calls.length = 0;
     glass.draw({
       ...draw(shapes, {}, floating()),

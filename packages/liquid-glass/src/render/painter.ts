@@ -12,6 +12,7 @@ import {
   beginProgram,
   DataTexture,
   finishProgram,
+  drawState,
   type GL,
   type PendingProgram,
   uniforms,
@@ -172,15 +173,15 @@ export class ItemPainter {
     this.program = finishProgram(gl, pending ?? ItemPainter.begin(gl));
     this.u = uniforms(gl, this.program, UNIFORMS);
     this.buffer = gl.createBuffer();
-    this.scroll = new DataTexture(gl, 1024);
-    this.scrollOnly = new DataTexture(gl, 1024);
-    this.owners = new DataTexture(gl, 2);
-    this.clips = new DataTexture(gl, 768);
+    this.scroll = new DataTexture(gl, 1024, UNIT_SCROLL);
+    this.scrollOnly = new DataTexture(gl, 1024, UNIT_SCROLL);
+    this.owners = new DataTexture(gl, 2, UNIT_OWNERS);
+    this.clips = new DataTexture(gl, 768, UNIT_CLIPS);
     this.empty = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, this.empty);
+    drawState(gl).texture(0, this.empty);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
     // The samplers' units never change.
-    gl.useProgram(this.program);
+    drawState(gl).use(this.program);
     gl.uniform1i(this.u.uScroll, UNIT_SCROLL);
     gl.uniform1i(this.u.uOwners, UNIT_OWNERS);
     gl.uniform1i(this.u.uClips, UNIT_CLIPS);
@@ -286,18 +287,13 @@ export class ItemPainter {
     if (!runs.length) return;
     if (!this.beginPaint(owner !== 0, target, options)) return;
     const gl = this.gl;
-    let boundPage: WebGLTexture | null = null;
     for (const run of runs) {
       const page = (run.page >= 0 ? atlas.texture(run.page) : null) ?? this.empty;
-      if (page !== boundPage) {
-        this.bind(UNIT_PAGE, page);
-        boundPage = page;
-      }
+      drawState(gl).texture(UNIT_PAGE, page);
       gl.bindVertexArray(this.vaoFor(run.start));
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, run.count);
     }
     gl.bindVertexArray(null);
-    gl.disable(gl.BLEND);
   }
 
   /** Paint several surface owners' items into `target` in one GL state setup. */
@@ -310,22 +306,17 @@ export class ItemPainter {
     if (!owners.length) return;
     if (!this.beginPaint(true, target, options)) return;
     const gl = this.gl;
-    let boundPage: WebGLTexture | null = null;
     for (let index = 0; index < owners.length; index += 1) {
       const group = this.groups.get(owners[index]!);
       if (!group || group.count === 0) continue;
       for (const run of group.runs) {
         const page = (run.page >= 0 ? atlas.texture(run.page) : null) ?? this.empty;
-        if (page !== boundPage) {
-          this.bind(UNIT_PAGE, page);
-          boundPage = page;
-        }
+        drawState(gl).texture(UNIT_PAGE, page);
         gl.bindVertexArray(this.vaoFor(run.start));
         gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, run.count);
       }
     }
     gl.bindVertexArray(null);
-    gl.disable(gl.BLEND);
   }
 
   /** Drop scene VAOs and versions while keeping the compiled shader and GL buffers for pooling. */
@@ -366,13 +357,12 @@ export class ItemPainter {
       this.owners.upload(table, Math.max(2, table.length / 4));
       this.ownersStale = false;
     }
-    gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
-    gl.viewport(0, 0, target.width, target.height);
-    gl.enable(gl.SCISSOR_TEST);
-    gl.scissor(x0, y0, x1 - x0, y1 - y0);
-    gl.enable(gl.BLEND);
-    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    gl.useProgram(this.program);
+    const state = drawState(gl);
+    state.framebuffer(target.framebuffer);
+    state.viewport(0, 0, target.width, target.height);
+    state.scissor(x0, y0, x1 - x0, y1 - y0);
+    state.blend(true);
+    state.use(this.program);
     const u = this.u;
     gl.uniform1i(u.uSpace, options.space);
     gl.uniform2f(u.uLocalOrigin, options.localOrigin[0], options.localOrigin[1]);
@@ -382,16 +372,10 @@ export class ItemPainter {
     gl.uniform1i(u.uOnly, options.only ? 1 : 0);
     if (options.only) {
       this.scrollOnly.upload(options.only, Math.max(1, options.only.length / 4));
-      this.bind(UNIT_SCROLL, this.scrollOnly.texture);
-    } else this.bind(UNIT_SCROLL, this.scroll.texture);
-    this.bind(UNIT_OWNERS, this.owners.texture);
-    this.bind(UNIT_CLIPS, this.clips.texture);
+      state.texture(UNIT_SCROLL, this.scrollOnly.texture);
+    } else state.texture(UNIT_SCROLL, this.scroll.texture);
+    state.texture(UNIT_OWNERS, this.owners.texture);
+    state.texture(UNIT_CLIPS, this.clips.texture);
     return true;
-  }
-
-  private bind(unit: number, texture: WebGLTexture): void {
-    const gl = this.gl;
-    gl.activeTexture(gl.TEXTURE0 + unit);
-    gl.bindTexture(gl.TEXTURE_2D, texture);
   }
 }

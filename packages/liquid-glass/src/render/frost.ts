@@ -3,6 +3,7 @@ import {
   createTarget,
   deleteTarget,
   finishProgram,
+  drawState,
   type GL,
   type PendingProgram,
   type Target,
@@ -140,9 +141,9 @@ export class FrostCache {
       "uGamma",
     ] as const);
     this.uBlur = uniforms(gl, this.blur, ["uSource", "uAxis", "uTaps", "uWeights"] as const);
-    gl.useProgram(this.down);
+    drawState(gl).use(this.down);
     gl.uniform1i(this.uDown.uSource, 0);
-    gl.useProgram(this.blur);
+    drawState(gl).use(this.blur);
     gl.uniform1i(this.uBlur.uSource, 0);
   }
 
@@ -264,14 +265,13 @@ export class FrostCache {
     const down = kernelRegion(cells, entry.taps, entry.taps, bounds);
     const across = kernelRegion(cells, 0, entry.taps, bounds);
 
-    gl.disable(gl.BLEND);
-    gl.enable(gl.SCISSOR_TEST);
-    gl.viewport(0, 0, entry.width, entry.height);
+    const state = drawState(gl);
+    state.blend(false);
+    state.viewport(0, 0, entry.width, entry.height);
 
-    gl.useProgram(this.down);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, scratch.down.framebuffer);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, source.target.texture);
+    state.use(this.down);
+    state.framebuffer(scratch.down.framebuffer);
+    state.texture(0, source.target.texture);
     gl.uniform2f(this.uDown.uSourceSize, source.target.width, source.target.height);
     const texelsPerCell = (c * source.target.width) / viewport.width;
     gl.uniform1f(this.uDown.uCell, texelsPerCell);
@@ -280,17 +280,17 @@ export class FrostCache {
     gl.uniform1f(this.uDown.uGamma, entry.gamma);
     drawRegion(gl, down);
 
-    gl.useProgram(this.blur);
+    state.use(this.blur);
     gl.uniform1i(this.uBlur.uTaps, entry.taps);
     gl.uniform1fv(this.uBlur.uWeights, entry.weights);
 
-    gl.bindFramebuffer(gl.FRAMEBUFFER, scratch.across.framebuffer);
-    gl.bindTexture(gl.TEXTURE_2D, scratch.down.texture);
+    state.framebuffer(scratch.across.framebuffer);
+    state.texture(0, scratch.down.texture);
     gl.uniform2i(this.uBlur.uAxis, 1, 0);
     drawRegion(gl, across);
 
-    gl.bindFramebuffer(gl.FRAMEBUFFER, entry.blurred.framebuffer);
-    gl.bindTexture(gl.TEXTURE_2D, scratch.across.texture);
+    state.framebuffer(entry.blurred.framebuffer);
+    state.texture(0, scratch.across.texture);
     gl.uniform2i(this.uBlur.uAxis, 0, 1);
     drawRegion(gl, cells);
   }
@@ -422,7 +422,7 @@ function kernelRegion(cells: Region, x: number, y: number, bounds: Box): Region 
 
 function drawRegion(gl: GL, region: Region): void {
   for (const [left, top, right, bottom] of region) {
-    gl.scissor(left, top, right - left, bottom - top);
+    drawState(gl).scissor(left, top, right - left, bottom - top);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 }

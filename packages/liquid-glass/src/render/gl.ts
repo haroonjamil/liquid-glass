@@ -7,6 +7,117 @@
 
 export type GL = WebGL2RenderingContext;
 
+/**
+ * All passes share the worker's context. A state change is a message to WebKit's GPU
+ * process, even if the previous pass left exactly the state the next one needs.
+ * Keep these bindings here, including when allocating targets or uploading images.
+ * Deleted objects cannot be requested again. Forget everything on pool reset and
+ * context restoration (which can return the very same JS context).
+ */
+const states = new WeakMap<GL, DrawState>();
+
+export function drawState(gl: GL): DrawState {
+  let state = states.get(gl);
+  if (!state) {
+    state = new DrawState(gl);
+    states.set(gl, state);
+  }
+  return state;
+}
+
+export function forgetState(gl: GL): void {
+  states.delete(gl);
+}
+
+class DrawState {
+  private program?: WebGLProgram;
+  private draw?: WebGLFramebuffer | null;
+  private read?: WebGLFramebuffer | null;
+  private unit = -1;
+  private textures: WebGLTexture[] = [];
+  private blending?: boolean;
+  private blendSet = false;
+  private clipping?: boolean;
+  private view = [-1, -1, -1, -1];
+  private clip = [-1, -1, -1, -1];
+  private color = [-1, -1, -1, -1];
+
+  constructor(private readonly gl: GL) {}
+
+  use(program: WebGLProgram): void {
+    if (this.program === program) return;
+    this.gl.useProgram(program);
+    this.program = program;
+  }
+
+  framebuffer(target: WebGLFramebuffer | null): void {
+    if (this.draw === target) return;
+    this.gl.bindFramebuffer(this.gl.FRAMEBUFFER, target);
+    this.draw = this.read = target;
+  }
+
+  /** Blits can leave a separate read binding. Select it explicitly before any readback. */
+  readFrom(source: WebGLFramebuffer): void {
+    if (this.read === source) return;
+    this.gl.bindFramebuffer(this.gl.READ_FRAMEBUFFER, source);
+    this.read = source;
+  }
+
+  /** Uploads also need the right unit active when its texture was already bound. */
+  texture(unit: number, texture: WebGLTexture, upload = false): void {
+    const gl = this.gl;
+    const bound = this.textures[unit] === texture;
+    if (bound && !upload) return;
+    if (this.unit !== unit) {
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      this.unit = unit;
+    }
+    if (bound) return;
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    this.textures[unit] = texture;
+  }
+
+  blend(on: boolean): void {
+    if (this.blending === on) return;
+    const gl = this.gl;
+    if (on) {
+      gl.enable(gl.BLEND);
+      if (!this.blendSet) gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      this.blendSet = true;
+    } else gl.disable(gl.BLEND);
+    this.blending = on;
+  }
+
+  viewport(x: number, y: number, width: number, height: number): void {
+    if (update(this.view, x, y, width, height)) this.gl.viewport(x, y, width, height);
+  }
+
+  scissor(x: number, y: number, width: number, height: number): void {
+    if (!this.clipping) this.gl.enable(this.gl.SCISSOR_TEST);
+    this.clipping = true;
+    if (update(this.clip, x, y, width, height)) this.gl.scissor(x, y, width, height);
+  }
+
+  unclip(): void {
+    if (this.clipping !== false) this.gl.disable(this.gl.SCISSOR_TEST);
+    this.clipping = false;
+  }
+
+  clear(r: number, g: number, b: number, a: number): void {
+    if (update(this.color, r, g, b, a)) this.gl.clearColor(r, g, b, a);
+    this.gl.clear(this.gl.COLOR_BUFFER_BIT);
+  }
+}
+
+function update(values: number[], x: number, y: number, z: number, w: number): boolean {
+  if (values[0] === x && values[1] === y && values[2] === z && values[3] === w) return false;
+  values[0] = x;
+  values[1] = y;
+  values[2] = z;
+  values[3] = w;
+  return true;
+}
+
 export interface PendingProgram {
   readonly name: string;
   readonly program: WebGLProgram;
@@ -126,20 +237,20 @@ export interface Target {
  * An RGBA8 texture with a framebuffer, linear filtering and clamped edges, cleared. A context owes
  * a page empty textures, and ANGLE makes one whose first use covers only a part of it so on the
  * CPU: 10 ms on an iPhone for one the size of the screen. Clearing all of it first costs nothing.
- * Leaves the scissor test disabled and nothing bound.
+ * Leaves the scissor test disabled, the canvas bound and the new texture on unit zero.
  */
 export function createTarget(gl: GL, width: number, height: number): Target {
   const texture = gl.createTexture();
-  gl.bindTexture(gl.TEXTURE_2D, texture);
+  const state = drawState(gl);
+  state.texture(0, texture, true);
   gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, width, height);
   setSampling(gl, gl.LINEAR);
   const framebuffer = gl.createFramebuffer();
-  gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+  state.framebuffer(framebuffer);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
-  gl.disable(gl.SCISSOR_TEST);
-  gl.clearColor(0, 0, 0, 0);
-  gl.clear(gl.COLOR_BUFFER_BIT);
-  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  state.unclip();
+  state.clear(0, 0, 0, 0);
+  state.framebuffer(null);
   return { texture, framebuffer, width, height };
 }
 
@@ -168,6 +279,7 @@ export class DataTexture {
   constructor(
     private readonly gl: GL,
     width: number,
+    private readonly unit: number,
   ) {
     this.width = width;
     this.texture = gl.createTexture();
@@ -177,7 +289,7 @@ export class DataTexture {
   upload(data: Float32Array, texels: number): void {
     const gl = this.gl;
     const rows = Math.max(1, Math.ceil(texels / this.width));
-    gl.bindTexture(gl.TEXTURE_2D, this.texture);
+    drawState(gl).texture(this.unit, this.texture, true);
     if (rows > this.height) {
       // Grow in powers of two so a list that keeps growing reallocates rarely.
       let height = Math.max(1, this.height);

@@ -47,7 +47,8 @@ function setup(desynchronized = false) {
     height: 256,
     transferToImageBitmap: () => ({ close() {} }),
   } as unknown as OffscreenCanvas;
-  const renderer = new Renderer(canvas, recordingGl().gl, desynchronized);
+  const recording = recordingGl();
+  const renderer = new Renderer(canvas, recording.gl, desynchronized);
   const placeholder = () => {
     const context = { globalCompositeOperation: "", clearRect() {}, drawImage() {} };
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion
@@ -79,7 +80,7 @@ function setup(desynchronized = false) {
       offscreen: [],
     };
   };
-  return { renderer, placeholder, update, canvas };
+  return { renderer, placeholder, update, canvas, recording };
 }
 
 test("iOS releases an oversized shared buffer during sustained small draws without resizing for brief dips", () => {
@@ -245,4 +246,23 @@ test("startup never waits for a link where links can be watched, and warms varia
   expect(linked()).toBe(11);
   expect(renderer.warm(["thumb"])).toBe(false);
   renderer.dispose();
+});
+
+test("pooling and restoring the same WebGL context both forget the old blend state", () => {
+  const { renderer, recording, placeholder, update } = setup();
+  const draw = () => renderer.render(renderer.complete(update(10, { material, shapes })));
+  const disables = () =>
+    recording.named("disable").filter((call) => call.args[0] === recording.gl.BLEND).length;
+  draw();
+  expect(disables()).toBeGreaterThan(0);
+  renderer.reset();
+  renderer.attach(1, placeholder());
+  recording.calls.length = 0;
+  draw();
+  expect(disables()).toBeGreaterThan(0);
+  recording.calls.length = 0;
+  renderer.lose();
+  renderer.restore(recording.gl);
+  draw();
+  expect(disables()).toBeGreaterThan(0);
 });
