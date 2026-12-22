@@ -37,6 +37,7 @@
 - Scenes inside a scaled or transformed ancestor work: menus and popovers open at their trigger and
   stay inside that ancestor, and labels in the glass are no longer cut off or left behind when the
   scale changes.
+- Glass rims catch more of the color of what is near them.
 - A checked item in `GlassMenuActions` sits on a tile, as on iOS, instead of having a checkmark.
 - `GlassSearchField` no longer draws a focus ring by default. `focusRing` turns it on.
 - Added an Examples tab to the site, built from these components: the iOS Photos app, the lock

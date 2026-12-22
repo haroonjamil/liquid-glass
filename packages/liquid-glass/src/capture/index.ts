@@ -55,6 +55,7 @@
  */
 
 import type { DisplayListPatch, Rect, Rgba } from "../protocol";
+import { REFLECTION_REACH } from "../core/backdrop";
 import { isScripted } from "../scene/activity";
 import { isRevealStyle } from "../scene/ios/panel";
 import { transformOnlyChange } from "../scene/stacking";
@@ -141,8 +142,8 @@ interface GlassRect {
   readonly onScreen: boolean;
 }
 
-/** Glass reaches this far beyond a surface's box (refraction and shadow). */
-const GLASS_MARGIN = 32;
+/** Include the frost around the farthest reflection when scheduling nearby changes. */
+const GLASS_MARGIN = REFLECTION_REACH + 40;
 /**
  * The longest idle-time capture waits for motion to end. Content no glass shows is restyled
  * every frame of some animations (a menu's items as it opens); capturing it in between would
