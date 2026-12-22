@@ -169,12 +169,22 @@ export class BackdropMeter {
     this.queued.push({ backdrop, box, viewport });
   }
 
-  /** Drop measurements still waiting: the backdrops they would read are going away. */
-  forget(): void {
+  /** Whether surface `id` has a measurement waiting, to be made on the backdrop it was asked for. */
+  awaits(id: number): boolean {
+    return this.waiting.has(id);
+  }
+
+  /**
+   * Drop measurements still waiting: the backdrops they would read are going away. Returns whose
+   * they were.
+   */
+  forget(): number[] {
+    const dropped = [...this.waiting.keys()];
     this.waiting.clear();
     this.queued.length = 0;
     this.ids = [];
     this.gathering = false;
+    return dropped;
   }
 
   /** Draw this frame's measurements and start reading them back. */

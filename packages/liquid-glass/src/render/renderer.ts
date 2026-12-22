@@ -68,7 +68,10 @@ import {
  *    and lower surfaces only where it reads, so an unchanged placeholder is never re-presented.
  */
 
-/** Extra CSS px repainted around what glass reads, so small moves reuse the backdrop. */
+/**
+ * Extra CSS px repainted around what glass reads, so small moves reuse the backdrop. Not while the
+ * backdrop itself changes every frame: there is nothing to reuse then (see `marginFor`).
+ */
 const MARGIN = 64;
 /** The GL canvas's size is a multiple of this. */
 const CANVAS_STEP = 128;
@@ -195,6 +198,8 @@ interface Plan {
   readonly read: Box;
   /** Screen CSS px the backdrop must be valid over (reads plus the frost's reach). */
   readonly paint: Box;
+  /** `paint` as it would be if the viewport had no edges. */
+  readonly reach: Box;
   /** Screen CSS px the surface's canvas covers. */
   readonly footprint: Box;
   /** Frost sigma rounded to half px (0: none). */
@@ -205,7 +210,11 @@ interface Plan {
   readonly height: number;
   readonly dpr: number;
   level: number;
-  /** This frame's hashes: the surface itself, what its placeholder shows, and its backdrop. */
+  /**
+   * This frame's hashes: the surface itself where it is on screen, what its placeholder shows, and
+   * its backdrop. The last two are the same wherever on screen they are: glass that scrolls along
+   * with everything it shows looks the same all the way.
+   */
   selfLo: number;
   selfHi: number;
   lo: number;
@@ -220,6 +229,8 @@ interface Layer {
   /** Where the layer holds what its signature says, CSS px. */
   valid: Region;
   usedAt: number;
+  /** The frame it was last painted afresh, for a new signature. */
+  paintedAt: number;
 }
 
 /** What a level reads: a texture, the key frost is cached under, its signature and validity. */
@@ -261,7 +272,7 @@ export class Renderer {
   private readonly kept = new Map<number, { material: Material; shapes: readonly Shape[] }>();
   /** Each attached surface's `Facts`, made again only for a new material or shapes object. */
   private readonly facts = new Map<number, Facts>();
-  private page: Layer = { target: null, signature: "", valid: [], usedAt: 0 };
+  private page: Layer = { target: null, signature: "", valid: [], usedAt: 0, paintedAt: -Infinity };
   private layers: Layer[] = [];
   private sceneWidth = 0;
   private sceneHeight = 0;
@@ -279,6 +290,7 @@ export class Renderer {
   /** Scratch reused by every frame (one frame renders at a time). */
   private readonly planned = new Set<number>();
   private readonly regions = new Map<Plan, Box>();
+  private readonly active = new Set<Plan>();
   private readonly spots = new Map<Plan, [number, number]>();
   private readonly frostNeed = new Map<string, Box[]>();
   private readonly frosts = new Map<string, Frost>();
@@ -434,7 +446,7 @@ export class Renderer {
     this.gl = gl;
     this.atlas.restore(gl);
     this.list.invalidate();
-    this.page = { target: null, signature: "", valid: [], usedAt: 0 };
+    this.page = { target: null, signature: "", valid: [], usedAt: 0, paintedAt: -Infinity };
     this.layers = [];
     this.sceneWidth = 0;
     this.sceneHeight = 0;
@@ -533,7 +545,7 @@ export class Renderer {
       hash.begin();
       hashSurfaceWith(hash, plan.surface, shapes.lo, shapes.hi, material.lo, material.hi);
       hash.exact(this.list.ownerVersion(plan.surface.id));
-      hash.exact(this.scrollVersion);
+      this.hashOwnerScroll(plan.surface.id);
       hash.finish();
       plan.selfLo = hash.lo;
       plan.selfHi = hash.hi;
@@ -592,6 +604,7 @@ export class Renderer {
         signature: "",
         valid: [],
         usedAt: 0,
+        paintedAt: -Infinity,
       });
       // The layer depends on the lower surfaces that can draw where it holds pixels or is about
       // to (`need` and the margin composed around it), so glass moving elsewhere keeps it.
@@ -608,53 +621,56 @@ export class Renderer {
         layer,
       });
     }
-    // Frost is shared by surfaces that read the same backdrop at the same sigma close to one
-    // another; surfaces far apart each get their own, so nothing between them is frosted.
-    const frostNeed = this.frostNeed;
-    frostNeed.clear();
-    for (const plan of plans) {
-      const level = levels[plan.level];
-      if (!level || plan.sigma <= 0) continue;
-      const id = frostId(level, plan.sigma, plan.gamma);
-      const boxes = frostNeed.get(id);
-      if (boxes) boxes.push(plan.read);
-      else frostNeed.set(id, [plan.read]);
-    }
     // What each placeholder shows depends only on the page where it reads and on the lower
     // surfaces that overlap that region (with everything they depend on in turn): a lens gliding
     // at one end of the page must not redraw, and re-present, glass at the other end.
     // A lower surface enters as its own final hash, so this is one step per surface however deep
-    // the glass is stacked.
+    // the glass is stacked. Everything enters by where it is from the surface, not on screen: glass
+    // scrolling along with the page behind it keeps showing the same pixels, and is left alone.
     for (const plan of plans) {
-      hash.begin();
-      hash.exact(this.list.pageStamp(plan.paint, this.lastOffsets));
-      for (const lower of plans) {
-        if (lower === plan) break;
-        if (lower.surface.rank < plan.surface.rank && intersects(lower.footprint, plan.paint))
-          hash.pair(lower.lo, lower.hi);
-      }
-      hash.finish();
-      const readLo = hash.lo;
-      const readHi = hash.hi;
       const screen = plan.surface.screen;
       hash.begin();
-      hash.pair(readLo, readHi);
-      hash.exact(screen.x);
-      hash.exact(screen.y);
+      hash.exact(this.list.pageStamp(plan.paint, offsets));
+      const movers = this.list.pageMovers(plan.paint, view, offsets);
+      hash.exact(movers.flat.length);
+      for (const key of movers.flat) hash.exact(key);
+      for (const index of movers.scrollers) {
+        hash.exact(this.list.scrollerId(index));
+        hash.exact(steps(((offsets[index * 4] ?? 0) - screen.x) * scale));
+        hash.exact(steps(((offsets[index * 4 + 1] ?? 0) - screen.y) * scale));
+      }
+      for (const lower of plans) {
+        if (lower === plan) break;
+        if (lower.surface.rank < plan.surface.rank && intersects(lower.footprint, plan.paint)) {
+          hash.pair(lower.lo, lower.hi);
+          hash.exact(steps((lower.surface.screen.x - screen.x) * scale));
+          hash.exact(steps((lower.surface.screen.y - screen.y) * scale));
+        }
+      }
+      // Where it falls between device px, which moves what the page's texture holds of it.
+      hash.exact(steps(screen.x * scale) & (STEPS - 1));
+      hash.exact(steps(screen.y * scale) & (STEPS - 1));
+      // Past the viewport's edges the backdrop repeats its last px, so glass that reads across an
+      // edge changes as it moves against it.
+      const { reach } = plan;
+      hash.exact(reach[0] < 0 ? steps(-screen.x * scale) : NaN);
+      hash.exact(reach[1] < 0 ? steps(-screen.y * scale) : NaN);
+      hash.exact(reach[2] > vw ? steps((vw - screen.x) * scale) : NaN);
+      hash.exact(reach[3] > vh ? steps((vh - screen.y) * scale) : NaN);
+      hash.exact(pw / vw);
+      hash.exact(ph / vh);
       hash.exact(screen.width);
       hash.exact(screen.height);
-      hash.exact(this.scrollVersion);
-      hash.exact(this.sceneWidth);
-      hash.exact(this.sceneHeight);
       hash.finish();
       plan.backdropLo = hash.lo;
       plan.backdropHi = hash.hi;
+      const { material, shapes } = plan.facts;
       hash.begin();
-      hash.pair(readLo, readHi);
-      hash.pair(plan.selfLo, plan.selfHi);
+      hash.pair(plan.backdropLo, plan.backdropHi);
+      hashLook(hash, plan.surface, shapes.lo, shapes.hi, material.lo, material.hi);
+      hash.exact(this.list.ownerVersion(plan.surface.id));
+      this.hashOwnerScroll(plan.surface.id);
       hash.exact(plan.dpr);
-      hash.exact(this.sceneWidth);
-      hash.exact(this.sceneHeight);
       hash.finish();
       plan.lo = hash.lo;
       plan.hi = hash.hi;
@@ -694,6 +710,38 @@ export class Renderer {
     if (!drawn.length) {
       this.sweep(gpu);
       return timings;
+    }
+    // Surfaces that keep what they show, but whose backdrop is still to be measured: it is about
+    // to be painted over, so it is painted where they are now and measured with the rest.
+    const unmeasured = plans.filter(
+      (plan) => !regions.has(plan) && gpu.meter.awaits(plan.surface.id),
+    );
+    // What each level's backdrop must hold this frame, for the surfaces drawn and the lower ones
+    // drawn into the backdrops above them. The rest of a backdrop is painted when it is needed.
+    const wanted: Region[] = groups.map(() => []);
+    // Frost is shared by surfaces that read the same backdrop at the same sigma close to one
+    // another; surfaces far apart each get their own, so nothing between them is frosted.
+    const frostNeed = this.frostNeed;
+    frostNeed.clear();
+    const active = this.active;
+    active.clear();
+    for (const plan of drawn) active.add(plan);
+    for (const plan of unmeasured) active.add(plan);
+    for (let index = groups.length - 1; index >= 0; index -= 1) {
+      const above = wanted[index + 1] ?? [];
+      let region: Region = above;
+      for (const plan of groups[index] ?? []) {
+        const composed = reaches(plan.footprint, [], above);
+        if (!composed && !active.has(plan)) continue;
+        region = withBox(region, plan.paint);
+        const level = levels[index];
+        if (!level || plan.sigma <= 0) continue;
+        const id = frostId(level, plan.sigma, plan.gamma);
+        const boxes = frostNeed.get(id);
+        if (boxes) boxes.push(plan.read);
+        else frostNeed.set(id, [plan.read]);
+      }
+      wanted[index] = region;
     }
     // Let drivers compile the visible variants together, overlapping backdrop preparation.
     for (const plan of drawn) if (plan.set.shapes.length) gpu.glass.prepare(plan.set);
@@ -741,20 +789,21 @@ export class Renderer {
     this.textureOrder.clear();
 
     // Levels above the highest dirty surface are not needed this frame.
-    const top = drawn.reduce((most, plan) => Math.max(most, plan.level), -1);
+    let top = -1;
+    for (const plan of active) top = Math.max(top, plan.level);
     for (let index = 0; index <= top; index += 1) {
       const level = levels[index];
       const group = groups[index];
       if (!level || !group) continue;
       started = performance.now();
-      if (index === 0) this.ensurePage(gpu, level, need[0] ?? [], scale, view);
+      if (index === 0) this.ensurePage(gpu, level, wanted[0] ?? [], scale, view);
       else if (level.key !== levels[index - 1]?.key) {
         this.ensureLayer(
           gpu,
           level,
           levels[index - 1],
           groups[index - 1] ?? [],
-          need[index] ?? [],
+          wanted[index] ?? [],
           scale,
           view,
           viewport,
@@ -818,6 +867,11 @@ export class Renderer {
       }
     }
     this.drawJobs(gpu, jobs, viewport);
+    for (const plan of unmeasured) {
+      const target = levels[plan.level]?.layer.target;
+      if (target) this.measure(gpu, plan, target, viewport);
+    }
+    active.clear();
     gl.disable(gl.SCISSOR_TEST);
     timings.copy += this.copy(copies);
     gpu.meter.flush();
@@ -838,7 +892,7 @@ export class Renderer {
     this.facts.clear();
     deleteTarget(gl, this.page.target);
     for (const layer of this.layers) deleteTarget(gl, layer?.target);
-    this.page = { target: null, signature: "", valid: [], usedAt: 0 };
+    this.page = { target: null, signature: "", valid: [], usedAt: 0, paintedAt: -Infinity };
     this.layers = [];
     this.sceneWidth = 0;
     this.sceneHeight = 0;
@@ -880,10 +934,10 @@ export class Renderer {
   }
 
   private resizeScene(width: number, height: number): void {
-    this.gpu?.meter.forget();
+    this.forgetMeasurements(this.gpu);
     deleteTarget(this.gl, this.page.target);
     for (const layer of this.layers) deleteTarget(this.gl, layer?.target);
-    this.page = { target: null, signature: "", valid: [], usedAt: 0 };
+    this.page = { target: null, signature: "", valid: [], usedAt: 0, paintedAt: -Infinity };
     this.layers = [];
     this.sceneWidth = width;
     this.sceneHeight = height;
@@ -989,7 +1043,7 @@ export class Renderer {
     hash.flag(surface.labelsInGlass);
     if (surface.labelsInGlass) {
       hash.exact(this.list.ownerVersion(surface.id));
-      hash.exact(this.scrollVersion);
+      this.hashOwnerScroll(surface.id);
     }
     hash.exact(set.bodyEnd);
     hash.exact(set.lensEnd);
@@ -1045,19 +1099,28 @@ export class Renderer {
     return boxArea(region) > 0.7 * boxArea(full) ? full : region;
   }
 
+  /** How far past what glass reads to paint `layer`: not at all while it changes every frame. */
+  private marginFor(layer: Layer, current: boolean): number {
+    if (current) return MARGIN;
+    const changing = this.frameIndex - layer.paintedAt <= 2;
+    layer.paintedAt = this.frameIndex;
+    return changing ? 0 : MARGIN;
+  }
+
   /** Paint the page into `level`'s layer where `need` asks. */
   private ensurePage(gpu: Gpu, level: Level, need: Region, scale: number, view: Box): void {
     const layer = level.layer;
     const current = layer.signature === level.signature && layer.target !== null;
     const missing = current ? need.filter((box) => !covers(layer.valid, box)) : need;
     if (!missing.length) return;
+    const margin = this.marginFor(layer, current);
     const gl = this.gl;
     layer.target ??= createTarget(gl, this.sceneWidth, this.sceneHeight);
     const painted: Box[] = [];
     const [r, g, b, a] = this.list.backdrop;
     for (const box of missing) {
       const pixels = toPixels(
-        intersect(expand(box, MARGIN), view),
+        intersect(expand(box, margin), view),
         scale,
         this.sceneWidth,
         this.sceneHeight,
@@ -1099,13 +1162,14 @@ export class Renderer {
     const current = layer.signature === level.signature && layer.target !== null;
     const missing = current ? need.filter((box) => !covers(layer.valid, box)) : need;
     if (!missing.length) return;
+    const margin = this.marginFor(layer, current);
     const gl = this.gl;
     const target = (layer.target ??= createTarget(gl, this.sceneWidth, this.sceneHeight));
     const composed: Box[] = [];
     const regions: { region: Box; pixels: Box }[] = [];
     for (const box of missing) {
       const region = intersect(
-        intersect(expand(box, MARGIN), holding(below.layer.valid, box)),
+        intersect(expand(box, margin), holding(below.layer.valid, box)),
         view,
       );
       const pixels = toPixels(region, scale, this.sceneWidth, this.sceneHeight);
@@ -1282,7 +1346,10 @@ export class Renderer {
       slot.labels = createTarget(gl, width, height);
       slot.labelSignature = "";
     }
-    const signature = `${this.list.ownerVersion(surface.id)}:${this.scrollVersion}:${surface.bleed.join(",")}:${dpr}:${scale}`;
+    hash.begin();
+    this.hashOwnerScroll(surface.id);
+    hash.finish();
+    const signature = `${this.list.ownerVersion(surface.id)}:${hash.lo}:${hash.hi}:${surface.bleed.join(",")}:${dpr}:${scale}`;
     if (slot.labelSignature !== signature) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, slot.labels.framebuffer);
       gl.disable(gl.SCISSOR_TEST);
@@ -1332,9 +1399,39 @@ export class Renderer {
     for (const job of sorted) this.drawPlaceholder(gpu, job, viewport);
     gpu.glass.endBatch();
     sorted.length = 0;
-    for (const { plan, backdrop } of jobs) {
-      const body = bodyScreenBox(plan);
-      if (!isEmpty(body)) gpu.meter.measure(plan.surface.id, backdrop.texture, body, viewport);
+    for (const { plan, backdrop } of jobs) this.measure(gpu, plan, backdrop, viewport);
+  }
+
+  private measure(
+    gpu: Gpu,
+    plan: Plan,
+    backdrop: Target,
+    viewport: { readonly width: number; readonly height: number },
+  ): void {
+    const body = bodyScreenBox(plan);
+    if (!isEmpty(body)) gpu.meter.measure(plan.surface.id, backdrop.texture, body, viewport);
+  }
+
+  /** The backdrops go away: surfaces still to be measured on them are drawn, and measured, again. */
+  private forgetMeasurements(gpu: Gpu | null): void {
+    if (!gpu) return;
+    for (const id of gpu.meter.forget()) {
+      const slot = this.slots.get(id);
+      if (slot) forget(slot);
+    }
+  }
+
+  /** How far the scrollers of `owner`'s items have moved from the one the surface moves with. */
+  private hashOwnerScroll(owner: number): void {
+    const inner = this.list.ownerScrollers(owner);
+    if (!inner.length) return;
+    const offsets = this.lastOffsets;
+    const base = this.list.ownerBaseScroller(owner);
+    for (const index of inner) {
+      hash.exact(this.list.scrollerId(index));
+      // As the item shader subtracts them, in single precision.
+      hash.exact(Math.fround((offsets[index * 4] ?? 0) - (offsets[base * 4] ?? 0)));
+      hash.exact(Math.fround((offsets[index * 4 + 1] ?? 0) - (offsets[base * 4 + 1] ?? 0)));
     }
   }
 
@@ -1509,7 +1606,7 @@ export class Renderer {
     for (let index = 0; index < this.layers.length; index += 1) {
       const layer = this.layers[index];
       if (layer?.target && this.frameIndex - layer.usedAt > 120) {
-        gpu.meter.forget();
+        this.forgetMeasurements(gpu);
         deleteTarget(this.gl, layer.target);
         layer.target = null;
         layer.signature = "";
@@ -1561,10 +1658,12 @@ function finishGpu(gl: GL, starting: Starting): Gpu {
 
 function planSurface(surface: SurfaceFrame, facts: Facts, view: Box, dpr: number): Plan {
   const scale = surfaceScale(surface);
-  const read = intersect(toScreen(surface, scale, facts.shapes.read), view);
+  const reads = toScreen(surface, scale, facts.shapes.read);
+  const read = intersect(reads, view);
   const { sigma, gamma, frostReach } = facts.material;
   // Frost reaches 2.5 sigma and a cell past what glass reads (see frost.ts).
   const paint = sigma > 0 ? intersect(expand(read, frostReach), view) : read;
+  const reach = sigma > 0 ? expand(reads, frostReach) : reads;
   const [top, right, bottom, left] = surface.bleed;
   const footprint = intersect(
     toScreen(surface, scale, [
@@ -1583,6 +1682,7 @@ function planSurface(surface: SurfaceFrame, facts: Facts, view: Box, dpr: number
     scale,
     read,
     paint,
+    reach,
     footprint,
     sigma,
     gamma,
@@ -1907,10 +2007,22 @@ function hashSurfaceWith(
   materialLo: number,
   materialHi: number,
 ): void {
-  h.json(surface.id);
-  h.json(surface.rank);
   h.json(surface.screen.x);
   h.json(surface.screen.y);
+  hashLook(h, surface, shapesLo, shapesHi, materialLo, materialHi);
+}
+
+/** Every field of a surface but where it is on screen, given the hashes of its shapes and material. */
+function hashLook(
+  h: Hash,
+  surface: SurfaceFrame,
+  shapesLo: number,
+  shapesHi: number,
+  materialLo: number,
+  materialHi: number,
+): void {
+  h.json(surface.id);
+  h.json(surface.rank);
   h.json(surface.screen.width);
   h.json(surface.screen.height);
   h.json(surface.size.width);
@@ -1985,6 +2097,13 @@ function hashShadow(h: Hash, shadow: BoxShadow | null | undefined): void {
 
 function frostId(level: Level, sigma: number, gamma: number): string {
   return `${level.key}|${sigma}|${gamma}`;
+}
+
+/** Positions are compared to a 64th of a device px: finer differences are rounding, not motion. */
+const STEPS = 64;
+
+function steps(pixels: number): number {
+  return Math.round(pixels * STEPS);
 }
 
 function pixelsToCss(pixels: Box, scale: number): Box {

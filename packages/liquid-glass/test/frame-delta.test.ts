@@ -158,6 +158,33 @@ test("scrolling back where it was is a change, however the offsets are kept", ()
   const { renderer, update } = setup();
   const scrolled = (y: number) => ({ ...update(10), scroll: Float32Array.of(0, 0, y) });
   renderer.complete(update(10, { material, shapes }));
+  // The page scrolls under glass that stays where it is.
+  renderer.display({
+    reset: false,
+    scrollers: [],
+    clips: [],
+    upsert: [
+      {
+        kind: "box",
+        key: 1,
+        owner: 0,
+        order: 1,
+        scroller: 0,
+        clip: 0,
+        opacity: 1,
+        rect: { x: 0, y: 0, width: 200, height: 60 },
+        radii: [0, 0, 0, 0],
+        fill: [1, 0, 0, 1],
+        border: [0, 0, 0, 0],
+        borderColor: [0, 0, 0, 0],
+        shadows: [],
+      },
+    ],
+    remove: [],
+    bitmaps: [],
+    releaseBitmaps: [],
+    backdrop: [1, 1, 1, 1],
+  });
   const drawn = (y: number) => renderer.render(renderer.complete(scrolled(y))).surfaces;
   expect(drawn(10)).toBe(1);
   expect(drawn(10)).toBe(0);

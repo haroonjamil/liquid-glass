@@ -1,6 +1,6 @@
 import type { Atlas } from "./atlas";
-import type { Clip, DisplayListPatch, Item, Rgba, Scroller, SurfacePlace } from "../protocol";
-import { type Box, isEmpty } from "./rect";
+import type { Clip, DisplayListPatch, Item, Rect, Rgba, Scroller, SurfacePlace } from "../protocol";
+import { type Box, EMPTY, expand, fromRect, intersect, isEmpty, union } from "./rect";
 
 /** How many page changes are remembered by place; older ones count as touching everything. */
 const DAMAGE_LIMIT = 256;
@@ -55,6 +55,27 @@ interface Damage {
   readonly y1: number;
 }
 
+/**
+ * The page's items that scroll and clip alike: their scroller, the clips around them (outermost
+ * last), every scroller either moves with, and where they paint, in capture coordinates.
+ */
+interface PageGroup {
+  readonly scroller: number;
+  readonly clips: readonly { readonly scroller: number; readonly rect: Box; readonly even: Box }[];
+  readonly scrollers: readonly number[];
+  bounds: Box;
+  readonly items: { readonly key: number; readonly box: Box; readonly even: Box }[];
+}
+
+/**
+ * What moves the page's picture in one place: scrollers (indexes, by rising id), and items that
+ * paint one flat color all over it (their keys), which look the same however they move.
+ */
+export interface PageMovers {
+  readonly scrollers: number[];
+  readonly flat: number[];
+}
+
 interface ItemSlot {
   readonly start: number;
   readonly count: number;
@@ -104,6 +125,7 @@ export class DisplayList {
   private clipsStale = true;
 
   private scrollerIndex = new Map<number, number>();
+  private scrollerIds: number[] = [];
   private scrollerParent: number[] = [];
   private scrollerDepth: number[] = [];
   private scrollersStale = true;
@@ -113,6 +135,12 @@ export class DisplayList {
   private offsets = new Float32Array(0);
   /** Per owner: the shallowest scroller its items use, whose movement the surface itself shows. */
   private baseScroller = new Map<number, number>();
+  /** Per owner: the other scrollers its items and their clips move with. */
+  private innerScrollers = new Map<number, readonly number[]>();
+  /** The page's items by what they scroll with (see `pageScrollers`), made for `pageGroupsAt`. */
+  private pageGroups: PageGroup[] = [];
+  private pageGroupsAt = -1;
+  private readonly movers: PageMovers = { scrollers: [], flat: [] };
 
   apply(patch: DisplayListPatch, atlas: Atlas): void {
     if (patch.reset) {
@@ -237,10 +265,14 @@ export class DisplayList {
     this.clipTable = new Float32Array(0);
     this.clipsStale = true;
     this.scrollerIndex = new Map();
+    this.scrollerIds = [];
     this.scrollerParent = [];
     this.scrollerDepth = [];
     this.scrollersStale = true;
     this.baseScroller = new Map();
+    this.innerScrollers = new Map();
+    this.pageGroups = [];
+    this.pageGroupsAt = -1;
   }
 
   private patchItemInPlace(item: Item, atlas: Atlas): boolean {
@@ -432,6 +464,61 @@ export class DisplayList {
     return this.baseScroller.get(owner) ?? 0;
   }
 
+  /**
+   * The scrollers, besides its base, that `owner`'s items and their clips move with: its content
+   * looks the same on it until one of these moves against the base.
+   */
+  ownerScrollers(owner: number): readonly number[] {
+    this.ensureTables();
+    return this.innerScrollers.get(owner) ?? NONE;
+  }
+
+  /** The id the page gave the scroller at `index`: unlike the index, it never changes. */
+  scrollerId(index: number): number {
+    return this.scrollerIds[index] ?? 0;
+  }
+
+  /**
+   * What moves the page's picture inside `read` (screen CSS px, inside `view`): the scrollers of
+   * the items there and of the clips around them, unless the items only fill it with a color (a
+   * page's own background). One object, rewritten by every call.
+   */
+  pageMovers(read: Box, view: Box, offsets: Float32Array): PageMovers {
+    const { scrollers, flat } = this.movers;
+    scrollers.length = 0;
+    flat.length = 0;
+    if (isEmpty(read)) return this.movers;
+    this.ensureTables();
+    if (this.pageGroupsAt !== this.pageVersion) this.buildPageGroups();
+    // As far as the painter may grow an item (see `pageStamp`).
+    const near = expand(read, 32);
+    // Clear of an edge's anti-aliasing and of what sampling next to the read picks up.
+    const all = intersect(expand(read, 2), view);
+    for (const group of this.pageGroups) {
+      if (!meets(group.bounds, offsets, group.scroller, near)) continue;
+      if (!group.clips.every((clip) => meets(clip.rect, offsets, clip.scroller, near))) continue;
+      const open = group.clips.every((clip) => holds(clip.even, offsets, clip.scroller, all));
+      const before = flat.length;
+      let moves = false;
+      for (const item of group.items) {
+        if (!meets(item.box, offsets, group.scroller, near)) continue;
+        if (!open || !holds(item.even, offsets, group.scroller, all)) {
+          moves = true;
+          break;
+        }
+        flat.push(item.key);
+      }
+      if (!moves) continue;
+      flat.length = before;
+      for (const scroller of group.scrollers)
+        if (!scrollers.includes(scroller)) scrollers.push(scroller);
+    }
+    if (scrollers.length > 1)
+      scrollers.sort((one, other) => this.scrollerId(one) - this.scrollerId(other));
+    if (flat.length > 1) flat.sort((one, other) => one - other);
+    return this.movers;
+  }
+
   /** Owner id to its slot in the owner table, as baked into the instances. */
   ownerSlots(): ReadonlyMap<number, number> {
     return this.slots;
@@ -449,23 +536,7 @@ export class DisplayList {
     let y0 = 0;
     let x1 = 0;
     let y1 = 0;
-    if (item) {
-      const r = item.rect;
-      // A box's shadows paint outside it.
-      let reach = 0;
-      if (item.kind === "box")
-        for (const shadow of item.shadows)
-          reach = Math.max(
-            reach,
-            Math.max(Math.abs(shadow.x), Math.abs(shadow.y)) +
-              shadow.blur +
-              Math.max(0, shadow.spread),
-          );
-      x0 = r.x - reach;
-      y0 = r.y - reach;
-      x1 = r.x + r.width + reach;
-      y1 = r.y + r.height + reach;
-    }
+    if (item) [x0, y0, x1, y1] = paintedBox(item);
     this.damage.push({
       version: this.pageVersion,
       scroller,
@@ -544,6 +615,7 @@ export class DisplayList {
   private buildScrollers(): void {
     this.scrollersStale = false;
     this.clipsStale = true;
+    this.pageGroupsAt = -1;
     const index = new Map<number, number>([[0, 0]]);
     const parentId: number[] = [-1];
     const add = (id: number, parent: number) => {
@@ -557,6 +629,7 @@ export class DisplayList {
     for (const item of this.items.values()) add(item.scroller, 0);
     for (const clip of this.clips.values()) add(clip.scroller, 0);
     this.scrollerIndex = index;
+    this.scrollerIds = [...index.keys()];
     for (const entry of this.damage) entry.scrollerIdx = index.get(entry.scroller) ?? 0;
     this.scrollerParent = parentId.map((parent, at) => (at === 0 ? -1 : (index.get(parent) ?? 0)));
     this.scrollerDepth = this.scrollerParent.map((_, at) => {
@@ -576,6 +649,61 @@ export class DisplayList {
         base.set(item.owner, at);
     }
     this.baseScroller = base;
+    const moving = new Map<number, Set<number>>();
+    for (const item of this.items.values()) {
+      if (item.owner === 0) continue;
+      let set = moving.get(item.owner);
+      if (!set) moving.set(item.owner, (set = new Set()));
+      set.add(index.get(item.scroller) ?? 0);
+      for (const clip of this.clipsAround(item.clip)) set.add(index.get(clip.scroller) ?? 0);
+    }
+    const inner = new Map<number, readonly number[]>();
+    for (const [owner, set] of moving) {
+      set.delete(base.get(owner) ?? 0);
+      if (set.size) inner.set(owner, [...set]);
+    }
+    this.innerScrollers = inner;
+  }
+
+  /** A clip and those around it, innermost first. */
+  private clipsAround(id: number): Clip[] {
+    const chain: Clip[] = [];
+    for (let at = id; at !== 0 && chain.length < 64;) {
+      const clip = this.clips.get(at);
+      if (!clip) break;
+      chain.push(clip);
+      if (clip.parent === at) break;
+      at = clip.parent;
+    }
+    return chain;
+  }
+
+  private buildPageGroups(): void {
+    this.pageGroupsAt = this.pageVersion;
+    const index = this.scrollerIndex;
+    const byScroller = new Map<number, Map<number, PageGroup>>();
+    const groups: PageGroup[] = [];
+    for (const item of this.items.values()) {
+      if (item.owner !== 0) continue;
+      let byClip = byScroller.get(item.scroller);
+      if (!byClip) byScroller.set(item.scroller, (byClip = new Map()));
+      let group = byClip.get(item.clip);
+      const box = paintedBox(item);
+      if (!group) {
+        const scroller = index.get(item.scroller) ?? 0;
+        const clips = this.clipsAround(item.clip).map(({ rect, radii, scroller: id }) => ({
+          scroller: index.get(id) ?? 0,
+          rect: fromRect(rect.x, rect.y, rect.width, rect.height),
+          even: insideOf(rect, Math.max(...radii)),
+        }));
+        const scrollers = [...new Set([scroller, ...clips.map((clip) => clip.scroller)])];
+        group = { scroller, clips, scrollers, bounds: box, items: [] };
+        byClip.set(item.clip, group);
+        groups.push(group);
+      } else group.bounds = union(group.bounds, box);
+      group.items.push({ key: item.key, box, even: evenBox(item) });
+    }
+    this.pageGroups = groups;
   }
 
   private buildClips(): void {
@@ -761,6 +889,53 @@ export class DisplayList {
     data[o + 18] = 0;
     data[o + 19] = 0;
   }
+}
+
+const NONE: readonly number[] = [];
+
+/** Where an item paints, in capture coordinates: a box's shadows paint outside it. */
+function paintedBox(item: Item): Box {
+  const { x, y, width, height } = item.rect;
+  let reach = 0;
+  if (item.kind === "box")
+    for (const shadow of item.shadows)
+      reach = Math.max(
+        reach,
+        Math.max(Math.abs(shadow.x), Math.abs(shadow.y)) + shadow.blur + Math.max(0, shadow.spread),
+      );
+  return [x - reach, y - reach, x + width + reach, y + height + reach];
+}
+
+/** Where a box paints nothing but its fill, in capture coordinates; empty if nowhere. */
+function evenBox(item: Item): Box {
+  if (item.kind !== "box") return EMPTY;
+  // A shadow is cut out where the box is, but shows through its anti-aliased edge.
+  return insideOf(item.rect, Math.max(...item.radii) + Math.max(...item.border));
+}
+
+function insideOf(rect: Rect, by: number): Box {
+  return [rect.x + by, rect.y + by, rect.x + rect.width - by, rect.y + rect.height - by];
+}
+
+/** Whether `box`, moved with its scroller, reaches into `area`. */
+function meets(box: Box, offsets: Float32Array, scroller: number, area: Box): boolean {
+  const dx = offsets[scroller * 4] ?? 0;
+  const dy = offsets[scroller * 4 + 1] ?? 0;
+  return (
+    box[0] + dx < area[2] && area[0] < box[2] + dx && box[1] + dy < area[3] && area[1] < box[3] + dy
+  );
+}
+
+/** Whether `box`, moved with its scroller, holds all of `area`. */
+function holds(box: Box, offsets: Float32Array, scroller: number, area: Box): boolean {
+  const dx = offsets[scroller * 4] ?? 0;
+  const dy = offsets[scroller * 4 + 1] ?? 0;
+  return (
+    box[0] + dx <= area[0] &&
+    box[1] + dy <= area[1] &&
+    box[2] + dx >= area[2] &&
+    box[3] + dy >= area[3]
+  );
 }
 
 export function surfaceScale(surface: SurfacePlace): [number, number] {
